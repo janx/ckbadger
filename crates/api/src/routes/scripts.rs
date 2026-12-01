@@ -29,7 +29,7 @@ use crate::utils::{
     apply_owned_capacity_delta, date_keys_inclusive, hash_type_to_string, hash_type_to_u8,
     list_version_code_cells, pair_deployment_hashes, parse_chart_date_range, parse_hash32,
     resolve_script_by_hash, resolve_script_form_by_hash, CurrentScriptVersionResolution,
-    VersionCodeCell,
+    VersionCodeCell, MAX_CHART_DAYS,
 };
 use crate::warmup::CACHE_KEY_SCRIPT_FAMILIES_ALL;
 use crate::AppState;
@@ -2671,6 +2671,8 @@ pub struct ScriptCapacityHistoryQuery {
     script_kind: Option<String>,
     from: Option<String>,
     to: Option<String>,
+    /// The window by its length: the last `days` complete chain days (lane L7).
+    days: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2680,6 +2682,8 @@ pub struct ScriptCapacityHistoryByCodeHashQuery {
     script_kind: Option<String>,
     from: Option<String>,
     to: Option<String>,
+    /// The window by its length: the last `days` complete chain days (lane L7).
+    days: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -3242,58 +3246,131 @@ fn latest_complete_script_chart_date_from_tip(
         })
 }
 
-fn latest_complete_script_chart_date(state: &AppState) -> Result<u32, ApiRouteError> {
-    let (_, header) = state
+/// The last complete chain day (UTC+8) by the sync tip's chain time: the ONE rule for "the last
+/// complete day" every script capacity history ends at, ranged or not (lane L7). `None` where no
+/// block is indexed: no chain day has begun.
+fn latest_complete_script_chart_date(state: &AppState) -> Result<Option<u32>, ApiRouteError> {
+    state
         .store
         .get_sync_tip_block()
         .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::internal(
-                "script capacity history requires a sync tip block when script daily deltas exist",
-            )
-        })?;
-
-    latest_complete_script_chart_date_from_tip(header.chain_time_ms)
+        .map(|(_, header)| latest_complete_script_chart_date_from_tip(header.chain_time_ms))
+        .transpose()
 }
 
-fn resolve_script_capacity_chart_bounds(
-    daily_deltas: &BTreeMap<u32, (i128, i128)>,
-    from_date: Option<u32>,
-    to_date: Option<u32>,
-    default_end_date: Option<u32>,
-    has_history: bool,
-) -> Option<(u32, u32)> {
-    if !has_history {
-        return None;
-    }
+/// The days a script capacity history is asked for (lane L7, board 18, ask 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScriptChartWindow {
+    /// `from` and `to` as given, each optional: no `from` is the history's first day, no `to`
+    /// the last complete day.
+    Dates { from: Option<u32>, to: Option<u32> },
+    /// `days`: the last `days` complete days, ending at the last complete day. A page asks for a
+    /// span this way and never computes a date: the API's rule decides the window's end.
+    Days(u32),
+}
 
-    let first_delta_date = daily_deltas.keys().next().copied();
-    let bounds = match (from_date, to_date) {
-        (Some(from), Some(to)) => Some((from, to)),
-        (Some(from), None) => default_end_date.map(|end| (from, end)),
-        (None, Some(to)) => first_delta_date.map(|first| (first, to)),
-        (None, None) => first_delta_date.zip(default_end_date),
+/// Read the window a request asks for; a window that is not well formed is refused with what is
+/// wrong, never repaired: a malformed date, a `from` after `to`, a `days` that is not a whole
+/// number from 1 to `MAX_CHART_DAYS`, a `days` beside `from` or `to`.
+fn parse_script_chart_window(
+    from: Option<&str>,
+    to: Option<&str>,
+    days: Option<&str>,
+) -> Result<ScriptChartWindow, ApiRouteError> {
+    let Some(raw_days) = days else {
+        let (from, to) = parse_chart_date_range(from, to).map_err(ApiError::bad_request)?;
+        return Ok(ScriptChartWindow::Dates { from, to });
     };
+    if from.is_some() || to.is_some() {
+        return Err(ApiError::bad_request(
+            "days names a window alone: ask for days, or for from/to, not both",
+        ));
+    }
+    match raw_days.trim().parse::<u32>() {
+        Ok(days) if days >= 1 && days as usize <= MAX_CHART_DAYS => {
+            Ok(ScriptChartWindow::Days(days))
+        }
+        _ => Err(ApiError::bad_request(format!(
+            "Invalid days '{raw_days}': expected a whole number of days from 1 to {MAX_CHART_DAYS}"
+        ))),
+    }
+}
 
-    bounds.filter(|(start, end)| start <= end)
+/// The window's first day as asked (`None`: the history's first day) and its last day, resolved
+/// against the last complete day; `None` for the whole history of a store with no indexed block.
+/// A window that asks for a day not complete — a `to` (or a `from` alone) after the last
+/// complete day, the tip's own day included — is refused, never clamped: a day not complete
+/// has no daily value, and a day not begun has none at all.
+fn resolve_script_chart_days(
+    window: ScriptChartWindow,
+    latest_complete: Option<u32>,
+) -> Result<Option<(Option<u32>, u32)>, ApiRouteError> {
+    let Some(last) = latest_complete else {
+        return match window {
+            ScriptChartWindow::Dates {
+                from: None,
+                to: None,
+            } => Ok(None),
+            _ => Err(ApiError::initializing(
+                "script capacity history: no block is indexed yet, so no chain day is complete",
+            )),
+        };
+    };
+    let after_last = |which: &str, date: u32| {
+        ApiError::bad_request(format!(
+            "{which} {} is after the last complete chain day {}: a day not complete has no daily value",
+            format_yyyymmdd_for_chart(date),
+            format_yyyymmdd_for_chart(last)
+        ))
+    };
+    match window {
+        ScriptChartWindow::Days(days) => {
+            let end = chrono::NaiveDate::parse_from_str(&format!("{last:08}"), "%Y%m%d").map_err(
+                |e| ApiError::internal(format!("last complete day {last} is not a date: {e}")),
+            )?;
+            let start = end
+                .checked_sub_signed(chrono::Duration::days(i64::from(days) - 1))
+                .and_then(|start| start.format("%Y%m%d").to_string().parse::<u32>().ok())
+                .ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "a window of {days} days ending {last} has no first day"
+                    ))
+                })?;
+            Ok(Some((Some(start), last)))
+        }
+        ScriptChartWindow::Dates { from, to } => {
+            if let Some(to) = to.filter(|to| *to > last) {
+                return Err(after_last("to", to));
+            }
+            if let Some(from) = from.filter(|from| *from > last) {
+                return Err(after_last("from", from));
+            }
+            Ok(Some((from, to.unwrap_or(last))))
+        }
+    }
 }
 
 fn build_script_capacity_history_chart(
     state: &AppState,
     targets: Vec<(Vec<u8>, u8, bool)>,
     title: String,
-    from_date: Option<u32>,
-    to_date: Option<u32>,
-) -> Result<StackedAreaChartResponse, ApiRouteError> {
+    window: ScriptChartWindow,
+) -> Result<ScriptCapacityHistoryChartResponse, ApiRouteError> {
     let series = super::asset_calendar::held_series();
+    let empty = |series, title| {
+        ScriptCapacityHistoryChartResponse::new(
+            StackedAreaChartResponse {
+                data: vec![],
+                series,
+                title,
+                bands: None,
+            },
+            None,
+        )
+    };
 
     if targets.is_empty() {
-        return Ok(StackedAreaChartResponse {
-            data: vec![],
-            series,
-            title,
-            bands: None,
-        });
+        return empty(series, title);
     }
 
     let mut dedup = HashSet::new();
@@ -3302,43 +3379,21 @@ fn build_script_capacity_history_chart(
         .filter(|target| dedup.insert(target.clone()))
         .collect();
 
-    let mut cumulative_capacity: i128 = 0;
-    let mut cumulative_used: i128 = 0;
-    if let Some(from) = from_date {
-        let mut baseline_daily: BTreeMap<u32, (i128, i128)> = BTreeMap::new();
-        for (code_hash, hash_type, is_type) in &unique_targets {
-            let baseline = state
-                .store
-                .list_script_daily_deltas_in_range(
-                    code_hash,
-                    *hash_type,
-                    *is_type,
-                    None,
-                    Some(from.saturating_sub(1)),
-                )
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-            for (date, delta) in baseline {
-                let entry = baseline_daily.entry(date).or_insert((0, 0));
-                entry.0 += delta.owned_capacity_delta;
-                entry.1 += delta.owned_knowledge_delta;
-            }
-        }
-        for (_, (cap_delta, used_delta)) in baseline_daily {
-            (cumulative_capacity, cumulative_used) = apply_script_chart_delta(
-                cumulative_capacity,
-                cumulative_used,
-                cap_delta,
-                used_delta,
-                "building script baseline capacity history chart",
-            )?;
-        }
-    }
-
+    // One path for every window (lane L7): the history's days through the window's end, read
+    // once; the holding at the window's first day is the sum of every day before it, so a ranged
+    // day is the unranged history's same day, exactly.
+    let bounds = resolve_script_chart_days(window, latest_complete_script_chart_date(state)?)?;
     let mut daily_deltas: BTreeMap<u32, (i128, i128)> = BTreeMap::new();
     for (code_hash, hash_type, is_type) in &unique_targets {
         let deltas = state
             .store
-            .list_script_daily_deltas_in_range(code_hash, *hash_type, *is_type, from_date, to_date)
+            .list_script_daily_deltas_in_range(
+                code_hash,
+                *hash_type,
+                *is_type,
+                None,
+                bounds.map(|(_, end)| end),
+            )
             .map_err(|e| ApiError::internal(e.to_string()))?;
         for (date, delta) in deltas {
             let entry = daily_deltas.entry(date).or_insert((0, 0));
@@ -3347,25 +3402,40 @@ fn build_script_capacity_history_chart(
         }
     }
 
-    let has_history = !daily_deltas.is_empty() || cumulative_capacity != 0 || cumulative_used != 0;
-    let default_end_date = if to_date.is_none() && has_history {
-        Some(latest_complete_script_chart_date(state)?)
-    } else {
-        None
+    let Some((asked_start, end)) = bounds else {
+        if let Some(first) = daily_deltas.keys().next() {
+            return Err(ApiError::internal(format!(
+                "{title}: script daily deltas exist (the first on {}) but no block is indexed",
+                format_yyyymmdd_for_chart(*first)
+            )));
+        }
+        return empty(series, title);
     };
-    let chart_bounds = resolve_script_capacity_chart_bounds(
-        &daily_deltas,
-        from_date,
-        to_date,
-        default_end_date,
-        has_history,
-    );
-    let dates = if let Some((start, end)) = chart_bounds {
-        date_keys_inclusive(start, end).map_err(ApiError::internal)?
-    } else {
-        Vec::new()
+    // the history's first day: no day before it is answered (there is nothing to say of days
+    // before it existed); a window wholly before it answers no day
+    let Some(first_day) = daily_deltas.keys().next().copied() else {
+        return empty(series, title);
     };
+    // a window that opens before the history answers from its first day, and says so by its own
+    // first date and `firstDay`, never by rows of zero
+    let start = asked_start.map_or(first_day, |from| from.max(first_day));
 
+    let mut cumulative_capacity: i128 = 0;
+    let mut cumulative_used: i128 = 0;
+    for (date, (cap_delta, used_delta)) in daily_deltas.range(..start) {
+        (cumulative_capacity, cumulative_used) = apply_script_chart_delta(
+            cumulative_capacity,
+            cumulative_used,
+            *cap_delta,
+            *used_delta,
+            &format!(
+                "building the script capacity history before {start} at date {}",
+                date
+            ),
+        )?;
+    }
+
+    let dates = date_keys_inclusive(start, end).map_err(ApiError::internal)?;
     let mut data = Vec::with_capacity(dates.len());
     for date in dates {
         let (cap_delta, used_delta) = daily_deltas.get(&date).copied().unwrap_or((0, 0));
@@ -3387,12 +3457,15 @@ fn build_script_capacity_history_chart(
         );
     }
 
-    Ok(StackedAreaChartResponse {
-        data,
-        series,
-        title,
-        bands: None,
-    })
+    ScriptCapacityHistoryChartResponse::new(
+        StackedAreaChartResponse {
+            data,
+            series,
+            title,
+            bands: None,
+        },
+        Some(format_yyyymmdd_for_chart(first_day)),
+    )
 }
 
 /// A script's capacity history plus the peak of the total it holds (SC-S8).
@@ -3405,10 +3478,33 @@ pub struct ScriptCapacityHistoryChartResponse {
     /// The FIRST day holding the greatest sum of all series (used + unused =
     /// total CKB held), exact; `None` for an empty chart.
     pub total_peak: Option<crate::response::ChartPeak>,
+    /// The history's own first day, whatever window was asked (lane L7): the
+    /// answer's first day where the window opens at or before it, an earlier
+    /// day where the window opens inside the history, so a reader knows
+    /// whether the answer's first day is the history's beginning or only the
+    /// window's edge. `None` for an empty chart.
+    pub first_day: Option<String>,
 }
 
 impl ScriptCapacityHistoryChartResponse {
-    fn new(chart: StackedAreaChartResponse) -> Result<Self, ApiRouteError> {
+    fn new(
+        chart: StackedAreaChartResponse,
+        first_day: Option<String>,
+    ) -> Result<Self, ApiRouteError> {
+        if first_day.is_some() != !chart.data.is_empty()
+            || first_day
+                .as_deref()
+                .zip(chart.data.first())
+                .is_some_and(|(first_day, first_point)| first_day > first_point.date.as_str())
+        {
+            return Err(ApiError::internal(format!(
+                "chart {:?}: its history's first day {:?} does not open its {} answered days (the first {:?})",
+                chart.title,
+                first_day,
+                chart.data.len(),
+                chart.data.first().map(|point| point.date.as_str())
+            )));
+        }
         let mut totals = Vec::with_capacity(chart.data.len());
         for point in &chart.data {
             let mut total = 0i128;
@@ -3440,7 +3536,11 @@ impl ScriptCapacityHistoryChartResponse {
                 .map(|(date, value)| (date.as_str(), value.as_str())),
         )
         .map_err(|e| ApiError::internal(format!("chart {:?} total peak: {e}", chart.title)))?;
-        Ok(Self { chart, total_peak })
+        Ok(Self {
+            chart,
+            total_peak,
+            first_day,
+        })
     }
 }
 
@@ -3449,8 +3549,11 @@ async fn get_script_capacity_history_chart(
     Path(name): Path<String>,
     Query(params): Query<ScriptCapacityHistoryQuery>,
 ) -> ApiResult<ScriptCapacityHistoryChartResponse> {
-    let (from_date, to_date) = parse_chart_date_range(params.from.as_deref(), params.to.as_deref())
-        .map_err(|msg| ApiError::bad_request(&msg))?;
+    let window = parse_script_chart_window(
+        params.from.as_deref(),
+        params.to.as_deref(),
+        params.days.as_deref(),
+    )?;
 
     let code_hash_filter = params
         .code_hash
@@ -3489,14 +3592,11 @@ async fn get_script_capacity_history_chart(
         }
     }
 
-    ok(ScriptCapacityHistoryChartResponse::new(
-        build_script_capacity_history_chart(
-            &state,
-            targets,
-            format!("{name} Capacity History"),
-            from_date,
-            to_date,
-        )?,
+    ok(build_script_capacity_history_chart(
+        &state,
+        targets,
+        format!("{name} Capacity History"),
+        window,
     )?)
 }
 
@@ -3516,8 +3616,11 @@ async fn get_script_capacity_history_chart_by_code_hash(
     State(state): State<Arc<AppState>>,
     Query(params): Query<ScriptCapacityHistoryByCodeHashQuery>,
 ) -> ApiResult<ScriptCapacityHistoryChartResponse> {
-    let (from_date, to_date) = parse_chart_date_range(params.from.as_deref(), params.to.as_deref())
-        .map_err(|msg| ApiError::bad_request(&msg))?;
+    let window = parse_script_chart_window(
+        params.from.as_deref(),
+        params.to.as_deref(),
+        params.days.as_deref(),
+    )?;
 
     let code_hash = parse_hash32(&params.code_hash, "code_hash")?;
     let kind_filter = parse_script_kind_filter(params.script_kind.as_deref())?;
@@ -3531,8 +3634,8 @@ async fn get_script_capacity_history_chart_by_code_hash(
             .iter()
             .map(|is_type| (code_hash.clone(), hash_type, *is_type))
             .collect();
-        return ok(ScriptCapacityHistoryChartResponse::new(
-            build_script_capacity_history_chart(&state, targets, title, from_date, to_date)?,
+        return ok(build_script_capacity_history_chart(
+            &state, targets, title, window,
         )?);
     }
 
@@ -3587,8 +3690,8 @@ async fn get_script_capacity_history_chart_by_code_hash(
         }
     }
 
-    ok(ScriptCapacityHistoryChartResponse::new(
-        build_script_capacity_history_chart(&state, targets, title, from_date, to_date)?,
+    ok(build_script_capacity_history_chart(
+        &state, targets, title, window,
     )?)
 }
 
@@ -3596,8 +3699,9 @@ async fn get_script_capacity_history_chart_by_code_hash(
 mod tests {
     use super::{
         apply_script_chart_delta, checked_capacity_totals,
-        latest_complete_script_chart_date_from_tip, observed_type_id_versions, reference_own_stats,
-        resolve_script_capacity_chart_bounds, verified_multisig_config, CodeCellQuery, ListParams,
+        latest_complete_script_chart_date_from_tip, observed_type_id_versions,
+        parse_script_chart_window, reference_own_stats, resolve_script_chart_days,
+        verified_multisig_config, CodeCellQuery, ListParams, ScriptChartWindow,
     };
     use axum::extract::Query;
     use axum::http::StatusCode;
@@ -3605,7 +3709,6 @@ mod tests {
     use ckb_types::{packed, prelude::*};
     use ckbadger_store::types::ScriptVersionInfo;
     use ckbadger_store::ScriptReferenceInfo;
-    use std::collections::BTreeMap;
 
     #[test]
     fn type_id_history_selects_observed_versions_across_families_and_unknown() {
@@ -3740,30 +3843,112 @@ mod tests {
         );
     }
 
+    /// Lane L7: every window ends at the ONE last complete day — the whole history (it was
+    /// `resolve_script_capacity_chart_bounds_extends_unbounded_chart_to_latest_complete_day`),
+    /// a `from` alone (it was `…_preserves_from_only_flat_history`), a `days` span.
     #[test]
-    fn resolve_script_capacity_chart_bounds_extends_unbounded_chart_to_latest_complete_day() {
-        let daily_deltas = BTreeMap::from([(20240115, (100, 40))]);
-
+    fn a_script_chart_window_ends_at_the_last_complete_day() {
+        let dates = |from, to| ScriptChartWindow::Dates { from, to };
         assert_eq!(
-            resolve_script_capacity_chart_bounds(&daily_deltas, None, None, Some(20240117), true,),
-            Some((20240115, 20240117))
+            resolve_script_chart_days(dates(None, None), Some(20240117)).unwrap(),
+            Some((None, 20240117))
+        );
+        assert_eq!(
+            resolve_script_chart_days(dates(Some(20240116), None), Some(20240117)).unwrap(),
+            Some((Some(20240116), 20240117))
+        );
+        assert_eq!(
+            resolve_script_chart_days(dates(None, Some(20240117)), Some(20240117)).unwrap(),
+            Some((None, 20240117))
+        );
+        assert_eq!(
+            resolve_script_chart_days(ScriptChartWindow::Days(30), Some(20240117)).unwrap(),
+            Some((Some(20231219), 20240117))
+        );
+        assert_eq!(
+            resolve_script_chart_days(ScriptChartWindow::Days(1), Some(20240301)).unwrap(),
+            Some((Some(20240301), 20240301))
+        );
+        // across a leap day: 2024-02-29 is one of the 365
+        assert_eq!(
+            resolve_script_chart_days(ScriptChartWindow::Days(365), Some(20241231)).unwrap(),
+            Some((Some(20240102), 20241231))
         );
     }
 
+    /// Lane L7: a day not complete is refused, never clamped to the last complete one.
     #[test]
-    fn resolve_script_capacity_chart_bounds_preserves_from_only_flat_history() {
-        let daily_deltas = BTreeMap::new();
-
+    fn a_script_chart_window_asking_a_day_not_complete_is_refused() {
+        let dates = |from, to| ScriptChartWindow::Dates { from, to };
+        for window in [
+            dates(None, Some(20240118)),
+            dates(Some(20240110), Some(20240118)),
+            dates(Some(20240118), None),
+            dates(Some(20240201), Some(20240202)),
+        ] {
+            let (status, body) = resolve_script_chart_days(window, Some(20240117)).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{window:?}");
+            assert!(
+                body.0
+                    .message
+                    .contains("after the last complete chain day 2024-01-17"),
+                "{window:?}: {}",
+                body.0.message
+            );
+        }
+        // no indexed block: the whole history is nothing, a window cannot be answered yet
         assert_eq!(
-            resolve_script_capacity_chart_bounds(
-                &daily_deltas,
-                Some(20240116),
-                None,
-                Some(20240117),
-                true,
-            ),
-            Some((20240116, 20240117))
+            resolve_script_chart_days(dates(None, None), None).unwrap(),
+            None
         );
+        for window in [ScriptChartWindow::Days(30), dates(None, Some(20240101))] {
+            let (status, body) = resolve_script_chart_days(window, None).unwrap_err();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{window:?}");
+            assert_eq!(body.0.error, "initializing", "{window:?}");
+        }
+    }
+
+    #[test]
+    fn a_script_chart_window_is_parsed_or_refused_with_why() {
+        assert_eq!(
+            parse_script_chart_window(Some("2024-01-02"), Some("20240105"), None).unwrap(),
+            ScriptChartWindow::Dates {
+                from: Some(20240102),
+                to: Some(20240105)
+            }
+        );
+        assert_eq!(
+            parse_script_chart_window(None, None, Some("90")).unwrap(),
+            ScriptChartWindow::Days(90)
+        );
+        assert_eq!(
+            parse_script_chart_window(None, None, Some("50000")).unwrap(),
+            ScriptChartWindow::Days(50_000)
+        );
+        for (from, to, days, says) in [
+            (None, None, Some("0"), "Invalid days '0'"),
+            (None, None, Some("50001"), "Invalid days '50001'"),
+            (None, None, Some("-1"), "Invalid days '-1'"),
+            (None, None, Some("1.5"), "Invalid days '1.5'"),
+            (None, None, Some(""), "Invalid days ''"),
+            (Some("2024-01-01"), None, Some("30"), "not both"),
+            (None, Some("2024-01-01"), Some("30"), "not both"),
+            (
+                Some("2024-01-05"),
+                Some("2024-01-04"),
+                None,
+                "from date is after to date",
+            ),
+            (Some("yesterday"), None, None, "Invalid from date"),
+        ] {
+            let (status, body) = parse_script_chart_window(from, to, days).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(
+                body.0.message.contains(says),
+                "{from:?} {to:?} {days:?}: {}",
+                body.0.message
+            );
+        }
     }
 
     #[test]

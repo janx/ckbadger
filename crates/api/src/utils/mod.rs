@@ -28,7 +28,7 @@ pub use assets::{
 };
 pub use format::{
     date_keys_inclusive, format_duration, parse_chart_date_range, parse_chart_date_yyyymmdd,
-    shannon_to_ckb, shannon_to_ckb_signed, shannon_to_ckb_u128,
+    shannon_to_ckb, shannon_to_ckb_signed, shannon_to_ckb_u128, MAX_CHART_DAYS,
 };
 pub use hash::{parse_asset_id_max32, parse_hash32, HASH32_LEN};
 pub use http::shared_http_client;
