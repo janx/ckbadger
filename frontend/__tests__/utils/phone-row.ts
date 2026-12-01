@@ -47,7 +47,7 @@ export function statedHeadPx(row: Element): number {
 
 /**
  * The items of the separated lists inside an element (`Dotted`), each as its words without the
- * separator that closes it: what a line holds, item by item, as a reader meets them.
+ * separator hung before it: what a line holds, item by item, as a reader meets them.
  */
 export function dottedItems(el: Element): string[] {
   return Array.from(el.querySelectorAll('[data-dotted-item]')).map((item) => {

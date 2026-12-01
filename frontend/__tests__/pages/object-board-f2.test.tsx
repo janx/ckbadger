@@ -764,8 +764,7 @@ it('draws each fact’s helper as whole phrases between separators', async () =>
       ...within(rail)
         .getByText(label)
         .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
-      // re-pinned (wave A's ask 5): the dot closes the item before the next, not opens it
-    ].map((item) => item.textContent!.replace(/\s+/g, ' ').trim().replace(/ ·$/, ''));
+    ].map((item) => item.textContent!.replace(/\s+/g, ' ').replace(/^ · /, '').trim());
   await within(rail).findByText(fullText('1 transfer since minting'));
   expect(note('Last moved')).toEqual(['#20,801,533', '1 transfer since minting']);
   expect(note('CKB held in its cell')).toEqual(['320 occupied', '0 free']);

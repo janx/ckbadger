@@ -247,8 +247,7 @@ describe('ActivityFeed', () => {
     // is the name's hover.
     const type = first.querySelector('[data-role="row-head"] [data-role="detail"]') as HTMLElement;
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
-    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
-    expect(type).toHaveTextContent(/^\.bit Time Index State · \.bit Time Info$/);
+    expect(type).toHaveTextContent(/^· \.bit Time Index State · \.bit Time Info$/);
     expect(first).not.toHaveTextContent(/type calls/);
     // A line breaks between calls, never inside one.
     const call = within(type).getByRole('link', { name: '.bit Time Info' });
@@ -430,8 +429,7 @@ describe('ActivityFeed', () => {
     // re-pinned on purpose (C7, at the merge into resync/type-codes): a row names the recognised
     // code that ran first, where it names its scripts (the row's `recognizedTypes`, now stated
     // in the fixture as the route sends it), then its calls
-    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
-    expect(details).toEqual(['Spore · ', 'CKBFS · ', 'Nervape Shadow Lock']);
+    expect(details).toEqual([' · Spore', ' · CKBFS', ' · Nervape Shadow Lock']);
     expect(within(row).getByRole('link', { name: 'CKBFS' })).toHaveAttribute(
       'title',
       `CKBFS(0xcd6ecb${'00'.repeat(14)}2500)`
@@ -457,8 +455,7 @@ describe('ActivityFeed', () => {
     // code that ran first, where it names its scripts (the row's `recognizedTypes`, now stated
     // in the fixture as the route sends it), then its calls ("· xUDT · lock 0xab0e…")
     const details = [...row.querySelectorAll('[data-role="detail"]')].map((e) => e.textContent);
-    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
-    expect(details).toEqual(['xUDT · ', 'lock 0xab0ede00…00e09f']);
+    expect(details).toEqual([' · xUDT', ' · lock 0xab0ede00…00e09f']);
     expect(within(row).getByRole('link', { name: 'lock 0xab0ede00…00e09f' })).toHaveAttribute(
       'title',
       `lock 0xab0ede00…00e09f(0x4b0000${'00'.repeat(14)}838e)`

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { CLOSED_ITEM, closedBy, closesAfter, unitNode } from '@/components/ui/units';
+import { unitNode } from '@/components/ui/units';
 
 /**
  * The three voices of a phone row (boards L1–L8): the identity line, the line that says what the
@@ -186,7 +186,7 @@ export function Labelled({
   );
 }
 
-/** Set inside a separated list: a list inside another would join its items to the outer's. */
+/** Set inside a separated list: a list inside another would break the hanging geometry. */
 const InDotted = createContext(false);
 
 const GROUP = Symbol('dotted group');
@@ -233,26 +233,28 @@ const shownPart = (part: ReactNode) =>
 
 /**
  * The one separator-joined list (PA-25, PB-23): parts joined by a quiet middle dot, empty parts
- * left out, so no separator is ever left with nothing after it. A separator closes the item before
- * it and keeps with that item's last word (wave A's board, ask 5, ruled by the owner as
- * recommended on 2026-11-30: one rule for the site, the dot keeps with the word before it and no
- * line begins with a separator): where the next item does not fit what is left of the row, the row
- * ends with "·" and the next item starts the next row at the list's edge. It replaces the hung
- * separator of PA-25, which belonged to the item after it and was clipped where that item started
- * a row: the row's end then showed no dot, and the next row read as more of the last item.
+ * left out, so no separator is ever left with nothing after it. A separator belongs to the item
+ * after it: a line breaks before the dot, never after it, and a dot is not drawn when its item
+ * starts a line.
  *
- * The geometry, in CSS alone: the list is a wrapping flex row with a 1ch gap; every item but the
- * last ends with its separator " · " (`closedBy`: the dot held to the item's last character, inside
- * a count it ends with; the space after the dot is the item's last, and a line's last space is not
- * drawn), so mid-row the item, the space, the dot and the gap read "a · b", and an item's width is
- * its text and " ·" (a row's end never draws more). `min-w-0` lets it shrink inside a flex row; an
- * item too long for a row wraps inside itself, its separator still on its last line. Nothing is
- * clipped, nothing hangs past the list's box.
+ * The geometry, in CSS alone: the list is a wrapping flex row that clips what lies LEFT of its box
+ * and nothing else (clip-path inset(-1em -100vw -1em -0.75ch)): never its right, so a unit wider
+ * than the list shows past its edge, where the page-overflow check sees it, instead of being cut
+ * with no scroll and no error (overflow-hidden cut it). `min-w-0` lets it shrink inside a flex
+ * row. The left edge stands 0.75ch out: a hung "· " has its dot in the cell that ends 1ch left of
+ * the box, still clipped, while the first item's focus ring (1 px at a 2 px offset, 3 px out;
+ * 0.75ch is 4.95 px at 11 px, 5.85 px at 13 px) is not cut.
+ * Every item after the first hangs its " · " 2ch left of its own text (`pl-[2ch] -indent-[2ch]`)
+ * and pulls its box 2ch left (`-ml-[2ch]`). Mid-line the 3ch gap less those 2ch leaves 1ch before
+ * the dot ("a · b"); at a line's start the dot lies in the 2ch left of the list's box and is
+ * clipped, and the item's text starts at the list's edge. An item too long for a line wraps inside
+ * itself, its further lines at its padding edge, the list's edge. What an item holds is reset to
+ * no indent (`indent-0`), as text-indent is inherited.
  *
  * The parts are flat: a list inside another refuses to render (pass its parts to the outer list;
  * a run the page names as one thing is a `dottedGroup`). The text reads "a · b · c" (the dots are
  * hidden from assistive technology, which reads the parts as a list of phrases). `className` sets
- * the list's own voice (size, ink); the gap is 1ch of it.
+ * the list's own voice (size, ink); the gap is 3ch of it.
  *
  * `oneLine`: the same parts and separators as inline text, for a line that never wraps (a table
  * cell that ends in an ellipsis): with no line to start, no separator can open or end one.
@@ -275,51 +277,54 @@ export function Dotted({
 }) {
   if (useContext(InDotted))
     throw new Error('a separated list inside another: pass its parts to the outer list');
-  // the shown items in order: a separator closes an item that another follows, unless that one is
-  // joined to it (it follows one space's room apart: the gap)
-  const shown = parts.map((part) =>
-    isGroup(part) ? part.parts.filter(shownPart) : shownPart(part) ? [part] : []
-  );
-  const joins = parts.flatMap((part, g) =>
-    shown[g].map((_, j) => isGroup(part) && j === 0 && part.joined === true)
-  );
   let index = 0;
   // An item is keyed by its place: a loose part by its place in the list, a group's part by its
   // place in its group, so a group's items stay the same elements while a group before it grows
-  // (a head's names opening behind the fold that stays after them).
-  const item = (part: ReactNode, key: string) => {
+  // (a head's names opening behind the fold that stays after them). A joined part draws no
+  // separator: it follows the item before it, one space's room apart (3ch gap less 2ch).
+  const item = (part: ReactNode, key: string, joined = false) => {
     const i = index++;
-    const closes = i + 1 < joins.length && !joins[i + 1];
-    // a separator: quiet by rule (R3); its dot and the space after it (the space before it is the
-    // hold's, `closedBy`)
-    const separator = (
-      <span data-dotted-separator="" aria-hidden="true" className="text-text-dim">
-        {'· '}
-      </span>
-    );
     if (oneLine)
       return (
         <span key={key} data-dotted-item="">
+          {/* a separator: quiet by rule (R3) */}
+          {i > 0 && !joined && (
+            <span data-dotted-separator="" aria-hidden="true" className="text-text-dim">
+              {' · '}
+            </span>
+          )}
           {unitNode(part)}
-          {closes && <> {separator}</>}
         </span>
       );
-    return (
-      <span
-        key={key}
-        data-dotted-item=""
-        // a part a page gave keeps the room of the mark drawn after it (`closedBy`, `CLOSED_ITEM`)
-        className={cn('min-w-0', closes && closesAfter(part) && CLOSED_ITEM)}
-      >
-        {/* a joined item: a space for the words read whole (a line drops it where the item starts one) */}
-        {i > 0 && joins[i] && ' '}
-        {closes ? closedBy(part, separator) : unitNode(part)}
+    if (i > 0 && joined)
+      return (
+        <span key={key} data-dotted-item="" className="-ml-[2ch] min-w-0">
+          {/* a space for the words read whole (a line drops it where the item starts one) */}{' '}
+          {unitNode(part)}
+        </span>
+      );
+    return i === 0 ? (
+      <span key={key} data-dotted-item="" className="min-w-0">
+        {unitNode(part)}
+      </span>
+    ) : (
+      <span key={key} data-dotted-item="" className="-ml-[2ch] min-w-0 pl-[2ch] -indent-[2ch]">
+        {/* a separator: quiet by rule (R3) */}
+        <span
+          data-dotted-separator=""
+          aria-hidden="true"
+          className="text-text-dim whitespace-nowrap"
+        >
+          {' · '}
+        </span>
+        <span className="indent-0">{unitNode(part)}</span>
       </span>
     );
   };
   const nodes = parts.flatMap((part, g) => {
-    if (!isGroup(part)) return shown[g].length ? [item(part, `${index}`)] : [];
-    if (shown[g].length === 0) return [];
+    if (!isGroup(part)) return shownPart(part) ? [item(part, `${index}`)] : [];
+    const shown = part.parts.filter(shownPart);
+    if (shown.length === 0) return [];
     const Group = part.nav ? 'nav' : 'span';
     return [
       <Group
@@ -328,7 +333,7 @@ export function Dotted({
         aria-label={part.nav?.label}
         className={cn('contents', part.className)}
       >
-        {shown[g].map((p, j) => item(p, `g${g}.${j}`))}
+        {shown.map((p, j) => item(p, `g${g}.${j}`, j === 0 && part.joined === true))}
       </Group>,
     ];
   });
@@ -345,7 +350,7 @@ export function Dotted({
         data-dotted=""
         className={cn(
           inline ? 'inline-flex' : 'flex',
-          'min-w-0 flex-wrap items-baseline gap-x-[1ch]',
+          'min-w-0 flex-wrap items-baseline gap-x-[3ch] [clip-path:inset(-1em_-100vw_-1em_-0.75ch)]',
           className
         )}
       >

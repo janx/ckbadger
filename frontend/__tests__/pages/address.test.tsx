@@ -527,16 +527,7 @@ describe('Address v3', () => {
     const list = nav.closest('[data-dotted]');
     expect(list).not.toBeNull();
     expect(list).toContainElement(screen.getByRole('heading', { name: 'Holdings' }));
-    // re-pinned (wave A's ask 5): each dot closes the item before it, so the heading's is the
-    // list's and the last link's none: three in the nav, four in the list
-    expect(nav.querySelectorAll('[data-dotted-separator]')).toHaveLength(3);
-    expect(list!.querySelectorAll('[data-dotted-separator]')).toHaveLength(4);
-    // the heading stands inline in its item, so the dot that closes it follows it on its line (a
-    // block heading put the dot on a line of its own: "· DAO cells" opened a line at 1440)
-    const holdingsHeading = screen.getByRole('heading', { name: 'Holdings' });
-    expect(holdingsHeading).toHaveClass('inline-flex');
-    expect(holdingsHeading).not.toHaveClass('flex');
-    expect(holdingsHeading.nextElementSibling).toHaveAttribute('data-separator');
+    expect(nav.querySelectorAll('[data-dotted-separator]')).toHaveLength(4);
     const loose = [...nav.querySelectorAll('*'), nav].flatMap((el) =>
       [...el.childNodes].filter(
         (n) =>
@@ -1673,7 +1664,8 @@ describe('Address v3', () => {
     );
     render(<AddressDetailPage />);
     await loaded();
-    // the words and their dot one held run (closedBy, wave A's ask 5): found by their whole text
+    // re-pinned (wave A's ask 5): the words and the dot that closes them one held run in the
+    // line's facts (running text, `Facts`): found by their whole text
     expect(await screen.findByText(fullText(/Expiry unavailable/))).toBeInTheDocument();
     expect(screen.getByText(/held since/)).toBeInTheDocument();
   });

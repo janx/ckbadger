@@ -51,9 +51,9 @@ describe('StatusStrip', () => {
     expect(dd).toHaveClass('text-text-bright', 'text-small', 'sm:text-body');
     // re-pinned (lane C6's fix round): a note is drawn by the helper, its count a unit inside the
     // note's span; the span is the note's ink and size
-    const note = within(dd)
-      .getByText(fullText('36 confirmations'))
-      .closest('[data-dotted-item] > span')!;
+    const count = within(dd).getByText(fullText('36 confirmations'));
+    expect(count).toHaveAttribute('data-count-unit');
+    const note = count.parentElement!;
     expect(note).toHaveTextContent(/^36 confirmations$/);
     expect(note).toHaveClass('text-small', 'text-text-dim');
     // the value itself carries no ink of its own: the dd's bright
@@ -80,9 +80,9 @@ describe('StatusStrip', () => {
     const list = dd.querySelector('[data-dotted]') as HTMLElement;
     expect(list).not.toBeNull();
     // the parts are the value and its note, in order; the separator is the list's (hidden from a
-    // screen reader), re-pinned (wave A's ask 5): it closes the value, never opens a line
+    // screen reader, never drawn at a line's start)
     const items = Array.from(list.querySelectorAll('[data-dotted-item]'));
-    expect(items.map((i) => i.textContent)).toEqual(['2026-11-14 12:54:57 UTC+8 · ', '4m ago']);
+    expect(items.map((i) => i.textContent)).toEqual(['2026-11-14 12:54:57 UTC+8', ' · 4m ago']);
     expect(list.querySelectorAll('[data-dotted-separator]')).toHaveLength(1);
     // below sm it wraps between its parts; from sm it does not wrap at all
     expect(list).toHaveClass('flex-wrap', 'sm:flex-nowrap');

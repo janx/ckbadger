@@ -676,13 +676,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           className="text-small gap-y-1"
           parts={[
             // the live cells' count is the head's status strip's (polish lane Y, Y2)
-            // inline in its item (not a block), so the dot that closes it follows it on its line
-            <PromptHeading
-              key="heading"
-              id="holdings-heading"
-              command="Holdings"
-              className="inline-flex"
-            />,
+            <PromptHeading key="heading" id="holdings-heading" command="Holdings" />,
             dottedGroup(
               held.map((c) => (
                 <Link

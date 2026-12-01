@@ -16,13 +16,18 @@ import type { GlobalActivity } from '@/lib/api';
  * of these components draws what it is handed by the helper, so its run breaks between its items.
  */
 const SPACED = /(^|\s)[·–](\s|$)/;
-/** The text nodes that hold a spaced mark outside the helper's units: drawn raw. */
+/**
+ * The text nodes that hold a spaced mark outside the helper's units: drawn raw. A separated list's
+ * own separator (`Dotted`'s, hung before its item, main's PA-25 geometry: board 17, ask 2) is the
+ * list's, not raw (lane C6's third fix round).
+ */
 function rawMarks(root: Element): string[] {
   const out: string[] = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement!;
-    if (el.closest('[data-separator], [data-nobreak], [data-count-unit]')) continue;
+    if (el.closest('[data-separator], [data-nobreak], [data-count-unit], [data-dotted-separator]'))
+      continue;
     if (SPACED.test(n.textContent ?? '')) out.push(n.textContent!);
   }
   return out;
