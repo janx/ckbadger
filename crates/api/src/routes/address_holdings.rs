@@ -1517,3 +1517,57 @@ fn identity_held_since(
     }
     Ok(since)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lane B7 fix round (READ-B7 B8): the holdings route reads a Nervos DAO
+    /// cell's data length by the one rule (`DaoParser`), not by a second
+    /// statement of the "8": a cell of 7 or 9 data bytes is refused in the
+    /// rule's words (its caller, `owner_cell`, names the address and the
+    /// cell).
+    #[test]
+    fn a_dao_cell_of_7_or_9_data_bytes_is_refused_by_the_one_rule() {
+        let store = CkbadgerStore::open_test_unified_temp().unwrap();
+        let dao_code: [u8; 32] =
+            hex::decode(ckbadger_indexer::parser::dao::DAO_CODE_HASH.trim_start_matches("0x"))
+                .unwrap()
+                .try_into()
+                .unwrap();
+        for len in [7i32, 9] {
+            let info = PositionedCellInfo::new(
+                ckbadger_store::LiveCellInfo {
+                    capacity: 200_00000000,
+                    lock_code_hash: [0x9b; 32],
+                    lock_hash_type: 1,
+                    lock_args: vec![0x01; 20],
+                    type_code_hash: Some(dao_code),
+                    type_hash_type: Some(1),
+                    type_args: Some(vec![]),
+                    data_size: len,
+                    udt_amount: None,
+                    data_hash: None,
+                },
+                100,
+            );
+            let error = classify(
+                ckbadger_indexer::parser::registry::Network::Mainnet,
+                &store,
+                &[0xd7; 32],
+                0,
+                &info,
+                [0x11; 32],
+            )
+            .err()
+            .expect("a Nervos DAO cell of other than 8 data bytes is refused")
+            .to_string();
+            for named in [
+                format!("{len} bytes of data"),
+                "this indexer reads only 8-byte Nervos DAO data".to_string(),
+            ] {
+                assert!(error.contains(&named), "{named} in {error}");
+            }
+        }
+    }
+}

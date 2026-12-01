@@ -2390,6 +2390,51 @@ async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
     }
 }
 
+/// Lane B7 fix round (READ-B7 B6): a PENDING transaction that creates a
+/// Nervos DAO cell of 7 zero bytes (chain-valid: the deployed DAO script does
+/// not data-check a DAO output 32 places from a deposit being withdrawn, and
+/// the node's own rule admits all-zero data of any length). Main's mirror
+/// listed it as an ordinary pending transaction (its builder skipped the
+/// output); the one rule refuses the cell when the mirror reads it, and the
+/// entry error names the transaction's output. Whether such a cell should be
+/// read instead is the owner's item; this pins what a client sees meanwhile.
+#[tokio::test]
+async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error_naming_it() {
+    use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
+
+    let (source, mirror, mut refresher) = setup(100);
+    let mut creating = TxBuilder::new(0x01)
+        .input(&hex32(0xF0), 0)
+        .output(100_00000000, 0xBB)
+        .build();
+    creating.outputs.push(RpcCellOutput {
+        capacity: format!("0x{:x}", 200_00000000u64),
+        lock: script(SECP_LOCK_CODE_HASH, 0xAA),
+        type_: Some(RpcScript {
+            code_hash: DAO_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: "0x".to_string(),
+        }),
+    });
+    creating.outputs_data.push(format!("0x{}", "00".repeat(7)));
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![([0x01; 32], entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction([0xF0; 32], committed_parent(0xF0, 301_00000000, 0xAA));
+    source.set_transaction([0x01; 32], lookup(creating, NodeTxStatus::Pending));
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.entry_errors, 1, "{outcome:?}");
+    let snapshot = mirror.load();
+    let message = &snapshot.status.entry_errors[0].message;
+    for named in ["output 1", "7 bytes of data"] {
+        assert!(message.contains(named), "{named} in {message}");
+    }
+    assert!(!snapshot.records.contains_key(&[0x01; 32]));
+}
+
 /// Lane B7: a resolved cell's Nervos DAO phase is read once, by the one rule
 /// (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal request), any
 /// other 8 bytes a withdrawing cell naming its deposit's block (a withdrawal
