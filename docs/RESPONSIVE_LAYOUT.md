@@ -260,8 +260,9 @@ The 640–767 band has one content width to design for. Below 640 the container 
   before them (inside a unit, after a count's noun). After a page's element (a link, a button, an
   amount), which the helper never draws into, the mark is a box of no width after the element,
   its words shown into 2ch of room the item's box keeps on its right; where the item flows as
-  words, a short element and its mark are a box of their own with that room, and a long one (40
-  or more of the words the helper counts in it) keeps its mark by a no-break space after it; a run nested at an item's end and a label held to its value (`labelled`) take the mark into
+  words, a short element or a button (an atomic box) and its mark are a box of their own with that
+  room, and a long one (40 or more of the words the helper counts in it) keeps its mark by a
+  no-break space after it; a run nested at an item's end and a label held to its value (`labelled`) take the mark into
   their own last box, after their last word. What follows from it: a separated run breaks BETWEEN
   its items. A fact shorter than 40 characters with its dot (what the line of a 360 px page holds
   at 14 px: 328 px at 0.6 em a glyph) is one box, whole wherever it fits its line; a longer one

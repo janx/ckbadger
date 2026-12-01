@@ -458,13 +458,16 @@ export function closedBy(node: ReactNode, mark: ReactNode, inFlow = false): Reac
     return cloneElement(node as ReactElement<{ close?: ReactNode }>, { close: mark });
   // in an item that flows as words (a long fact, prose, a run's one item), no box keeps the mark's
   // room (lane C6's fourth fix round, V1: the mark of no width lay over the next item's first
-  // letter, and under `text-wrap: pretty` a line broke before it): a short element is a box of its
-  // own with the mark in its room; a long one, words the helper counted (a link of a full hash, a
-  // control's words laid out as text), keeps the mark by a no-break space after it, measured with
-  // its last word as one piece (0 of 501 widths alone or opening a line after a link, a span, a
-  // control as text, a word broken at any character)
+  // letter, and under `text-wrap: pretty` a line broke before it): a short element, or a button
+  // (an atomic box, after which no space holds a mark: 307 of 501 widths opened a line), is a box
+  // of its own with the mark in its room; a long one, words the helper counted (a link of a full
+  // hash, a control's words laid out as text), keeps the mark by a no-break space after it, its
+  // last word and the mark one piece (0 of 501 widths alone or opening a line after a link, a span,
+  // a control as text, bold, a link broken at every character; a word broken anywhere that fills
+  // its last line to the very end leaves the mark to the next, 24 of 501 for a full hash)
   if (inFlow)
-    return wordsOf(node).chars >= FLOW_CHARS ? (
+    return wordsOf(node).chars >= FLOW_CHARS &&
+      !(isValidElement(node) && node.type === 'button') ? (
       <Fragment>
         {node}
         {heldMark('', mark)}

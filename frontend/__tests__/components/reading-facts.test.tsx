@@ -298,17 +298,19 @@ describe('Facts: a separated run written as JSX', () => {
     );
     const boxes = [...container.querySelectorAll(':scope p > [data-facts] > [data-fact]')];
     // re-pinned (lane C6's fourth fix round, M2): the link's run (68 characters) and the button's
-    // words (44) are long facts and flow as words, each mark held after the element by a no-break
-    // space (the element's last word and its mark one piece of the line); the short one is a box,
-    // its mark of no width in the room the box keeps
+    // words (44) are long facts and flow as words; the mark after the link is held by a no-break
+    // space (the link's last word and its mark one piece of the line), the button (an atomic box)
+    // and its mark are a box of their own with the mark's room; the short one is a box, its mark
+    // of no width in the room the box keeps
     expect(boxes[0]).not.toHaveClass('inline-block');
     expect(boxes[1]).not.toHaveClass('inline-block');
-    for (const box of boxes.slice(0, 2)) {
-      const held = box.lastElementChild!;
-      expect(held).toHaveAttribute('data-separator');
-      expect(held).toHaveClass('whitespace-nowrap');
-      expect(held.textContent).toBe('\u00a0·');
-    }
+    const held = boxes[0].lastElementChild!;
+    expect(held).toHaveAttribute('data-separator');
+    expect(held).toHaveClass('whitespace-nowrap');
+    expect(held.textContent).toBe('\u00a0·');
+    const button = boxes[1].querySelector('button')!;
+    expect(button.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(button.nextElementSibling).toHaveAttribute('data-mark-after');
     expect(markAfter(boxes[2])!.textContent).toBe(' ·');
     expect(boxes[2]).toHaveClass('inline-block', 'pr-[2ch]');
     expect(markAfter(boxes[3])).toBeNull();
@@ -1164,6 +1166,25 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
       )
     ).toThrow(/A LongFact is one fact/);
     quiet.mockRestore();
+  });
+
+  // a long item that ends in a <button>: an atomic box, after which no space holds a mark; the
+  // button and its mark are a box of their own with the mark's room (the reader's form "R runs
+  // line: a button then the dot" opened a line at 307 of 501 widths with the no-break space)
+  it('gives a button at a flowing item’s end its own box with the mark’s room (V1)', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <span>●</span>
+          <button type="button">runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3</button>
+          <Separator /> reads witness #0
+        </Facts>
+      </p>
+    );
+    const button = container.querySelector('button')!;
+    expect(container.querySelector('[data-fact]')).not.toHaveClass('inline-block');
+    expect(button.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(button.nextElementSibling).toHaveAttribute('data-mark-after');
   });
 
   it('keeps a readout’s room the reading’s: its ghost’s items flow or box as the reading’s (M2)', () => {
