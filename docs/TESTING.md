@@ -773,12 +773,17 @@ with `--seed 42` and in 64.5 s at block 21,154,215 with `--seed 977`: 550 withdr
 pending (of 1,668 withdrawing cells live) and 493 completed (of 141,188 DAO cells consumed), every
 withdrawal of the 21 multi-deposit requests among them (450); 57 `dao_deposits` rows of pending and
 493 of completed withdrawals, 550 `dao_by_withdraw_tx` rows (493 also read as a request's by a
-completion's detail), 550 deposit rows through their lock's listing. Before the multi-deposit
-transactions were held whole, a run held 100 withdrawals in 19 to 31 s. Its tests:
-`crates/api/tests/api_dao_consumed_cells.rs` (a store the indexer's real live path wrote, the
-production router, a node answering from the same blocks; the store changed each way a record can
-disagree; an API of an older build; an anchor that leaves the chain during the record reads) and
-the module's own.
+completion's detail), 550 deposit rows through their lock's listing. At the second fix round's head
+(the walk, the listing's statements, the cap of 512) it passed with `--seed 42` in 63.3 s at block
+21,154,488 with the same counts: 22 transactions of the multi-deposit shape with 453 indices, 450
+withdrawals of 21 requests held from all 453; no seek missed, so no lock's listing was walked.
+Before the multi-deposit transactions were held, a run held 100 withdrawals in 19 to 31 s. Its
+tests: `crates/api/tests/api_dao_consumed_cells.rs` (a store the indexer's real live path wrote,
+the production router, a node answering from the same blocks; the store changed each way a record
+can disagree; an API of an older build; an anchor that leaves the chain during the record reads,
+or before the completions the rows state are settled; listings whose cursor is read one key
+further, dropped, or never advances; a draw that stops short of the completions; a run past the
+suite's budget) and the module's own.
 
 ### Entity Capacity Verification with an Indexed Calendar (S25)
 
