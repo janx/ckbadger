@@ -58,9 +58,18 @@ function headerMs(timestampMs: number): number {
  * the size of where the name stands (U-09): a mark's accessible name and the reading, both words
  * with no width of their own to fit, at the row size, so a reader hears the hash the reading
  * shows (R9; the mark's name was tight).
+ *
+ * Board 17 (lane HF7): where the version's name and its family's print alike, the name is written
+ * once ("xUDT · version …"; it read "xUDT · xUDT · version …", and on mainnet every version's words
+ * are its family's, lane I6B). Alike is what is printed: the two names as given, both printed here
+ * as they are, so names that differ by a space or a letter's case are both written.
  */
 export function markName(mark: HardforkScriptDeployment, size: ShortSize): string {
-  return `${mark.versionName} · ${mark.familyName} · version ${shortenHash(mark.versionHash, size)}`;
+  const name =
+    mark.versionName === mark.familyName
+      ? mark.versionName
+      : `${mark.versionName} · ${mark.familyName}`;
+  return `${name} · version ${shortenHash(mark.versionHash, size)}`;
 }
 
 /**
