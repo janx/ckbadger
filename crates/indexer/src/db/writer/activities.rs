@@ -2964,6 +2964,74 @@ mod tests {
         );
     }
 
+    /// Lane B7: the builder reads a Nervos DAO output's phase by the one rule
+    /// (`DaoParser::phase_at`). 8 zero bytes are a deposit and any other 8
+    /// bytes a withdrawal request naming its deposit's block, as before; a
+    /// Nervos DAO output whose data is not 8 bytes is refused with the cell's
+    /// network, block, out point and length. The builder's own copy of the
+    /// rule skipped such an output: no action, no error.
+    #[test]
+    fn a_dao_output_is_read_by_the_one_rule_and_one_of_7_or_9_bytes_is_refused() {
+        let dao_code_hash = crate::rpc::parse_hex_to_bytes(crate::parser::dao::DAO_CODE_HASH);
+        let dao_output = |data: Vec<u8>| {
+            make_output(
+                0xA1,
+                300_00000000,
+                Some(dao_code_hash.clone()),
+                None,
+                Some(vec![]),
+                data,
+            )
+        };
+        let build = |output: &OwnedOutput| {
+            build_tx_actions_for_block_no_detectors(&[TxView {
+                tx_hash: &[0x6C; 32],
+                block_hash: &[0xD1; 32],
+                tx_index: 1,
+                block_number: 19_900_000,
+                timestamp: 1_700_300_000,
+                is_cellbase: false,
+                dotbit_action: None,
+                inputs: vec![],
+                outputs: vec![
+                    make_output(0xB2, 61_00000000, None, None, None, vec![]).view(),
+                    output.view(),
+                ],
+            }])
+        };
+        let dao_actions = |output: &OwnedOutput| -> Vec<(String, serde_json::Value)> {
+            build(output).unwrap()[0]
+                .protocol_actions
+                .iter()
+                .filter(|a| a.protocol == "dao")
+                .map(|a| (a.action.clone(), a.metadata_value().unwrap()))
+                .collect()
+        };
+
+        let deposit = dao_actions(&dao_output(vec![0u8; 8]));
+        assert_eq!(deposit.len(), 1);
+        assert_eq!(deposit[0].0, "deposit");
+        assert_eq!(deposit[0].1["capacity"], 300_00000000i64);
+        let request = dao_actions(&dao_output(19_800_000u64.to_le_bytes().to_vec()));
+        assert_eq!(request.len(), 1);
+        assert_eq!(request[0].0, "withdraw_request");
+        assert_eq!(request[0].1["depositBlock"], 19_800_000i64);
+
+        for len in [7usize, 9] {
+            let err = build(&dao_output(vec![0u8; len]))
+                .expect_err("a Nervos DAO output of other than 8 data bytes is refused")
+                .to_string();
+            for named in [
+                format!("0x{}:1", hex::encode([0x6Cu8; 32])),
+                "mainnet".to_string(),
+                "block 19900000".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+    }
+
     #[test]
     fn test_dao_withdraw_request_multiplicity_preserved_for_repeated_identical_outputs() {
         // Same legitimate-repeat shape as the deposit case above: a single tx

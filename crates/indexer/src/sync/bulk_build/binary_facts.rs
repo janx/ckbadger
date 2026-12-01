@@ -2562,6 +2562,67 @@ mod tests {
         assert!(DaoParser::parse_dao_state(&data).is_none());
     }
 
+    /// Lane B7: the bulk sync's facts builder, where a bulk build first reads
+    /// a cell, reads a Nervos DAO cell's phase by the one rule
+    /// (`DaoParser::phase_at`): 8 zero bytes a deposit, any other 8 bytes a
+    /// withdrawing cell naming its deposit's block, as before; data of any
+    /// other length is refused with the cell's network, block, out point and
+    /// length.
+    #[test]
+    fn the_facts_builder_reads_a_dao_cell_by_the_one_rule_and_refuses_7_or_9_bytes() {
+        use crate::rpc::{CellOutput, Script};
+        let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+        let dao_output = CellOutput {
+            capacity: format!("0x{:x}", 200_00000000u64),
+            lock: Script {
+                code_hash: SECP256K1_CODE_HASH.to_string(),
+                hash_type: "type".to_string(),
+                args: hex(&[0x22; 20]),
+            },
+            type_: Some(Script {
+                code_hash: crate::parser::dao::DAO_CODE_HASH.to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            }),
+        };
+        // The DAO cell is output 0 of the block's second transaction (block 100).
+        let facts = |data: Vec<u8>| {
+            let block = json_block_with_outputs(vec![(dao_output.clone(), data)]);
+            let raw = raw_block_from_rpc(&block).expect("a block a node serves");
+            let tx_hash: [u8; 32] = raw.block.transactions()[1].hash().unpack();
+            let state = build_bulk_facts_arena_from_raw_blocks(
+                &[raw],
+                &IdentityInterner::default(),
+                Network::Mainnet,
+            )
+            .map(|(arena, _)| arena.cells[1].dao_state);
+            (tx_hash, state)
+        };
+
+        assert_eq!(facts(vec![0u8; 8]).1.unwrap(), Some(DaoCellState::Deposit));
+        assert_eq!(
+            facts(123u64.to_le_bytes().to_vec()).1.unwrap(),
+            Some(DaoCellState::WithdrawRequest {
+                deposit_block_number: 123
+            })
+        );
+        for len in [7usize, 9] {
+            let (tx_hash, state) = facts(vec![0u8; len]);
+            let err = format!(
+                "{:#}",
+                state.expect_err("a Nervos DAO cell of other than 8 data bytes is refused")
+            );
+            for named in [
+                format!("0x{}:0", hex::encode(tx_hash)),
+                "mainnet".to_string(),
+                "block 100".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // code_hash_to_semantic_tag tests
     // -----------------------------------------------------------------------

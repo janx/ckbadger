@@ -4385,4 +4385,36 @@ mod tests {
                 .is_empty()
         );
     }
+
+    /// Lane B7: the detail reads a Nervos DAO cell's phase from its data by
+    /// the indexer's one rule (`DaoParser::phase`): 8 zero bytes a deposit,
+    /// any other 8 bytes a withdrawing cell naming its deposit's block; data
+    /// of any other length is a 500 naming the cell's out point and length
+    /// (as it was before the one rule: this route already refused it).
+    #[test]
+    fn dao_phase_reads_the_data_by_the_one_rule_and_refuses_7_or_9_bytes() {
+        let dao = Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
+        let phase = |data: &[u8]| dao_phase(dao, DaoPhaseSource::Data(data), &[0x7a; 32], 2);
+        assert_eq!(phase(&[0u8; 8]).unwrap(), Some(DaoPhaseResponse::Deposit));
+        assert_eq!(
+            phase(&123u64.to_le_bytes()).unwrap(),
+            Some(DaoPhaseResponse::Withdrawing {
+                deposit_block: "123".to_string()
+            })
+        );
+        for len in [7usize, 9] {
+            let (status, error) = phase(&vec![0u8; len]).unwrap_err();
+            assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+            for named in [
+                format!("0x{}:2", hex::encode([0x7au8; 32])),
+                format!("{len} bytes of data"),
+            ] {
+                assert!(
+                    error.message.contains(&named),
+                    "{len} bytes: {named} in {}",
+                    error.message
+                );
+            }
+        }
+    }
 }

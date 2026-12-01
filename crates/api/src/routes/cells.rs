@@ -6024,6 +6024,38 @@ mod tests {
         assert_eq!(labels, [("deposit_block_number", 0, 8, "20888889")]);
     }
 
+    /// Lane B7: the cell page's data decode reads a Nervos DAO cell's phase by
+    /// the indexer's one rule (`DaoParser::phase`); data of a length other
+    /// than 8 under the DAO's type is refused (naming the network, the block
+    /// that created the cell and the length; the route adds the out point),
+    /// never decoded as no DAO cell. Its copy of the rule answered no decode.
+    #[test]
+    fn test_analyze_cell_data_refuses_a_dao_cell_of_7_or_9_bytes() {
+        let info = positioned(LiveCellInfo {
+            type_code_hash: Some(
+                hex::decode(DAO_CODE_HASH.trim_start_matches("0x"))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ),
+            ..make_payload()
+        });
+        for len in [7usize, 9] {
+            let err = format!(
+                "{:#}",
+                analyze(&info, &vec![0u8; len])
+                    .expect_err("a Nervos DAO cell of other than 8 data bytes is refused")
+            );
+            for named in [
+                "mainnet".to_string(),
+                "block 100".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+    }
+
     #[test]
     fn test_analyze_cell_data_detects_dep_group_segments() {
         let info = make_info();

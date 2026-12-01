@@ -459,6 +459,39 @@ mod tests {
         assert_eq!(deposits.len(), 0);
     }
 
+    /// Lane B7: a Nervos DAO cell whose data is not 8 bytes is no deposit
+    /// to skip: it is refused with the cell's out point and length.
+    #[test]
+    fn test_parse_deposits_from_cells_refuses_7_or_9_data_bytes() {
+        let network = crate::parser::registry::Network::Mainnet;
+        use super::super::cell::ParsedCell;
+        for len in [7usize, 9] {
+            let cells = vec![ParsedCell {
+                capacity: 200_00000000,
+                lock_code_hash: vec![0; 32],
+                lock_hash_type: 1,
+                lock_args: vec![0; 20],
+                lock_script_hash: vec![1; 32],
+                type_code_hash: Some(parse_hex_to_bytes(DAO_CODE_HASH)),
+                type_hash_type: Some(1),
+                type_args: Some(vec![]),
+                type_script_hash: Some(vec![2; 32]),
+                data_hash: [0; 32],
+                data_size: i32::try_from(len).unwrap(),
+                data: vec![0; len],
+            }];
+            let err = DaoParser::parse_deposits_from_cells(network, &[0xd7; 32], &cells)
+                .expect_err("a Nervos DAO cell of other than 8 data bytes is refused")
+                .to_string();
+            for named in [
+                format!("0x{}:0", hex::encode([0xd7u8; 32])),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+    }
+
     #[test]
     fn test_parse_withdraw_requests_errors_on_missing_input() {
         let network = crate::parser::registry::Network::Mainnet;

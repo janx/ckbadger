@@ -2334,6 +2334,68 @@ async fn test_withdrawal_from_an_uncommitted_request_is_an_entry_error() {
     assert!(!snapshot.records.contains_key(&[0x01; 32]));
 }
 
+/// Lane B7: the mirror reads a Nervos DAO cell's phase by the indexer's one
+/// rule (`DaoParser::phase`). A spent Nervos DAO cell whose data is not 8
+/// bytes is an entry error naming its out point and length; the mirror's copy
+/// of the rule took it for no withdrawal request and interpreted the
+/// transaction as if the cell were an ordinary one.
+#[tokio::test]
+async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
+    use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
+
+    for len in [7usize, 9] {
+        let (source, mirror, mut refresher) = setup(100);
+        let mut parent = TxBuilder::new(0xD1).input(&hex32(0xD0), 0).build();
+        parent.outputs.push(RpcCellOutput {
+            capacity: format!("0x{:x}", 300_00000000u64),
+            lock: script(SECP_LOCK_CODE_HASH, 0xAA),
+            type_: Some(RpcScript {
+                code_hash: DAO_CODE_HASH.to_string(),
+                hash_type: "type".to_string(),
+                args: "0x".to_string(),
+            }),
+        });
+        parent
+            .outputs_data
+            .push(format!("0x{}", hex::encode(vec![0x01u8; len])));
+        source.set_transaction(
+            [0xD1; 32],
+            PoolTxLookup {
+                status: NodeTxStatus::Committed,
+                transaction: Some(parent),
+                block_number: Some(2_000),
+                block_hash: Some([0xB1; 32]),
+            },
+        );
+
+        let spend = TxBuilder::new(0x01)
+            .input(&hex32(0xD1), 0)
+            .output(300_00000000, 0xAA)
+            .build();
+        source.set_info(pool_info(1));
+        source.set_raw_pool(RawTxPool {
+            pending: vec![([0x01; 32], entry(1_700_000_000_000))],
+            proposed: vec![],
+        });
+        source.set_transaction([0x01; 32], lookup(spend, NodeTxStatus::Pending));
+
+        let outcome = refresher.refresh_once().await;
+        assert_eq!(outcome.entry_errors, 1, "{len} bytes: {outcome:?}");
+        let snapshot = mirror.load();
+        let message = &snapshot.status.entry_errors[0].message;
+        for named in [
+            format!("0x{}, output 0", hex::encode([0xD1u8; 32])),
+            format!("{len} bytes"),
+        ] {
+            assert!(
+                message.contains(&named),
+                "{len} bytes: {named} in {message}"
+            );
+        }
+        assert!(!snapshot.records.contains_key(&[0x01; 32]));
+    }
+}
+
 /// Pool participants come from the same row derivation committed rows use.
 ///
 /// The mirror used to re-derive `has_input`/`has_output` from its resolved

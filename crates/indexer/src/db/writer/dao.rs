@@ -1632,6 +1632,55 @@ mod tests {
         );
     }
 
+    /// Lane B7: the live DAO writer, where live sync first reads a Nervos DAO
+    /// cell's phase, reads every DAO output by the one rule
+    /// (`DaoParser::phase_at`): 8 zero bytes are a deposit (its lifecycle
+    /// entry is created) and the request a deposit's spend creates is paired
+    /// as before; a DAO output whose data is not 8 bytes is refused with the
+    /// cell's network, block, out point and length. The writer's copies of
+    /// the rule (`dao_tx_outputs`, `parse_deposits_from_cells`) took such a
+    /// cell for no DAO cell at all: the batch committed without it.
+    #[test]
+    fn test_live_dao_batch_reads_outputs_by_the_one_rule_and_refuses_7_or_9_bytes() {
+        let fx = Fixture::new();
+        let deposit = tx(
+            0xd1,
+            101,
+            &[],
+            vec![
+                plain_cell(61_00000000, &LOCK),
+                deposit_cell(DEPOSIT_CAPACITY, &LOCK),
+            ],
+        );
+        let resolved = fx.resolve(&[deposit], &ars(&[(101, AR_DEPOSIT)])).unwrap();
+        let staged = resolved.staged_entries();
+        let entry = &staged[&keys::encode_outpoint(&[0xd1; 32], 1).to_vec()];
+        assert_eq!(entry.status, 0);
+        assert_eq!(entry.capacity, DEPOSIT_CAPACITY);
+        assert_eq!(entry.occupied_capacity, 102_00000000);
+        assert_eq!(entry.deposit_block_number, 101);
+
+        for len in [7usize, 9] {
+            let mut cell = deposit_cell(DEPOSIT_CAPACITY, &LOCK);
+            cell.data = vec![0u8; len];
+            cell.data_size = i32::try_from(len).unwrap();
+            let bad = tx(0xd1, 101, &[], vec![plain_cell(61_00000000, &LOCK), cell]);
+            let err = format!(
+                "{:#}",
+                fx.resolve(&[bad], &ars(&[(101, AR_DEPOSIT)]))
+                    .expect_err("a Nervos DAO output of other than 8 data bytes is refused")
+            );
+            for named in [
+                format!("0x{}:1", hex::encode([0xd1u8; 32])),
+                "mainnet".to_string(),
+                "block 101".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+    }
+
     #[test]
     fn test_live_dao_batch_phase1_allows_output_lock_change() {
         let mut fx = Fixture::new();
