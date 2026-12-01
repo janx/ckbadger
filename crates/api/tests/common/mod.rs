@@ -2761,6 +2761,12 @@ pub fn dao_field_with_ar(ar: u64) -> Vec<u8> {
 ///   fixture), the compensation frozen at the request (`dao_frozen_request_compensation`).
 ///
 /// The store keeps the deposit's last state and the request row: [`DaoHistory::put`].
+///
+/// Bound to the writer by `api_dao_consumed_cells::dao_history_states_the_rows_the_live_dao_writer_writes`
+/// (lane D7, READ-J6 M3): the real live writer writes a history of two deposits (one under a
+/// lock of 33 bytes of args, whose request's lock has 20), both requested, one completed, a block
+/// a batch, and after each block its `dao_deposits` and `dao_by_withdraw_tx` rows are, decoded
+/// field for field, the rows this helper builds for that history (blocks whose timestamps rise).
 pub struct DaoHistory {
     key: [u8; 34],
     entry: DaoDepositCacheEntry,
