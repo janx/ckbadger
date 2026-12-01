@@ -587,6 +587,12 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `outputs[].isChange` (lane E7) — change is plain CKB the transaction gives back to a spender
+  that comes out of it with no more CKB than it put in: `true` for an output with no type script
+  whose lock is a lock of the transaction's inputs and whose outputs (typed ones too) hold no more
+  capacity than its inputs. It claims nothing where a lock received CKB in the transaction: none
+  of that lock's cells is marked, because the chain does not say which of its cells holds what it
+  received.
 - `inputs[].daoPhase` / `outputs[].daoPhase` (lane J6) — a Nervos DAO cell's phase as its own data
   states it by the DAO's rule (RFC 0023, `docs/DAO_CALCULATIONS.md`): `{"phase":"deposit"}` for 8
   zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
