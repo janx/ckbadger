@@ -17,7 +17,9 @@ import { describe, expect, it } from 'vitest';
  *   or `.join(' · ')`: drawn raw, a line breaks before its mark;
  * - a `<Separator />` whose run is not a `Facts` element: its nearest JSX element (fragments and
  *   `<Fragment>` opened, as `Facts` opens them) is the run, and only a `Facts` run sees where an
- *   item begins (a separator in a styled span opens the next item with a dot);
+ *   item begins (a separator in a styled span opens the next item with a dot); one written inside a
+ *   `LongFact`, one fact whose marks are the run's around it (lane C6's fifth fix round, W5: the
+ *   helper throws nothing at run time, so the invariant is held here);
  * - a `Facts` run that opens or ends with its `<Separator />`: the item the mark stands beside is
  *   outside the run, and a run drops a mark with no item on its side (an item a condition left
  *   out): the dot is lost, a word change (lane C6's fix round: "one object, read this way" lost
@@ -327,7 +329,11 @@ function findings(file: ts.SourceFile, libMarked: ReadonlySet<string> = new Set(
       )
         p = p.parent;
       const run = p && ts.isJsxElement(p) ? p.openingElement.tagName.getText(file) : null;
-      if (run !== 'Facts')
+      if (run === 'LongFact')
+        found.push(
+          `${at(n)} a separator inside a LongFact: one fact, its marks the run’s around it`
+        );
+      else if (run !== 'Facts')
         found.push(`${at(n)} separator outside a Facts run (in ${run ?? 'a value'})`);
     }
     // a hand-written no-break space beside a mark, in a string or a template of any kind
@@ -412,6 +418,15 @@ describe('the separator gate reads the AST exactly (self-tests: each shape it re
       'separator outside a Facts run (in span)',
     ]);
     expect(scan(`<>a<Separator /> b</>`)).toEqual(['separator outside a Facts run (in a value)']);
+  });
+
+  // lane C6's fifth fix round, W5: the helper throws nothing; a separator written inside a long
+  // fact (one fact, its marks the run's around it) is refused here, where it cannot take a page down
+  it('finds a separator written inside a LongFact, one fact', () => {
+    expect(scan(`<Facts><LongFact>a <Separator /> b</LongFact><Separator /> c</Facts>`)).toEqual([
+      'a separator inside a LongFact: one fact, its marks the run’s around it',
+    ]);
+    expect(scan(`<Facts><LongFact>a b</LongFact><Separator /> c</Facts>`)).toEqual([]);
   });
 
   it('finds a separator’s dot placed by hand, which no run sees as a boundary', () => {

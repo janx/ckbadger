@@ -1,6 +1,7 @@
 import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
+import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { ELLIPSIS, SHORT_FORMS, shortenId, type IdKind, type ShortSize } from '@/lib/shorten';
 import { countNoun, groupCount } from '@/lib/format-count';
 import { cn } from '@/lib/utils';
@@ -406,6 +407,89 @@ function readParts(text: string): Part[] {
 }
 
 /**
+ * The end of a long element, the space and the mark as one piece a line never breaks (lane C6's
+ * fifth fix round, W1: after a hash whose words break anywhere, where the hash filled its last line
+ * to the end, the space and the mark went to the next line, "· .bit Lock" on ten pages at 394 to
+ * 401 px). Measured in Chrome over 15 forms of the mark after eight elements at 501 widths
+ * (`impl/lane-c6/forms5/held.cjs`): a break between two inline boxes follows no rule a page can
+ * write on one of them (a no-break space, a tail held by `nowrap` inside the link, the mark's own
+ * `overflow-wrap: normal`: 24 of 501 widths each); what holds is the piece's round (`HELD_END`)
+ * never wrapping, the element inheriting it, and the element's words but its last six characters
+ * wrapping again inside it (`HELD_BODY`): 0 alone, 0 opening, 0 adrift, 0 over the next item,
+ * after a link of a hash, a hash and its index, a link broken at every character, a span breaking
+ * anywhere, a control's words, a button and an inline block (at most their line less the mark's
+ * room, so the mark stands beside them). The element keeps its words, its text and its name: two
+ * spans inside it, nothing added. An element that never breaks inside (a no-break unit) is held
+ * whole; one whose words are not its own children's last string (a run of its own, a component
+ * drawing from a value) is not split: null, and the caller boxes it.
+ */
+const HELD_END = '[white-space:nowrap] [&>:first-child]:max-w-[calc(100%-2ch)]';
+/** The element's words but its tail, wrapping as they would, unless a line around never wraps. */
+const HELD_BODY =
+  'whitespace-normal [.truncate_&]:whitespace-nowrap [.whitespace-nowrap_&]:whitespace-nowrap [.text-nowrap_&]:whitespace-nowrap';
+/** The characters of an element's end held with its mark (as `heldTail` holds an id's). */
+const HELD_CHARS = 6;
+function holdEnd(node: ReactNode, nested = false): ReactNode | null {
+  if (!isValidElement(node)) return null;
+  const props = node.props as { children?: ReactNode; className?: unknown };
+  if (unbreakable(node)) return node;
+  // the helper's own (a run, its words read by the helper) are never split; inside the element,
+  // only a tag of the page's is (a component may read its children as it pleases)
+  if (OWN_WORDS.has(node.type) || (nested && typeof node.type !== 'string')) return null;
+  const parts = proseParts(props.children);
+  const last = parts[parts.length - 1];
+  if (last === undefined) return null;
+  const body = (before: { node: ReactNode; key: string }[], head: string) =>
+    before.length > 0 || head !== '' ? (
+      <span key="body" data-held-body="" className={HELD_BODY}>
+        {before.map(({ node: part, key }) => (
+          <Fragment key={key}>{part}</Fragment>
+        ))}
+        {head}
+      </span>
+    ) : null;
+  // its last part an element of words: that element's end is the end held (a control's words in a
+  // span inside it); one that never breaks inside (an outpoint's index) goes down with the last
+  // characters of the string before it
+  if (typeof last.node !== 'string') {
+    if (!unbreakable(last.node)) {
+      const inner = holdEnd(last.node, true);
+      return inner === null
+        ? null
+        : cloneElement(node as ReactElement, undefined, body(parts.slice(0, -1), ''), inner);
+    }
+  }
+  let at = parts.length - 1;
+  while (at >= 0 && typeof parts[at].node !== 'string') at--;
+  if (at < 0) return null;
+  const chars = Array.from(parts[at].node as string);
+  const cut = Math.max(0, chars.length - HELD_CHARS);
+  return cloneElement(
+    node as ReactElement,
+    undefined,
+    body(parts.slice(0, at), chars.slice(0, cut).join('')),
+    chars.slice(cut).join(''),
+    ...parts.slice(at + 1).map(({ node: part, key }) => <Fragment key={key}>{part}</Fragment>)
+  );
+}
+
+/** The helper's elements whose words it reads itself: never split by `holdEnd`. */
+const OWN_WORDS: ReadonlySet<unknown> = new Set([Facts, LabelledFact, ProseFact, LongFact, Units]);
+
+/** An element that never breaks inside: a no-break unit, a shortened id, an outpoint's index. */
+function unbreakable(node: ReactNode): boolean {
+  if (!isValidElement(node)) return false;
+  const className = (node.props as { className?: unknown }).className;
+  return (
+    node.type === NoBreak ||
+    node.type === ShortId ||
+    node.type === OutpointIndex ||
+    (typeof className === 'string' &&
+      /(^|\s)(whitespace-(nowrap|pre)|truncate|text-nowrap)(\s|$)/.test(className))
+  );
+}
+
+/**
  * A part of a run closed by its mark (a run's dot, `Facts`; a separated list's, `Dotted`), in one
  * form whatever the part is (lane C6's third fix round, BRIEF-C6-FIX3 A):
  *
@@ -458,26 +542,24 @@ export function closedBy(node: ReactNode, mark: ReactNode, inFlow = false): Reac
     return cloneElement(node as ReactElement<{ close?: ReactNode }>, { close: mark });
   // in an item that flows as words (a long fact, prose, a run's one item), no box keeps the mark's
   // room (lane C6's fourth fix round, V1: the mark of no width lay over the next item's first
-  // letter, and under `text-wrap: pretty` a line broke before it): a short element, or a button
-  // (an atomic box, after which no space holds a mark: 307 of 501 widths opened a line), is a box
-  // of its own with the mark in its room; a long one, words the helper counted (a link of a full
-  // hash, a control's words laid out as text), keeps the mark by a no-break space after it, its
-  // last word and the mark one piece (0 of 501 widths alone or opening a line after a link, a span,
-  // a control as text, bold, a link broken at every character; a word broken anywhere that fills
-  // its last line to the very end leaves the mark to the next, 24 of 501 for a full hash)
-  if (inFlow)
-    return wordsOf(node).chars >= FLOW_CHARS &&
-      !(isValidElement(node) && node.type === 'button') ? (
-      <Fragment>
-        {node}
-        {heldMark('', mark)}
-      </Fragment>
-    ) : (
+  // letter, and under `text-wrap: pretty` a line broke before it). A long element (40 counted
+  // characters or more: a link of a full hash, a control's words) holds its end, the space and
+  // the mark as one piece (`holdEnd`, lane C6's fifth fix round, W1); a short one, or one whose
+  // words the run cannot reach at its own level, is a box of its own with the mark in its room
+  if (inFlow) {
+    const held = wordsOf(node).chars >= FLOW_CHARS ? holdEnd(node) : null;
+    return held === null ? (
       <span className={cn(ITEM, CLOSED_ITEM)}>
         {node}
         {markAfter(mark)}
       </span>
+    ) : (
+      <span data-held-end="" className={HELD_END}>
+        {held}
+        {heldMark('', mark)}
+      </span>
     );
+  }
   return (
     <Fragment>
       {node}
@@ -761,10 +843,9 @@ function isLong(item: unknown): item is ReactElement {
 
 /** A long fact drawn as a flowing item's pieces are (`Facts`): its last piece holds the mark. */
 function drawLong(words: ReactNode, close: ReactNode): ReactNode {
+  // one fact: a separator written inside it is the gate's to refuse (`separator-gate`), never a
+  // throw here (lane C6's fifth fix round, W5); met at run time it is drawn as any element is
   const parts = proseParts(words);
-  // one fact: a mark inside it would be no run's, drawn by nothing
-  if (parts.some(({ node }) => isValidElement(node) && node.type === Separator))
-    throw new Error('A LongFact is one fact: its separators belong to the run around it');
   const end = parts.length - 1;
   return parts.map(({ node, key }, k) => (
     <Fragment key={key}>

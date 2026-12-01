@@ -91,11 +91,13 @@ if (typeof window !== 'undefined' && typeof window.matchMedia === 'undefined') {
 // ends; here it gets the browser's default display of a span, so the names tests compute read as
 // browsers read them. No component writes a display of its own for a test's sake: a caller's
 // display class wins in the browser (A4 review 2). Scoped to the units, as the other spans' names
-// were pinned under jsdom's default.
+// were pinned under jsdom's default; and to the span the helper draws inside a long element whose
+// end it holds with its mark (`data-held-body`, lane C6's fifth fix round, W1), inline in a
+// browser, so a link of a hash keeps the name the hash is.
 if (typeof document !== 'undefined') {
   const unitDisplay = document.createElement('style');
   unitDisplay.dataset.testUserAgent = 'nobreak-display';
-  unitDisplay.textContent = '[data-nobreak] { display: inline; }';
+  unitDisplay.textContent = '[data-nobreak], [data-held-body] { display: inline; }';
   document.head.appendChild(unitDisplay);
 }
 

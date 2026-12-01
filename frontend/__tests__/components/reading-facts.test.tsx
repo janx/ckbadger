@@ -19,6 +19,8 @@ import {
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
+import { NoBreak } from '@/components/ui/no-break';
+import { OutpointIndex } from '@/components/ui/outpoint-index';
 
 /**
  * Lane C6's fix round, item 1 and its addition A (the lead's look at the HODL readout at 360, and
@@ -306,13 +308,20 @@ describe('Facts: a separated run written as JSX', () => {
     // of no width in the room the box keeps
     expect(boxes[0]).not.toHaveClass('inline-block');
     expect(boxes[1]).not.toHaveClass('inline-block');
+    // re-pinned (lane C6's fifth fix round, W2): the link's words are a run of its own, not its
+    // own children's last string, so the run cannot hold its end: the link and its mark are a box
+    // of their own with the mark's room, as a short element is
     const held = boxes[0].lastElementChild!;
-    expect(held).toHaveAttribute('data-separator');
-    expect(held).toHaveClass('whitespace-nowrap');
-    expect(held.textContent).toBe('\u00a0·');
+    expect(held).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(held.lastElementChild).toHaveAttribute('data-mark-after');
     const button = boxes[1].querySelector('button')!;
-    expect(button.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
-    expect(button.nextElementSibling).toHaveAttribute('data-mark-after');
+    // the button's end held with its mark as any long element's (lane C6's fifth fix round, W2):
+    // its last part a span of words, that span's end is the end held
+    expect(button.parentElement).toHaveAttribute('data-held-end');
+    expect(button.nextElementSibling).toHaveAttribute('data-separator');
+    expect(button.lastElementChild!.querySelector('[data-held-body]')!.textContent).toBe(
+      '4 inputs: 0 to 3 → 4 outputs: '
+    );
     expect(markAfter(boxes[2])!.textContent).toBe(' ·');
     expect(boxes[2]).toHaveClass('inline-block', 'pr-[2ch]');
     expect(markAfter(boxes[3])).toBeNull();
@@ -1176,19 +1185,19 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
       '(claimed 767,878,014 · unclaimed 849,338,876 in 22,315 live cells) · burnt'
     );
-    // one fact: a mark inside it is refused, by name
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() =>
-      render(
+    // re-pinned (lane C6's fifth fix round, W5): a separator written inside a long fact is the
+    // gate's to refuse (`separator-gate`); the helper throws nothing, and draws it as any element
+    const odd = render(
+      <p>
         <Facts>
           <LongFact>
             a <Separator /> b
           </LongFact>
           <Separator /> c
         </Facts>
-      )
-    ).toThrow(/A LongFact is one fact/);
-    quiet.mockRestore();
+      </p>
+    ).container;
+    expect(odd.textContent!.replace(/\s+/g, ' ')).toBe('a · b · c');
   });
 
   // a long item that ends in a <button>: an atomic box, after which no space holds a mark; the
@@ -1206,8 +1215,118 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     );
     const button = container.querySelector('button')!;
     expect(container.querySelector('[data-fact]')).not.toHaveClass('inline-block');
-    expect(button.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
-    expect(button.nextElementSibling).toHaveAttribute('data-mark-after');
+    // re-pinned (lane C6's fifth fix round, W2): a long element's end, its space and its mark are
+    // one piece whatever its type, the element at most its line less the mark's room (a button's
+    // box then holds the mark beside it at every width, measured)
+    expect(button.parentElement).toHaveAttribute('data-held-end');
+    expect(button.nextElementSibling).toHaveAttribute('data-separator');
+  });
+
+  // W1 (the reader's fourth reading: a line opened with "·" on ten pages at 394 to 401 px, the byte
+  // map's code_hash row and the script page's cell dep row): after an element whose words break
+  // anywhere, its last characters, the space and the mark go down together as one piece
+  it('holds an id’s last characters, the space and the mark as one piece after its element (W1)', () => {
+    const hash = `0x${'ab'.repeat(29)}cf2137`;
+    const { container } = render(
+      <dd className="[overflow-wrap:anywhere]">
+        <Facts>
+          <a href="#c">{hash}</a>
+          <Separator /> .bit Lock
+        </Facts>
+      </dd>
+    );
+    const link = container.querySelector('a')!;
+    // the id whole and nothing else, so its copy and its accessible name are the id's
+    expect(link.textContent).toBe(hash);
+    const held = link.parentElement!;
+    expect(held).toHaveAttribute('data-held-end');
+    expect(held).toHaveClass('[white-space:nowrap]');
+    const body = link.querySelector('[data-held-body]')!;
+    expect(body.textContent).toBe(hash.slice(0, -6));
+    expect(body).toHaveClass('whitespace-normal', '[.truncate_&]:whitespace-nowrap');
+    expect(link.lastChild!.textContent).toBe('cf2137');
+    const mark = link.nextElementSibling!;
+    expect(mark).toHaveAttribute('data-separator');
+    expect(mark.textContent).toBe('\u00a0·');
+    // where no mark follows, the id is drawn as it was given
+    const plain = render(
+      <p>
+        <a href="#c">{hash}</a>
+      </p>
+    ).container.querySelector('a')!;
+    expect(plain.children).toHaveLength(0);
+  });
+
+  it('takes an outpoint’s index into the held end, and holds an unbreakable element whole (W1)', () => {
+    const hash = `0x${'ab'.repeat(29)}cf2137`;
+    const index = render(
+      <p>
+        <Facts>
+          <a href="#c">
+            {hash}
+            <OutpointIndex index={0} />
+          </a>
+          <Separator /> dep type code
+        </Facts>
+      </p>
+    ).container.querySelector('a')!;
+    expect(index.textContent).toBe(`${hash}:0`);
+    expect(index.querySelector('[data-held-body]')!.textContent).toBe(hash.slice(0, -6));
+    expect(index.parentElement).toHaveAttribute('data-held-end');
+    // an element that never breaks inside is held whole: nothing inside it is made to break
+    const whole = render(
+      <p>
+        <Facts>
+          <NoBreak>{hash}</NoBreak>
+          <Separator /> the next
+        </Facts>
+      </p>
+    ).container.querySelector('[data-nobreak]')!;
+    expect(whole.querySelector('[data-held-body]')).toBeNull();
+    expect(whole.parentElement).toHaveAttribute('data-held-end');
+  });
+
+  // W2: a component that draws an atomic box (a button) around 40 counted characters, last in a
+  // closed item: one form whatever the element's type, the element at most its line less the
+  // mark's room; an element whose words the run cannot reach at its own level is a box of its own
+  // with the mark's room, as a short element is
+  it('holds the mark after a component’s button as after any element, and boxes what it cannot split (W2)', () => {
+    function Press({ children }: { children: ReactNode }) {
+      return (
+        <button type="button" className="inline-block">
+          {children}
+        </button>
+      );
+    }
+    const pressed = render(
+      <p>
+        <Facts>
+          <span>●</span>
+          <Press>runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3</Press>
+          <Separator /> reads witness #0
+        </Facts>
+      </p>
+    ).container.querySelector('button')!;
+    const held = pressed.parentElement!;
+    expect(held).toHaveAttribute('data-held-end');
+    expect(held).toHaveClass('[&>:first-child]:max-w-[calc(100%-2ch)]');
+    expect(pressed.nextElementSibling).toHaveAttribute('data-separator');
+    const nested = render(
+      <p>
+        <Facts>
+          Also named as{' '}
+          <a href="#s">
+            <Facts>
+              type
+              <Separator /> {`0x${'ab'.repeat(32)}`}
+            </Facts>
+          </a>
+          <Separator /> 3 live cells
+        </Facts>
+      </p>
+    ).container.querySelector('a')!;
+    expect(nested.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(nested.nextElementSibling).toHaveAttribute('data-mark-after');
   });
 
   it('keeps a readout’s room the reading’s: its ghost’s items flow or box as the reading’s (M2)', () => {
