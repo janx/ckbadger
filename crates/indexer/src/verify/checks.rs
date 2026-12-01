@@ -471,16 +471,23 @@ pub fn execute_check(
 const WARMUP_PENDING_MAX_ATTEMPTS: usize = 30;
 const WARMUP_PENDING_RETRY_DELAY_MS: u64 = 1_000;
 
-/// What one API GET produced: the decoded body, or a 404 carrying its detail.
+/// What one API GET produced: the decoded body, a 404 with its body, or any
+/// other non-2xx answer with its status and body.
 enum ApiGetOutcome<T> {
     Found(T),
-    NotFound { detail: String },
+    NotFound {
+        body: String,
+    },
+    Refused {
+        status: reqwest::StatusCode,
+        body: String,
+    },
 }
 
 /// The one GET path every API read goes through: exponential-backoff retry on
 /// 429 (Too Many Requests) and warmup-pending retry on 503. A 404 is returned
-/// as [`ApiGetOutcome::NotFound`]; every other non-2xx, transport or decode
-/// failure is an error.
+/// as [`ApiGetOutcome::NotFound`], every other non-2xx as
+/// [`ApiGetOutcome::Refused`]; a transport or decode failure is an error.
 fn api_get_outcome<T: serde::de::DeserializeOwned>(
     ctx: &CheckContext,
     path: &str,
@@ -512,21 +519,25 @@ fn api_get_outcome<T: serde::de::DeserializeOwned>(
                 ));
                 continue;
             }
-            let detail = if body.is_empty() {
-                String::new()
-            } else {
-                // Truncate on character boundaries: a byte slice can split a
-                // multi-byte sequence and panic while reporting an error.
-                format!(": {}", body.chars().take(512).collect::<String>())
-            };
             if status == reqwest::StatusCode::NOT_FOUND {
-                return Ok(ApiGetOutcome::NotFound { detail });
+                return Ok(ApiGetOutcome::NotFound { body });
             }
-            anyhow::bail!("GET {} returned {}{}", path, status, detail);
+            return Ok(ApiGetOutcome::Refused { status, body });
         }
         return Ok(ApiGetOutcome::Found(resp.json()?));
     }
     unreachable!()
+}
+
+/// `": <body>"` for an error message, the body cut at 512 characters (on
+/// character boundaries: a byte slice can split a multi-byte sequence and
+/// panic while reporting an error); nothing for an empty body.
+fn error_detail(body: &str) -> String {
+    if body.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", body.chars().take(512).collect::<String>())
+    }
 }
 
 /// HTTP GET whose every non-2xx answer — 404 included — is an error.
@@ -537,12 +548,15 @@ pub(super) fn api_get<T: serde::de::DeserializeOwned>(
 ) -> anyhow::Result<T> {
     match api_get_outcome(ctx, path)? {
         ApiGetOutcome::Found(value) => Ok(value),
-        ApiGetOutcome::NotFound { detail } => anyhow::bail!(
+        ApiGetOutcome::NotFound { body } => anyhow::bail!(
             "GET {} returned {}{}",
             path,
             reqwest::StatusCode::NOT_FOUND,
-            detail
+            error_detail(&body)
         ),
+        ApiGetOutcome::Refused { status, body } => {
+            anyhow::bail!("GET {} returned {}{}", path, status, error_detail(&body))
+        }
     }
 }
 
@@ -557,7 +571,56 @@ pub(super) fn api_get_or_not_found<T: serde::de::DeserializeOwned>(
     match api_get_outcome(ctx, path)? {
         ApiGetOutcome::Found(value) => Ok(Some(value)),
         ApiGetOutcome::NotFound { .. } => Ok(None),
+        ApiGetOutcome::Refused { status, body } => {
+            anyhow::bail!("GET {} returned {}{}", path, status, error_detail(&body))
+        }
     }
+}
+
+/// What the API answered a GET: its decoded body, or the status it refused
+/// with and the API's own error (`{"error": …, "message": …}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ApiAnswer<T> {
+    Body(T),
+    Refused {
+        status: u16,
+        error: String,
+        message: String,
+    },
+}
+
+/// HTTP GET for a check whose verdict reads WHY the API refused (a refusal
+/// can be the store's own statement of the inconsistency under test): a
+/// non-2xx answer, 404 included, is [`ApiAnswer::Refused`] with the API's
+/// error and message. A transport failure, a 2xx body that does not decode,
+/// and a refusal whose body is not the API's error are errors.
+pub(super) fn api_get_answer<T: serde::de::DeserializeOwned>(
+    ctx: &CheckContext,
+    path: &str,
+) -> anyhow::Result<ApiAnswer<T>> {
+    #[derive(serde::Deserialize)]
+    struct ApiErrorBody {
+        error: String,
+        message: String,
+    }
+    let (status, body) = match api_get_outcome(ctx, path)? {
+        ApiGetOutcome::Found(value) => return Ok(ApiAnswer::Body(value)),
+        ApiGetOutcome::NotFound { body } => (reqwest::StatusCode::NOT_FOUND, body),
+        ApiGetOutcome::Refused { status, body } => (status, body),
+    };
+    let refused: ApiErrorBody = serde_json::from_str(&body).map_err(|error| {
+        anyhow::anyhow!(
+            "GET {} returned {}, and its body is not the API's error ({error}){}",
+            path,
+            status,
+            error_detail(&body)
+        )
+    })?;
+    Ok(ApiAnswer::Refused {
+        status: status.as_u16(),
+        error: refused.error,
+        message: refused.message,
+    })
 }
 
 /// HTTP POST with a JSON body, for the typed verify export.
@@ -859,6 +922,7 @@ mod status_model_tests {
             "dao_depositor_aggregate_consistency",
             "cluster_activities_count_consistency",
             "bit_cell_account_index_consistency",
+            "dao_consumed_cells_match_node",
         ];
         let mut declared = declared;
         declared.sort_unstable();
