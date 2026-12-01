@@ -2574,3 +2574,144 @@ async fn test_pipeline_slow_work_is_a_slow_request_although_it_also_waited() {
         slow[0]
     );
 }
+
+// ---------------------------------------------------------------------------
+// A router's node connections and the runtime that drives them
+// ---------------------------------------------------------------------------
+
+/// The node's answer to the one request its mock matches, sent only once the
+/// test releases it: until then the node has the request and the caller waits
+/// for the response.
+struct HeldAnswer {
+    answer: ResponseTemplate,
+    arrived: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl wiremock::Respond for HeldAnswer {
+    fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+        if let Some(arrived) = self.arrived.lock().unwrap().take() {
+            let _ = arrived.send(());
+        }
+        // Blocks the mock node's own thread; it serves this test only.
+        let _ = self.release.lock().unwrap().recv();
+        self.answer.clone()
+    }
+}
+
+/// Two routers, each on its own runtime, asking one node: what two tests of
+/// this binary are when the second is handed the first one's mock node
+/// (wiremock gives a dropped server, port and open connections with it, to
+/// the next test that starts one), and the first test goes on running.
+///
+/// Router A answers `/pipeline` on runtime `first`. Router B, on its own
+/// thread and runtime, then asks the same node for `/pipeline`; the node holds
+/// B's first request matching `held` (answering `answer` once released) while
+/// `first` runs on, and `first` ends, as a test's runtime ends when the test
+/// returns, before the node answers. Router B owes nothing to router A's
+/// runtime, so it must answer as if router A had never been. Returns router
+/// B's answer.
+fn pipeline_after_another_routers_runtime_ends(
+    held: serde_json::Value,
+    answer: ResponseTemplate,
+) -> (StatusCode, serde_json::Value) {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let first = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let a = first.block_on(pipeline_app(&chain, StoreSeed::default()));
+    let (status, body) = first.block_on(get_json(&a.app, "/pipeline"));
+    assert_eq!(status, StatusCode::OK, "router A: {body}");
+    // `first` has its next turn, as it has in any test that goes on after a
+    // request: what was left of router A's request is done.
+    first.block_on(tokio::task::yield_now());
+
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    first.block_on(
+        Mock::given(method("POST"))
+            .and(body_partial_json(held))
+            .respond_with(HeldAnswer {
+                answer,
+                arrived: std::sync::Mutex::new(Some(arrived_tx)),
+                release: std::sync::Mutex::new(release_rx),
+            })
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&a.server),
+    );
+
+    let node = a.server.uri();
+    let (b_done_tx, b_done) = tokio::sync::oneshot::channel::<()>();
+    let b = std::thread::spawn(move || {
+        let answer = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                // The same chain in router B's own stores; its own mock node
+                // stays unused: router B asks router A's.
+                let chain = FixtureChain::build(13, BTreeMap::new());
+                let fixture = pipeline_app_configured(
+                    &chain,
+                    StoreSeed::default(),
+                    &chain.blocks,
+                    false,
+                    None,
+                    |config| config.ckb_rpc_url = node,
+                )
+                .await;
+                get_json(&fixture.app, "/pipeline").await
+            });
+        let _ = b_done_tx.send(());
+        answer
+    });
+
+    // `first` runs on until the node has router B's held request (or router B
+    // has answered without it: then the test cannot say anything and fails).
+    let held = first.block_on(async {
+        tokio::select! {
+            arrived = arrived => arrived.is_ok(),
+            _ = b_done => false,
+        }
+    });
+    drop(first);
+    release.send(()).unwrap();
+    let (status, body) = b.join().unwrap();
+    assert!(
+        held,
+        "router B answered before the node had its held request: {status} {body}"
+    );
+    (status, body)
+}
+
+/// The cellbase reward lookup (`get_block_economic_state`): the call
+/// `r3_pipeline_deep_fork_dispatch_stops_above_the_fork_point` met failing
+/// now and then in a whole run ("error sending request" to its own node).
+#[test]
+fn a_routers_reward_lookup_outlives_another_routers_runtime() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    // Block 13 pays block 2's reward.
+    let (status, body) = pipeline_after_another_routers_runtime_ends(
+        serde_json::json!({
+            "method": "get_block_economic_state",
+            "params": [chain.hash_hex(2)]
+        }),
+        block_economic_state_answer(&chain.hash_hex(13), MOCK_MINER_REWARD),
+    );
+    assert_eq!(status, StatusCode::OK, "router B: {body}");
+    assert_eq!(body["status"], "ok", "{body}");
+}
+
+/// The tx-pool read (`tx_pool_info`), through the pool source's own client.
+#[test]
+fn a_routers_pool_read_outlives_another_routers_runtime() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let (status, body) = pipeline_after_another_routers_runtime_ends(
+        serde_json::json!({ "method": "tx_pool_info" }),
+        tx_pool_info_answer(&pool_at_tip(&chain, vec![], vec![])),
+    );
+    assert_eq!(status, StatusCode::OK, "router B: {body}");
+    assert_eq!(body["status"], "ok", "{body}");
+}
