@@ -412,7 +412,11 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
       expect(best).toBeLessThan(MARKED_BUDGET_MS);
       const { container } = render(<p>{result}</p>);
       expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(text.replace(/\u00a0/g, ' '));
-    }
+    },
+    // the read is measured in CPU time above; drawing 66,666 to 100,000 elements in jsdom is wall
+    // time, which other work on the machine stretches: alone 5 to 7 s at a load of 19, past the
+    // suite's 15 s under the whole suite at a load of 27 (lane C6's fourth fix round)
+    60_000
   );
 
   it('still reads every form the formatters write, at the bounds', () => {
