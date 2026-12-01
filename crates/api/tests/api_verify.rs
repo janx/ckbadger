@@ -2092,7 +2092,7 @@ async fn the_sent_and_recognised_type_checks_name_a_closed_ckb_reader() {
 /// enclosing function (its last `let`, a tuple binding included: every path
 /// literal of that statement, so every arm of a `match`).
 fn verify_check_api_paths() -> SweptPaths {
-    const SOURCES: [(&str, &str); 5] = [
+    const SOURCES: [(&str, &str); 6] = [
         (
             "api_checks.rs",
             include_str!("../../indexer/src/verify/api_checks.rs"),
@@ -2106,6 +2106,10 @@ fn verify_check_api_paths() -> SweptPaths {
             include_str!("../../indexer/src/verify/dao_cells.rs"),
         ),
         (
+            "dao_consumed.rs",
+            include_str!("../../indexer/src/verify/dao_consumed.rs"),
+        ),
+        (
             "entity_history.rs",
             include_str!("../../indexer/src/verify/entity_history.rs"),
         ),
@@ -2116,9 +2120,10 @@ fn verify_check_api_paths() -> SweptPaths {
     ];
     // the API helpers, and the explorer checks' chart helpers that take our
     // path as their parameter (their own `api_get` is then a parameter's)
-    const HELPERS: [(&str, &str); 7] = [
+    const HELPERS: [(&str, &str); 8] = [
         ("api_get", "GET"),
         ("api_get_or_not_found", "GET"),
+        ("api_get_answer", "GET"),
         ("api_post", "POST"),
         ("all_cursor_pages", "GET"),
         ("fetch_our_chart", "GET"),
@@ -2394,7 +2399,7 @@ fn verify_check_api_paths() -> SweptPaths {
 ///   enclosing `fn`, whatever its block scope: a binding in a sibling block,
 ///   or a closure parameter shadowing the name, would resolve wrongly;
 /// - code after a file's first `#[cfg(test)] mod`, and any file outside the
-///   five sources, is invisible to both counts.
+///   six sources, is invisible to both counts.
 #[tokio::test]
 async fn every_path_a_verify_check_asks_of_the_api_is_a_mounted_route() {
     let SweptPaths {
