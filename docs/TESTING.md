@@ -19,7 +19,7 @@ Data integrity verification. Calls the API and optionally the official CKB explo
 
 ```bash
 ckbadger verify --depth fast              # 10 checks, seconds
-ckbadger verify --depth sampling          # 81 checks, minutes
+ckbadger verify --depth sampling          # 82 checks, minutes
 ckbadger verify --list-checks             # List all checks
 ```
 
@@ -29,11 +29,11 @@ declaration order. Point `-C` at a network subdirectory (for example,
 
 ### Check Tiers
 
-| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| --------------------- | ------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Sampling** (S1-S45) | 45     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks, each sampled token's row and holder rows vs the node's own live cells of its type script (tokens drawn from the node's cells under every UDT pair) |
-| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fast** (F1-F10)     | 10     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| **Sampling** (S1-S46) | 46     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks, each sampled token's row and holder rows vs the node's own live cells of its type script (tokens drawn from the node's cells under every UDT pair), each sampled consumed Nervos DAO cell's record (`dao_deposits`, `dao_by_withdraw_tx`) vs the node's transactions (withdrawals drawn from the node) |
+| **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Explorer `burnt` and `treasury_amount` are not compared raw: the official explorer leaves phase-1
 frozen DAO interest in treasury while also including it in deposit compensation. The verifier
@@ -136,7 +136,7 @@ unbounded scan.
 
 > **Scope:** `verify` covers only chain-derived data (the domain + append-only stores). The
 > **network store** (`net_nodes` / `net_stats` / `net_crawl`, written by the opt-in `ckbadger-crawler`) is
-> **outside** all 81 checks — it holds observational, non-chain p2p-crawler data that is
+> **outside** all 82 checks — it holds observational, non-chain p2p-crawler data that is
 > non-deterministic and not subject to chain-integrity invariants, so none of these checks apply
 > to it.
 
@@ -657,6 +657,134 @@ the count half of the same invariant before every live commit (the lifecycle's
 status-0/1 count must equal the live-cell summary's DAO class), so this check
 is the per-outpoint, per-capacity and cross-source proof of it.
 
+### Consumed Nervos DAO Cells vs Their Records (S46)
+
+`dao_consumed_cells_match_node` holds the Nervos DAO records of the cells the chain has consumed to
+the node (lane D7, READ-J6 L4). The API answers a consumed deposit's and a consumed withdrawing
+cell's phase (the transaction detail's `daoPhase`) and a cell page's DAO lifecycle (`daoInfo`) from
+the indexer's RECORD of the cell, read by its one resolver (`resolve_dao_cell_record`): a deposit
+by its own `dao_deposits` row, keyed by its out point; a withdrawing cell through its
+`dao_by_withdraw_tx` row to its deposit's row, which must name it back as its request. The stored
+cell payload keeps the data's length and hash, not the data (`LiveCellInfo`), so the record is what
+the API reads. S31 holds only the live DAO cells, through the lifecycle listing, and reads neither a
+consumed cell's record nor `dao_by_withdraw_tx`.
+
+It draws withdrawals (a deposit and the withdrawing cell its request transaction created at the
+deposit's input index, RFC-0023's pairing) from the NODE at one anchor `H`, the API's tip
+(`/cells/live-summary`), never from the store's rows: a record the store lost cannot be drawn from
+them (S45 draws tokens from the node for the same reason).
+
+| Kind          | Drawn from (the node at `H`)                                                                                                                                                                                                                                                                                                                                         | The rows it reads                                                                                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| multi-deposit | the withdrawals of the request transactions that withdraw two deposits or more (a DAO input and a DAO output at one index, at two indices or more, in the history walk below; a completion of that shape is passed over by its cells' data): the transactions in the seed's order, their indices in order, until 512 withdrawals are held (all 450 on mainnet today) | as the kind of each withdrawal is; a withdrawing cell not live at `H` that the history draw did not reach is held by the completion its row states, confirmed by the node |
+| pending       | the withdrawing cells live at `H` (S31's walk of the node's live DAO cells, replayed back to `H`)                                                                                                                                                                                                                                                                    | the deposit's `dao_deposits` row (status 1 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row                                                                       |
+| completed     | the Nervos DAO cells consumed in `[0, H]` (`get_transactions` on the DAO type script): a drawn deposit is passed over, a withdrawing cell is kept with its completion                                                                                                                                                                                                | the deposit's `dao_deposits` row (status 2 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row, read as a request's by its completion's detail                       |
+
+Each kind is sorted and shuffled by the run's seed, and the first `min(--sample-count, 50)` of the
+pending and of the completed kind are held: reproducible from the chain at `H` and the seed. 50 is
+the lane's choice for the cost (about 0.2 s a withdrawal on mainnet, so a run of tens of seconds); a
+`--sample-count` above 50 changes nothing, a lower one lowers both kinds. Only transactions that
+withdraw two deposits or more can pair a deposit with another's request, and they are rare (on
+mainnet at block 21,154,156, 22 transactions have a DAO input and output at two indices or more: 21
+requests withdrawing 450 deposits, the largest 62, and one completion that makes new deposits at the
+3 indices it spends), so they are held every run rather than met by chance, up to 512 withdrawals
+(the result line says how many of how many indices). The node's side is its transactions
+(`get_transaction`): the request transaction's block and its input at the request's index (the deposit), each cell's data
+read by the one rule (`DaoParser::phase_at`), the deposit's block and lock, the completion's
+transaction and block. The API's side, per withdrawal: the cell page of both cells (status, deposit
+block, request block, withdraw block of the record each resolves to); the deposit's own row through
+its lock's listing (`/dao/deposits/{lock}`, one row, after a cursor just before the row's
+`dao_by_lock_block` key built with the store's own key encoding: 13 to 28 ms on mainnet, whatever
+the lock's size, where reading the largest lock's 909 rows whole takes 10 pages and 3.7 s). A seek
+that does not land is confirmed before it is a finding: the lock's listing is walked from its first
+page by the API's own cursors (`nextCursor`, 100 rows a page; a cursor that repeats is an error).
+The deposit's row found there at the node's deposit block is an error about the seek (an API of
+another cursor rule, or this check's fault), never a finding; found at another block, it is compared
+as found (its deposit block is the cell page's finding); not found, the finding says the listing
+holds no row of it and names its two causes (missing from the lock's index, listed under another
+lock). The walk supplies no fact the seek would not: the row's facts are compared one way, wherever
+it was read. Then the request transaction's detail (the deposit input's `daoPhase`) and, for a completed withdrawal, the
+completion's detail (the withdrawing input's `daoPhase`). With zero tolerance, at `H` (a record's
+own blocks give its state there; a completion it states above `H` is not compared):
+
+| The record                                                                    | The node                                                              |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| the phase the transaction detail reads (a deposit's record, a request's)      | the cell's own data                                                   |
+| deposit block                                                                 | the deposit's creating block, which the withdrawing cell's data names |
+| request block                                                                 | the request transaction's block                                       |
+| the request's out point (the deposit's row, through its lock's listing)       | output `i` of the transaction that spends the deposit at input `i`    |
+| no completion at `H`, or the completion's block                               | the withdrawing cell unspent at `H`, or the completion's block        |
+| the completion's transaction (the deposit's row, through its lock's listing)  | the transaction that spends the withdrawing cell                      |
+| the withdrawing cell's record is its deposit's own (every stated field alike) | the deposit its request transaction spends at the request's index     |
+
+A finding names the cell, the record (`the dao_deposits row of <deposit>`, `the record it resolves
+to through its dao_by_withdraw_tx row`, or the deposit's row read through its lock's listing) and
+both values; a transaction detail refused over one of its inputs is a finding under the transaction
+(`transaction <hash>`), naming the cell read for. A refusal by the API that states a disagreement in
+the store is a finding, in the API's words, and the run goes on to the next withdrawal: the one
+resolver's (a request row naming a deposit that has no row or does not name it back, a cell recorded
+both ways, a consumed cell recorded neither way), the cell page's own refusal of the cell's record
+(a row that contradicts itself, which the API's lifecycle refuses; a status it does not know; a
+block it names with no header), and the lock listing's statement of a contradiction of the drawn
+deposit's own row, naming its key (its lifecycle refused, a block it names with no header or a
+header with a bad time, an index row naming no row, an index row whose lock or block is not its
+row's). Any other refusal of those routes is an error (the listing's: a raw store error, a store it
+could not read, a statement of another row, which the API reads for `limit + 1`) (with the API's reader of the node's
+database closed, the cell page of a consumed cell answers 500: an error, never a finding); an input
+the detail calls a Nervos DAO cell (`cellType` `nervos-dao`) with no `daoPhase` is an API of a build
+before the input `daoPhase`, an error that names the API and says to restart it with this build,
+never a finding against the store; the `initializing` state (a bulk build has not written its
+records yet) is inconclusive; a node whose chain breaks RFC-0023's pairing is an error. The result
+line counts the rows read of each kind, by the chain's kind at `H` (the status the deposit's row
+must hold there, whatever it states): `dao_deposits` rows of pending and of completed withdrawals,
+`dao_by_withdraw_tx` rows (and of those the ones a completion's detail read as a request's), deposit
+rows read through their lock's listing; and the check fails, besides, when the chain holds a kind it
+drew and it read no row of that kind: a check that can pass having read no `dao_by_withdraw_tx` row
+is not this check. The source is qualified through `verify-source.toml` like S31 and S45, and the
+anchor is held canonical after the last record read and after the completions the rows state are
+settled against the node, as S31 holds its anchors (a reorg below it is inconclusive; a stated
+completion the node no longer holds committed is no error there, the moved anchor answers). It needs RPC and the API's CKB RocksDB reader. It writes nothing: the API it asks
+reads the domain store (`dao_deposits`, `dao_by_withdraw_tx`, `dao_by_lock_block`, block headers,
+cell markers, the transaction index), the append-only store (the cells' payloads) and the node's own
+database.
+
+What it cannot see: every amount of a record (the capacity, the occupied capacities, the rates; the
+compensation's value is held only between the two cells of one withdrawal, never recomputed), the
+times, the lock beyond the deposit's row being listed under the cell's lock, and
+`withdraw_to_output_index`; a `dao_by_withdraw_tx` row keyed by a cell that is no request, and any
+row the chain's withdrawals do not reach; a completion a record states above `H` (a later run that
+draws the cell meets it); a lone wrong row of a withdrawal no run has drawn (50 of about 69,750
+completed withdrawals on mainnet a run). A deposit never consumed is S31's.
+
+What ends a long run: the suite's budget (`--entity-budget-seconds`, 600 s by default, with
+`--entity-max-rpc` and `--entity-max-records`), asked before each node read of the draws, before
+each withdrawal's record reads and again with the anchor: past it the run is inconclusive, never a
+pass. The run is bounded besides: at most 50 pending, 50 completed and 512 multi-deposit
+withdrawals, each at most five node transactions and five API reads, one more node read for a
+completion settled from its row, and a walk of a lock's listing only after a seek that missed.
+
+Cost on mainnet: S31's walk of the live DAO cells (~25 pages), one walk of the DAO history to `H`
+(306 pages of 1,000 records, about a second on the owner's node), and per withdrawal at most five
+node transactions and five API reads (two cell pages, one lock-listing row, two details; a detail is
+read once per transaction, up to 2 s for the largest). On the owner's mainnet store and node
+(2026-12-01, the lane's build at the fix round's head against an API of main's, run alone from a
+work directory whose stores are links to the live ones) it passed in 52.1 s at block 21,154,211
+with `--seed 42` and in 64.5 s at block 21,154,215 with `--seed 977`: 550 withdrawals each, 57
+pending (of 1,668 withdrawing cells live) and 493 completed (of 141,188 DAO cells consumed), every
+withdrawal of the 21 multi-deposit requests among them (450); 57 `dao_deposits` rows of pending and
+493 of completed withdrawals, 550 `dao_by_withdraw_tx` rows (493 also read as a request's by a
+completion's detail), 550 deposit rows through their lock's listing. At the second fix round's head
+(the walk, the listing's statements, the cap of 512) it passed with `--seed 42` in 63.3 s at block
+21,154,488 with the same counts: 22 transactions of the multi-deposit shape with 453 indices, 450
+withdrawals of 21 requests held from all 453; no seek missed, so no lock's listing was walked.
+Before the multi-deposit transactions were held, a run held 100 withdrawals in 19 to 31 s. Its
+tests: `crates/api/tests/api_dao_consumed_cells.rs` (a store the indexer's real live path wrote,
+the production router, a node answering from the same blocks; the store changed each way a record
+can disagree; an API of an older build; an anchor that leaves the chain during the record reads,
+or before the completions the rows state are settled; listings whose cursor is read one key
+further, dropped, or never advances; a draw that stops short of the completions; a run past the
+suite's budget) and the module's own.
+
 ### Entity Capacity Verification with an Indexed Calendar (S25)
 
 `entity_capacity_history_matches_recorded_calendar` recomputes entity capacity
@@ -848,20 +976,21 @@ HTTP failure, stale data is used with a warning.
 
 ### File Locations
 
-| What                           | Where                                         |
-| ------------------------------ | --------------------------------------------- |
-| Public CLI/target resolver     | `crates/cli/src/main.rs`                      |
-| Verification engine            | `crates/indexer/src/verify/mod.rs`            |
-| Check trait & types            | `crates/indexer/src/verify/checks.rs`         |
-| API checks (F+S)               | `crates/indexer/src/verify/api_checks.rs`     |
-| Explorer checks (X)            | `crates/indexer/src/verify/explorer.rs`       |
-| Chain-history oracle (S25)     | `crates/indexer/src/verify/entity_history.rs` |
-| Token rows vs node cells (S45) | `crates/indexer/src/verify/token_cells.rs`    |
-| History source qualification   | `crates/indexer/src/verify/source.rs`         |
-| Coverage manifest              | `crates/indexer/src/verify/manifest.rs`       |
-| Report rendering               | `crates/indexer/src/verify/report.rs`         |
-| LCG sampler                    | `crates/indexer/src/verify/sampling.rs`       |
-| Typed export endpoint          | `crates/api/src/routes/verify.rs`             |
+| What                                | Where                                         |
+| ----------------------------------- | --------------------------------------------- |
+| Public CLI/target resolver          | `crates/cli/src/main.rs`                      |
+| Verification engine                 | `crates/indexer/src/verify/mod.rs`            |
+| Check trait & types                 | `crates/indexer/src/verify/checks.rs`         |
+| API checks (F+S)                    | `crates/indexer/src/verify/api_checks.rs`     |
+| Explorer checks (X)                 | `crates/indexer/src/verify/explorer.rs`       |
+| Chain-history oracle (S25)          | `crates/indexer/src/verify/entity_history.rs` |
+| Token rows vs node cells (S45)      | `crates/indexer/src/verify/token_cells.rs`    |
+| Consumed DAO cells vs records (S46) | `crates/indexer/src/verify/dao_consumed.rs`   |
+| History source qualification        | `crates/indexer/src/verify/source.rs`         |
+| Coverage manifest                   | `crates/indexer/src/verify/manifest.rs`       |
+| Report rendering                    | `crates/indexer/src/verify/report.rs`         |
+| LCG sampler                         | `crates/indexer/src/verify/sampling.rs`       |
+| Typed export endpoint               | `crates/api/src/routes/verify.rs`             |
 
 ---
 
