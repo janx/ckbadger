@@ -920,11 +920,12 @@ pub(crate) enum DaoPhaseSource<'a> {
 /// The one reading of a Nervos DAO cell's phase on the transaction detail,
 /// its inputs, outputs and pending cells alike. `None` for a cell whose type is
 /// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
-/// From data: the indexer's rule (`DaoParser::parse_dao_state`, which the bulk
-/// build, the live DAO writer and the cell page's data decode read), any data
-/// but 8 bytes refused. From the records: while a bulk build has not finalized,
-/// the `initializing` state (503: the records are not written yet; the page
-/// retries behind its "waiting to sync" banner); after it, a Nervos DAO cell the
+/// From data: the indexer's one rule (`DaoParser::phase`, which the bulk build,
+/// the live DAO writer, the activity builder and the cell page's data decode
+/// read), any data but 8 bytes refused. From the records: while a bulk build
+/// has not finalized, the `initializing` state (503: the records are not
+/// written yet; the page retries behind its "waiting to sync" banner); after
+/// it, a Nervos DAO cell the
 /// store records neither as a deposit nor as a request is a broken invariant (the
 /// indexer refuses the same, `DAO-typed input resolves to no lifecycle entry`),
 /// refused with the cell's out point, never answered "no phase", as is a record
@@ -935,7 +936,7 @@ pub(crate) fn dao_phase(
     tx_hash: &[u8],
     index: u32,
 ) -> Result<Option<DaoPhaseResponse>, ApiRouteError> {
-    use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
+    use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
     use ckbadger_indexer::parser::registry::ProtocolScript;
     if cell_type != Some(ProtocolScript::Dao.slug()) {
         return Ok(None);
@@ -945,20 +946,13 @@ pub(crate) fn dao_phase(
         deposit_block: block.to_string(),
     };
     match source {
-        DaoPhaseSource::Data(data) => match DaoParser::parse_dao_state(data) {
-            Some(DaoState::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
-            Some(DaoState::WithdrawRequest) => {
-                let block = DaoParser::parse_deposit_block_number(data).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "Nervos DAO cell {out_point}: 8 bytes of data read no deposit block"
-                    ))
-                })?;
-                Ok(Some(withdrawing(block)))
-            }
-            None => Err(ApiError::internal(format!(
+        DaoPhaseSource::Data(data) => match DaoParser::phase(data) {
+            Ok(DaoPhase::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
+            Ok(DaoPhase::Withdrawing { deposit_block }) => Ok(Some(withdrawing(deposit_block))),
+            Err(refused) => Err(ApiError::internal(format!(
                 "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero \
                  bytes, a withdrawing cell 8 bytes naming its deposit's block",
-                data.len()
+                refused.len
             ))),
         },
         DaoPhaseSource::Recorded {

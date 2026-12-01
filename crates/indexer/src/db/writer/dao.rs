@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) use ckbadger_common::dao::calculate_dao_compensation_from_ar;
 
-use crate::parser::{DaoParser, ParsedDaoDeposit};
+use crate::parser::{DaoCellAt, DaoParser, DaoPhase, ParsedDaoDeposit};
 use crate::sync::dao_helpers::{DaoConsumedMap, DaoConsumedRow};
 use crate::sync::types::TxData;
 
@@ -412,7 +412,9 @@ impl LiveDaoBatch {
 
         // Outputs after inputs, as the chain applies them: a transaction can
         // never spend a cell it creates.
-        for deposit in DaoParser::parse_deposits_from_cells(network, &tx.hash, &tx.cells)? {
+        for deposit in
+            DaoParser::parse_deposits_from_cells(network, tx.block_number, &tx.hash, &tx.cells)?
+        {
             let output_index = i16::try_from(deposit.output_index).map_err(|_| {
                 anyhow!(
                     "DAO deposit output_index exceeds i16 range: output_index={}",
@@ -654,14 +656,25 @@ fn dao_tx_outputs(network: crate::parser::registry::Network, tx: &TxData) -> Res
             .as_deref()
             .zip(cell.type_hash_type)
             .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(network, hash, hash_type));
-        if !is_dao || cell.data_size != 8 {
+        if !is_dao {
             withdraw_to_candidates.push((output_index, cell.lock_script_hash.clone()));
             requests.push(None);
             continue;
         }
-        let Some(deposit_block) = DaoParser::parse_deposit_block_number(&cell.data) else {
-            requests.push(None);
-            continue;
+        // The one rule (`DaoParser::phase_at`): a DAO output whose data is
+        // not 8 bytes is refused here, where live sync first reads it.
+        let at = DaoCellAt {
+            network,
+            block_number: tx.block_number,
+            tx_hash: &tx.hash,
+            output_index: idx,
+        };
+        let deposit_block = match DaoParser::phase_at(at, &cell.data)? {
+            DaoPhase::Deposit => {
+                requests.push(None);
+                continue;
+            }
+            DaoPhase::Withdrawing { deposit_block } => deposit_block,
         };
         let data_size = usize::try_from(cell.data_size).map_err(|_| {
             anyhow!(

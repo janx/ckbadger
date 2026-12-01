@@ -14,6 +14,7 @@ use ckbadger_store::types::{
     TAG_LOCK_CALL, TAG_PROTOCOL, TAG_TYPE_CALL,
 };
 
+use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
 use crate::parser::protocol_cell::CellProtocolFacts;
 use crate::parser::{dotcell::DotCellNameData, udt::UdtParser};
 
@@ -972,6 +973,8 @@ fn build_tx_actions<'a>(
             accum.involved_scripts.insert(type_code_hash);
             classify_output(
                 accum,
+                tx,
+                output_index,
                 type_code_hash,
                 cell.type_hash_type,
                 cell.type_script_hash,
@@ -1559,6 +1562,8 @@ fn classify_input<'a>(
 #[allow(clippy::too_many_arguments)]
 fn classify_output<'a>(
     accum: &mut OwnerAccum<'a>,
+    tx: &TxView<'a>,
+    output_index: usize,
     type_code_hash: &'a [u8],
     type_hash_type: Option<i16>,
     type_script_hash: Option<&'a [u8]>,
@@ -1587,18 +1592,18 @@ fn classify_output<'a>(
                 }
             }
         }
+        // The one rule (`DaoParser::phase_at`): a DAO output whose data is not
+        // 8 bytes is refused, naming the cell, never skipped.
         Some(AssetKind::Dao) => {
-            if cell_data.len() == 8 {
-                let bytes: [u8; 8] = cell_data[..8].try_into().map_err(|_| {
-                    anyhow::anyhow!(
-                        "failed to decode DAO output data while classifying activity: len={}",
-                        cell_data.len()
-                    )
-                })?;
-                let deposit_block = u64::from_le_bytes(bytes);
-                if deposit_block == 0 {
-                    accum.dao_deposits.push(capacity);
-                } else {
+            let at = DaoCellAt {
+                network: hashes.network,
+                block_number: tx.block_number,
+                tx_hash: tx.tx_hash,
+                output_index,
+            };
+            match DaoParser::phase_at(at, cell_data)? {
+                DaoPhase::Deposit => accum.dao_deposits.push(capacity),
+                DaoPhase::Withdrawing { deposit_block } => {
                     let deposit_block_i64 = i64::try_from(deposit_block).map_err(|_| {
                         anyhow!(
                             "DAO deposit block number exceeds i64 range: deposit_block={}",

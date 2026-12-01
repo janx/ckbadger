@@ -1292,7 +1292,6 @@ async fn gone_records_resolve_concurrently() {
 /// pool and another once committed.
 #[tokio::test]
 async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
@@ -1336,7 +1335,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],
@@ -1416,7 +1415,6 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
 /// a consumed asset cell too short for an amount holds none.
 #[test]
 fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_one() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
 
@@ -1501,7 +1499,7 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let view = resolved
-        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     assert_eq!(
         view.inputs
@@ -1540,7 +1538,6 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
 /// interpretation fails as a failed one (`build_record`).
 #[test]
 fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::stablepp::ASSET_CODE_HASH_MAINNET;
     use ckbadger_indexer::parser::udt::XUDT_CODE_HASH_TYPE_MAINNET;
@@ -1582,7 +1579,7 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
             )
             .unwrap();
             let view = resolved
-                .tx_view(network, &zero_block_hash, 1_700_000_000_000)
+                .tx_view(&zero_block_hash, 1_700_000_000_000)
                 .expect("all inputs resolved");
             let handed_over = (view.inputs[0].udt_amount, view.inputs[0].data_size);
             (
@@ -1642,7 +1639,6 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
 /// error's own line) say who refused, why, and which cell.
 #[test]
 fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpretation() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
     use ckbadger_indexer::parser::udt::{LostUdtAmountAt, XUDT_CODE_HASH_TYPE_MAINNET};
 
@@ -1672,7 +1668,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
     )
     .unwrap();
     let view = resolved
-        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
     let error = build_tx_actions_with_production_detectors(
         &[view],
@@ -1715,7 +1711,6 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
 /// − 2 × u128::MAX, exactly.
 #[test]
 fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_above_u128() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
 
     let code = |hash: &str| hex::decode(hash.trim_start_matches("0x")).unwrap();
@@ -1748,7 +1743,7 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
     )
     .unwrap();
     let view = resolved
-        .tx_view(network, &[0u8; 32], 1_700_000_000_000)
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
         .expect("all inputs resolved");
     let actions = build_tx_actions_with_production_detectors(
         &[view],
@@ -1988,7 +1983,6 @@ fn dotcell_records_witness(payload: &[u8]) -> String {
 /// watching the mempool must not be told.
 #[tokio::test]
 async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
-    let network = ckbadger_indexer::parser::registry::Network::Mainnet;
     use ckbadger_indexer::db::{
         build_tx_actions_with_production_detectors, InputCellView, OutputCellView, TxView,
     };
@@ -2050,7 +2044,7 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(network, &zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000)
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],
@@ -2393,6 +2387,50 @@ async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
             );
         }
         assert!(!snapshot.records.contains_key(&[0x01; 32]));
+    }
+}
+
+/// Lane B7: a resolved cell's Nervos DAO phase is read once, by the one rule
+/// (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal request), any
+/// other 8 bytes a withdrawing cell naming its deposit's block (a withdrawal
+/// request, as before); a cell of another type has none; a Nervos DAO cell of
+/// 7 or 9 data bytes is refused.
+#[test]
+fn a_resolved_cell_reads_its_dao_phase_by_the_one_rule() {
+    use ckbadger_indexer::parser::dao::{DaoPhase, DAO_CODE_HASH};
+    let cell = |type_code_hash: &str, data: Vec<u8>| {
+        ResolvedCell::new(
+            300_00000000,
+            hex::decode(SECP_LOCK_CODE_HASH.trim_start_matches("0x")).unwrap(),
+            1,
+            vec![0xAA; 20],
+            Some((
+                hex::decode(type_code_hash.trim_start_matches("0x")).unwrap(),
+                1,
+                vec![],
+            )),
+            data,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+            None,
+        )
+    };
+    let deposit = cell(DAO_CODE_HASH, vec![0u8; 8]).unwrap();
+    assert_eq!(deposit.dao_phase, Some(DaoPhase::Deposit));
+    assert!(!deposit.is_dao_withdraw_request());
+    let request = cell(DAO_CODE_HASH, 1_000u64.to_le_bytes().to_vec()).unwrap();
+    assert_eq!(
+        request.dao_phase,
+        Some(DaoPhase::Withdrawing {
+            deposit_block: 1_000
+        })
+    );
+    assert!(request.is_dao_withdraw_request());
+    let other = cell(SUDT_CODE_HASH, 1_000u128.to_le_bytes().to_vec()).unwrap();
+    assert_eq!(other.dao_phase, None);
+    assert!(!other.is_dao_withdraw_request());
+    for len in [7usize, 9] {
+        let err = cell(DAO_CODE_HASH, vec![0u8; len]).unwrap_err();
+        assert!(err.contains(&format!("{len} bytes")), "{len} bytes: {err}");
     }
 }
 

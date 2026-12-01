@@ -416,13 +416,21 @@ pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
             if let Some((type_code_hash, type_hash_type)) =
                 cell.type_code_hash.as_deref().zip(cell.type_hash_type)
             {
+                // Its phase by the one rule (`DaoParser::phase_at`): a DAO
+                // output whose data is not 8 bytes is refused, never skipped.
                 if crate::parser::dao::DaoParser::is_dao_code_hash(
                     network,
                     type_code_hash,
                     type_hash_type,
-                ) && cell.data_size == 8
-                    && cell.data.len() == 8
-                    && cell.data.iter().all(|&b| b == 0)
+                ) && crate::parser::dao::DaoParser::phase_at(
+                    crate::parser::dao::DaoCellAt {
+                        network,
+                        block_number: tx_data.block_number,
+                        tx_hash: &tx_data.hash,
+                        output_index,
+                    },
+                    &cell.data,
+                )? == crate::parser::dao::DaoPhase::Deposit
                 {
                     let output_index_i16 = checked_usize_to_i16(
                         output_index,

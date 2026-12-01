@@ -19,7 +19,7 @@ use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
 
 use crate::parser::cell::ParsedCell;
-use crate::parser::dao::{DaoParser, DaoState};
+use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
 use crate::parser::did_ckb::DidCkbParser;
 use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
@@ -414,29 +414,22 @@ pub(crate) fn parse_block_to_facts(
             let udt_amount =
                 parse_binary_udt_amount(semantic_tag, &data, &tx_hash, output_index_i16)?;
 
-            // -- DAO state (inlined from raw data bytes) ---------------------
+            // -- DAO state: the one rule (`DaoParser::phase_at`), where a bulk
+            // build first reads the cell; a DAO cell whose data is not 8
+            // bytes is refused here, naming it.
 
             let dao_state = if matches!(semantic_tag, CellSemanticTag::Dao) {
-                let state = DaoParser::parse_dao_state(&data).ok_or_else(|| {
-                    anyhow!(
-                        "invalid DAO cell data in binary facts: tx=0x{}, output_index={}, data_len={}",
-                        hex::encode(tx_hash),
-                        output_index_i16,
-                        data.len()
-                    )
-                })?;
-                Some(match state {
-                    DaoState::Deposit => DaoCellState::Deposit,
-                    DaoState::WithdrawRequest => {
-                        let deposit_block_number =
-                            DaoParser::parse_deposit_block_number(&data).ok_or_else(|| {
-                                anyhow!(
-                                    "missing DAO deposit block number in withdraw request: tx=0x{}, output_index={}, data_len={}",
-                                    hex::encode(tx_hash),
-                                    output_index_i16,
-                                    data.len()
-                                )
-                            })?;
+                let at = DaoCellAt {
+                    network,
+                    block_number,
+                    tx_hash: &tx_hash,
+                    output_index,
+                };
+                Some(match DaoParser::phase_at(at, &data)? {
+                    DaoPhase::Deposit => DaoCellState::Deposit,
+                    DaoPhase::Withdrawing {
+                        deposit_block: deposit_block_number,
+                    } => {
                         DaoCellState::WithdrawRequest {
                             deposit_block_number: i64::try_from(deposit_block_number).map_err(|_| {
                                 anyhow!(
@@ -2479,16 +2472,18 @@ mod tests {
         )
         .unwrap_err();
 
-        // This builder's text; the second builder's said "in bulk facts".
-        assert!(err
-            .to_string()
-            .contains("invalid DAO cell data in binary facts"));
-        // The error names the cell: its transaction and output.
-        assert!(
-            err.to_string()
-                .contains(&format!("tx=0x{}, output_index=0", "d1".repeat(32))),
-            "{err}"
-        );
+        // The one rule's refusal (`DaoParser::phase_at`, lane B7; it said
+        // "invalid DAO cell data in binary facts: tx=…, output_index=0"): it
+        // names the cell (its transaction and output), the network, the block
+        // and the length.
+        for named in [
+            format!("Nervos DAO cell 0x{}:0", "d1".repeat(32)),
+            "on mainnet".to_string(),
+            "block 100".to_string(),
+            "holds 7 bytes of data".to_string(),
+        ] {
+            assert!(err.to_string().contains(&named), "{named} in {err}");
+        }
     }
 
     #[test]
@@ -2543,23 +2538,26 @@ mod tests {
     #[test]
     fn dao_deposit_data_maps_to_deposit_state() {
         let data = vec![0u8; 8];
-        let state = DaoParser::parse_dao_state(&data).unwrap();
-        assert_eq!(state, DaoState::Deposit);
+        assert_eq!(DaoParser::phase(&data), Ok(DaoPhase::Deposit));
     }
 
     #[test]
     fn dao_withdraw_request_data_maps_to_withdraw_state() {
         let data = 123u64.to_le_bytes().to_vec();
-        let state = DaoParser::parse_dao_state(&data).unwrap();
-        assert_eq!(state, DaoState::WithdrawRequest);
-        let block_num = DaoParser::parse_deposit_block_number(&data).unwrap();
-        assert_eq!(block_num, 123);
+        assert_eq!(
+            DaoParser::phase(&data),
+            Ok(DaoPhase::Withdrawing { deposit_block: 123 })
+        );
     }
 
+    /// Lane B7: a length other than 8 is refused (it was `None`).
     #[test]
-    fn dao_invalid_data_length_returns_none() {
+    fn dao_invalid_data_length_is_refused() {
         let data = vec![0u8; 4];
-        assert!(DaoParser::parse_dao_state(&data).is_none());
+        assert_eq!(
+            DaoParser::phase(&data),
+            Err(crate::parser::dao::DaoDataLengthError { len: 4 })
+        );
     }
 
     /// Lane B7: the bulk sync's facts builder, where a bulk build first reads
