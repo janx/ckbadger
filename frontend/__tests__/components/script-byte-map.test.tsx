@@ -73,6 +73,20 @@ describe('ScriptByteMap', () => {
     );
   });
 
+  // lane C6's third fix round, L4: a note on the args is a sentence (the token page's "Not
+  // established. This token’s type script does not name an owner lock …"): prose, the run's last
+  // item (`ProseFact`), so it flows after the args as main's did, no box moving it whole
+  it('draws the args note as prose, flowing after the args', () => {
+    const note =
+      'Not established. This token’s type script does not name an owner lock CKBadger can prove mints it.';
+    render(<ScriptByteMap kind="type" script={DEFAULT_LOCK} href="/x" argsNote={note} />);
+    const args = screen.getByText('args').nextElementSibling!;
+    expect(args).toHaveTextContent(`${DEFAULT_LOCK.args} · ${note}`);
+    const facts = args.querySelectorAll('[data-fact]');
+    expect(facts[facts.length - 1]).toHaveAttribute('data-prose');
+    expect(facts[facts.length - 1].textContent).toBe(note);
+  });
+
   it('words every hash type and fails fast on one it does not know', () => {
     render(
       <ScriptByteMap

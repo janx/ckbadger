@@ -8,7 +8,7 @@ import type { ShortSize } from '@/lib/shorten';
 import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
-import { Facts, Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { cutNames } from '@/lib/name-cut';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { fontPx } from '@/lib/type-metrics';
@@ -495,12 +495,14 @@ function GroupList({
                     // in the reading ink though its row is set back
                     <span className={cn('break-words', !g.ran && 'text-text')}>
                       <Link href={g.href} look={g.ran ? 'key' : 'inline'}>
-                        {g.name}
+                        {/* a name by another reference carries its dot ("Default Lock · by
+                            data1"): the helper draws it, the dot with the word before it */}
+                        {unitText(g.name)}
                       </Link>
                     </span>
                   ) : (
                     <span className={cn('break-words', g.ran ? 'text-text-bright' : 'text-text')}>
-                      {g.name}
+                      {unitText(g.name)}
                     </span>
                   )}
                   <Separator mark={<span className="text-text-dim">·</span>} />

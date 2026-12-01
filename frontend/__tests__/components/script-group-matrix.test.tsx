@@ -320,6 +320,32 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
     expect(document.querySelector('.overflow-x-auto')).toBeNull();
   });
 
+  // lane C6's third fix round, L4 (the reader's raw link): a group's name by another reference than
+  // the registry's is one string with its dot ("Default Lock · by data1", `withNameBy`), drawn as a
+  // link's words. Raw, a line that broke in the link could open "· by data1"; the helper draws
+  // the link's words, its dot held to the word before it. The separator gate cannot see a string
+  // built in lib/; the page probe's `raw` measure (a spaced mark outside the helper) does.
+  it('draws a name by another reference with its dot held, in the link’s own words', () => {
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={sixGroups.map((g, i) => (i === 0 ? { ...g, name: 'Default Lock · by data1' } : g))}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const head = document.querySelector('[data-group-row="lock:run:0xl1"] [data-line="head"]')!;
+    const link = within(head as HTMLElement).getByRole('link', { name: 'Default Lock · by data1' });
+    expect(link.querySelector('[data-separator]')!.textContent).toBe('k ·');
+    // no spaced dot outside the helper's held runs
+    for (const node of [...link.querySelectorAll('*'), link].flatMap((e) => [...e.childNodes]))
+      if (node.nodeType === Node.TEXT_NODE && !node.parentElement!.closest('[data-separator]'))
+        expect(node.textContent).not.toMatch(/(^|\s)·(\s|$)/);
+  });
+
   it('says where a group ran and which witness it read, with its name, kind and cycles', () => {
     draw(358);
     const lock = document.querySelector('[data-group-row="lock:run:0xl1"]')!;

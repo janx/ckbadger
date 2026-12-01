@@ -160,7 +160,11 @@ export function ScriptByteMap({
               {argsNote && (
                 <>
                   <Separator mark={<span className="text-text-dim">·</span>} />
-                  <span className="text-text-dim">{argsNote}</span>
+                  {/* a sentence (the token's "Not established. …"): prose, flowing after the args
+                      (lane C6's third fix round, L4) */}
+                  <ProseFact>
+                    <span className="text-text-dim">{argsNote}</span>
+                  </ProseFact>
                 </>
               )}
             </Facts>

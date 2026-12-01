@@ -1,5 +1,5 @@
+'use client';
 import { Fragment } from 'react';
-('use client');
 import Link from '@/components/ui/link';
 import type { Cell, CellElfAnalysis } from '@/lib/api';
 import { BlockLink } from '@/components/ui/block-link';
@@ -7,7 +7,7 @@ import { CELL_COLORS } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
-import { Facts, Separator } from '@/components/ui/units';
+import { Facts, ProseFact, Separator } from '@/components/ui/units';
 
 const DATA_HASH_TYPES = new Set(['data', 'data1', 'data2']);
 /** A cell or script link in the lock blue; the global `a:hover` jade still wins over it. */
@@ -259,9 +259,23 @@ function BuiltWith({ elf }: { elf: CellElfAnalysis }) {
               <Separator />{' '}
             </>
           )}
-          entry 0x{BigInt(elf.header.entry).toString(16)}
-          {stripped ? ' · no symbol table' : ''}. Read from the binary&apos;s own .comment and
-          .riscv.attributes sections.
+          {/* the sentence that ends the line is prose, the run's last item (lane C6's third fix
+              round, L4): it flows as a sentence, no box moving it whole to a line of its own */}
+          {stripped ? (
+            <>
+              entry 0x{BigInt(elf.header.entry).toString(16)}
+              <Separator />{' '}
+              <ProseFact>
+                no symbol table. Read from the binary&apos;s own .comment and .riscv.attributes
+                sections.
+              </ProseFact>
+            </>
+          ) : (
+            <ProseFact>
+              entry 0x{BigInt(elf.header.entry).toString(16)}. Read from the binary&apos;s own
+              .comment and .riscv.attributes sections.
+            </ProseFact>
+          )}
         </Facts>
       </span>
     </>

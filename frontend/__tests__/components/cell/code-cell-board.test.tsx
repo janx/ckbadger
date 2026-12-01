@@ -1,4 +1,6 @@
 import { fullText } from '@/__tests__/utils/full-text';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CodeCellBoard } from '@/components/cell/code-cell-board';
@@ -199,7 +201,26 @@ describe('CodeCellBoard', () => {
     expect(screen.getByTestId('code-built-with')).toHaveTextContent(
       'target rv64imac · entry 0x20000000000001 · no symbol table'
     );
+    // lane C6's third fix round, L4: "no symbol table. Read from the binary's own .comment and
+    // .riscv.attributes sections." is prose, the run's last item (`ProseFact`): it flows as the
+    // sentence it is, no box that moves it whole to a line of its own
+    const facts = [...screen.getByTestId('code-built-with').querySelectorAll('[data-fact]')];
+    const last = facts[facts.length - 1];
+    expect(last).toHaveAttribute('data-prose');
+    expect(last.textContent).toBe(
+      "no symbol table. Read from the binary's own .comment and .riscv.attributes sections."
+    );
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  // lane C6's third fix round, U11: the file's directive stands first, as a directive (an import
+  // above it made the formatter write it as an expression, `('use client');`)
+  it('opens with its directive', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../../components/cell/code-cell-board.tsx'),
+      'utf8'
+    );
+    expect(source.split('\n')[0]).toBe("'use client';");
   });
   it('counts the live cells that name these bytes by each way, as current evidence', () => {
     render(

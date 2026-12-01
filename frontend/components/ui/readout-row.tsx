@@ -77,14 +77,16 @@ export function ReadoutRow({
   // a reading given as a string is drawn by the one helper: facts joined by " · " as its items, each
   // whole (lane C6's fix round, item 1); a reading given as elements draws its own (`factList`)
   const draw = unitNode;
-  // the hint's room: its words as generated content (no text, no name), at the hint's step, drawn
-  // only while the row's hint says its words (a page's later hint keeps only its place: no room)
+  // the hint's room: its words as generated content (no text, no name), at the hint's step. Drawn
+  // by default; hidden where the row's hint keeps only its place (a page's later hint: no words), so
+  // a browser without `:has()` keeps the room and the hint never lies over the reading (lane C6's
+  // third fix round, U7: the room was drawn only by the selector)
   const hintRoom = hint && (
     <span
       aria-hidden="true"
       data-hint-room=""
       data-hint-words={tapOrHover()}
-      className="text-meta invisible float-right ml-3 hidden whitespace-nowrap leading-[inherit] after:content-[attr(data-hint-words)] group-has-[[data-hint=tap-or-hover]]/readout:block"
+      className="text-meta invisible float-right ml-3 whitespace-nowrap leading-[inherit] after:content-[attr(data-hint-words)] group-has-[[data-hint-place]]/readout:hidden"
     />
   );
   /** The reading and the hint: the live region's words. */
@@ -130,7 +132,13 @@ export function ReadoutRow({
           </span>
         ))}
         {hint && (
-          <TapOrHoverHint className="text-text-dim text-meta absolute right-0 top-0 whitespace-nowrap leading-[inherit]" />
+          // the hint inline at its step in a line box of the reading's size and line height, set
+          // over its room: the line's strut puts the hint's baseline on the reading's first one, as
+          // main's baseline-aligned row did (lane C6's third fix round, L4: the hint as the
+          // positioned box stood on its own 12 px line, 1 px above the reading's baseline)
+          <span className="absolute right-0 top-0 whitespace-nowrap">
+            <TapOrHoverHint className="text-text-dim text-meta whitespace-nowrap" />
+          </span>
         )}
       </span>
     </>

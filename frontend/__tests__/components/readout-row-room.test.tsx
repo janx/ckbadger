@@ -80,11 +80,38 @@ describe('ReadoutRow: the hint stands on the first line only (L1)', () => {
     }
     // the hint: one element, after the reading, over its room (no column of its own)
     const hint = screen.getByText('tap or hover');
-    expect(hint.parentElement).toBe(box);
-    expect(hint).toHaveClass('absolute');
-    expect(box.lastElementChild).toBe(hint);
+    // re-pinned (lane C6's third fix round, L4): the hint stands inline at its step in a line box of
+    // the reading's own size and line height, set over the room (`absolute`): the line's strut puts
+    // the hint's baseline on the reading's first baseline, as main's baseline-aligned row did (the
+    // hint as the positioned box itself stood 1 px above it: its own 12 px line, half-leading apart)
+    const line = hint.parentElement!;
+    expect(line.parentElement).toBe(box);
+    expect(line).toHaveClass('absolute', 'right-0', 'top-0', 'whitespace-nowrap');
+    expect(line.className).not.toMatch(/text-(meta|small|body)/);
+    expect(hint).not.toHaveClass('absolute');
+    expect(hint).toHaveClass('text-meta');
+    expect(box.lastElementChild).toBe(line);
     // the live region reads as before: the words, then the hint
     expect(row.textContent).toBe('the idle words of a readouttap or hover');
+  });
+
+  // lane C6's third fix round, U7 (READ-C6-FIX2 4): the room was drawn only by a `:has()` rule (the
+  // hint's words present), so a browser without `:has()` drew none and the hint lay over the
+  // reading. The room is the default now, and only a row whose hint keeps its place alone (a later
+  // hint of the page, `data-hint-place`) hides it by the selector: without `:has()` a silent hint
+  // leaves an empty room on the first line, never a hint over words
+  it('draws the room by default; only a silent hint’s place hides it (U7)', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} idle="idle words">
+        {null}
+      </ReadoutRow>
+    );
+    const room = screen.getByRole('status', { name: 'r' }).querySelector('[data-hint-room]')!;
+    const classes = room.className.split(/\s+/);
+    expect(classes).not.toContain('hidden');
+    expect(classes.filter((c) => c.includes('group-has-'))).toEqual([
+      'group-has-[[data-hint-place]]/readout:hidden',
+    ]);
   });
 
   it('draws no room where the row carries no hint', () => {
