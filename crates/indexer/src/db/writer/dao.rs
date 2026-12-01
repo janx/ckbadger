@@ -163,7 +163,23 @@ impl LiveDaoBatch {
         F: Fn(&(Vec<u8>, i16)) -> Option<&'c PositionedCellInfo>,
     {
         let mut batch = Self::default();
-        for tx in txs.iter().filter(|tx| !tx.is_cellbase) {
+        for tx in txs {
+            if tx.is_cellbase {
+                // A cellbase makes no DAO transition. A DAO-typed output of one
+                // (a dev chain's genesis can issue it) is still read here by the
+                // one rule, where live sync first reads a cell, so its data of
+                // another length stops the batch as every other transaction's
+                // does: a pre-commit invariant, fail fast, naming the cell
+                // (READ-B7 B5). The phases read are not used.
+                dao_tx_outputs(network, tx).with_context(|| {
+                    format!(
+                        "reading a cellbase's DAO outputs: block={}, tx=0x{}",
+                        tx.block_number,
+                        hex::encode(tx.hash)
+                    )
+                })?;
+                continue;
+            }
             batch
                 .apply_tx(network, store, tx, block_ars, chain_times, &input_cell)
                 .with_context(|| {
@@ -1652,7 +1668,13 @@ mod tests {
     /// as before; a DAO output whose data is not 8 bytes is refused with the
     /// cell's network, block, out point and length. The writer's copies of
     /// the rule (`dao_tx_outputs`, `parse_deposits_from_cells`) took such a
-    /// cell for no DAO cell at all: the batch committed without it.
+    /// cell for no DAO cell at all: `LiveDaoBatch` resolved without it, and
+    /// the live batch stopped later, before its commit, at the
+    /// lifecycle-against-live-cells invariant
+    /// (`sync/batch.rs` `ensure_dao_lifecycle_matches_live_dao_cells`),
+    /// naming a block, not the cell (the live batch's own test:
+    /// `a_live_batch_stops_at_a_dao_output_of_7_bytes_naming_it_and_writes_nothing`).
+    /// A cellbase's DAO outputs are read too (READ-B7 B5).
     #[test]
     fn test_live_dao_batch_reads_outputs_by_the_one_rule_and_refuses_7_or_9_bytes() {
         let fx = Fixture::new();
@@ -1691,6 +1713,38 @@ mod tests {
             ] {
                 assert!(err.contains(&named), "{len} bytes: {named} in {err}");
             }
+        }
+
+        // A cellbase makes no DAO transition, and its DAO output is read by
+        // the rule all the same (READ-B7 B5): 8 zero bytes leave no entry, 7
+        // bytes are refused, naming the cell.
+        let mut cellbase = tx(
+            0xc1,
+            101,
+            &[],
+            vec![
+                plain_cell(61_00000000, &LOCK),
+                deposit_cell(DEPOSIT_CAPACITY, &LOCK),
+            ],
+        );
+        cellbase.is_cellbase = true;
+        let resolved = fx
+            .resolve(std::slice::from_ref(&cellbase), &ars(&[(101, AR_DEPOSIT)]))
+            .unwrap();
+        assert!(resolved.staged_entries().is_empty());
+        cellbase.cells[1].data = vec![0u8; 7];
+        cellbase.cells[1].data_size = 7;
+        let err = format!(
+            "{:#}",
+            fx.resolve(&[cellbase], &ars(&[(101, AR_DEPOSIT)]))
+                .expect_err("a cellbase's Nervos DAO output of 7 data bytes is refused")
+        );
+        for named in [
+            format!("0x{}:1", hex::encode([0xc1u8; 32])),
+            "block 101".to_string(),
+            "7 bytes".to_string(),
+        ] {
+            assert!(err.contains(&named), "{named} in {err}");
         }
     }
 

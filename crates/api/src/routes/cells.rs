@@ -6232,8 +6232,11 @@ mod tests {
     /// Lane B7: a short payload under the Nervos DAO's type is refused by the
     /// one rule (`DaoParser::phase`), naming the network, the block and the
     /// length; it was answered with no decode and a "script_hint" guess
-    /// ("observed length=4 bytes"), the skip the one rule removes. No such
-    /// cell exists: the DAO script refuses one (`dao.c`).
+    /// ("observed length=4 bytes"), the skip the one rule removes. Such a
+    /// cell is chain-valid (the deployed DAO script does not data-check a DAO
+    /// output 32 places from a deposit being withdrawn; see
+    /// `DaoDataLengthError`), and no store this indexer writes can hold one:
+    /// both sync paths stop at it. None exists on mainnet.
     #[test]
     fn test_analyze_cell_data_refuses_a_short_dao_payload() {
         let info = LiveCellInfo {

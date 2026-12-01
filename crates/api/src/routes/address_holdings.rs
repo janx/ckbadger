@@ -451,11 +451,13 @@ fn classify(
     // The DAO by its consensus pair, the one function (resync fix round,
     // logic NOTE N2).
     if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code, hash_type) {
-        ensure!(
-            info.data_size == 8,
-            "invalid DAO cell data size {}",
-            info.data_size
-        );
+        // The data's length by the one rule (`DaoParser`; the payload keeps
+        // the length, not the data); `owner_cell` names the address and the
+        // cell.
+        let data_len = usize::try_from(info.data_size)
+            .map_err(|_| anyhow!("negative DAO cell data size {}", info.data_size))?;
+        ckbadger_indexer::parser::dao::DaoParser::check_data_len(data_len)
+            .map_err(|refused| anyhow!("{refused}"))?;
         // the one reading of which DAO record a cell is (`resolve_dao_cell_record`: a deposit by
         // its out point, a request through its withdrawal index, back-checked against the
         // deposit's recorded request tx and index; lane J6, READ-J6 L3)

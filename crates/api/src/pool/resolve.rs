@@ -699,7 +699,10 @@ pub fn resolve_pool_tx(
         .map(|position| {
             let index = u32::try_from(position)
                 .map_err(|_| format!("transaction {} has more than u32::MAX outputs", tx.hash))?;
-            output_cell(tx, index, network)
+            // The transaction's own output, named (READ-B7 B6): a refusal of its
+            // cell (a Nervos DAO cell of another data length, among others) says
+            // which output.
+            output_cell(tx, index, network).map_err(|e| format!("output {index}: {e}"))
         })
         .collect::<Result<Vec<_>, String>>()?;
 

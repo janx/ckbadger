@@ -595,9 +595,13 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   from the cellbase's null input. One function answers it (`dao_phase`): from the cell's data
   where the route holds it (a committed transaction's outputs, a pool transaction's cells), by the
   indexer's one rule (`DaoParser::phase`, which the bulk build, the live DAO writer, the activity
-  builder, the daily DAO deltas, the verify walk, the cell page and the tx-pool mirror read; any
-  other data length under the Nervos DAO type is a `500` naming the cell's out point); and for a
-  committed transaction's consumed cell from the indexer's own record of it
+  builder, the daily DAO deltas, the verify walk, the cell page and the tx-pool mirror read). A
+  Nervos DAO cell whose data is not 8 bytes is chain-valid (the deployed DAO script does not
+  data-check every DAO output) and unspendable, none exists on mainnet, and this indexer does not
+  read one: a committed transaction's such output is a `500` naming the cell's out point; a pending
+  transaction's own such output is a `500` from the pool resolver, "failed to read uncommitted
+  transaction 0x…: output <i>: a Nervos DAO cell holds <n> bytes of data; …". For a
+  committed transaction's consumed cell the phase comes from the indexer's own record of it
   (`dao_deposits` by a deposit's out point, `dao_by_withdraw_tx` by a request's, then its
   deposit's record for the block: two or three point reads of the domain store), which the
   indexer decided with the same rule and checked against the request's data; the cell page and the
