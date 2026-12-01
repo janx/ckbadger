@@ -172,8 +172,16 @@ function Pressable({
         data-testid={testId}
         aria-label={label}
         onClick={on}
+        // as a button presses: Enter on its key-down, Space once on its release (lane C6's fifth
+        // fix round, W3: a held Space repeats its key-down and pressed again on each); the page
+        // does not scroll under Space
         onKeyDown={(e) => {
           if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          if (e.key === 'Enter') on();
+        }}
+        onKeyUp={(e) => {
+          if (e.key !== ' ') return;
           e.preventDefault();
           on();
         }}

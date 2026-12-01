@@ -437,12 +437,40 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
     expect(control).toHaveAttribute('tabindex', '0');
     expect(control).not.toHaveClass('inline-block');
     fireEvent.keyDown(control, { key: 'Enter' });
+    // re-pinned (lane C6's fifth fix round, W3): Space presses where a button's does, on release
     fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.keyUp(control, { key: ' ' });
     fireEvent.keyDown(control, { key: 'a' });
     expect(onFocus).toHaveBeenCalledTimes(2);
     // its dot after it, the dot of the run's item
     const line = control.closest('[data-line="runs"]')!;
     expect(line.querySelector('[data-mark-after]')!.previousElementSibling).toBe(control);
+  });
+
+  // W3 (the reader's fourth reading): a held Space repeats its key-down; a button presses once,
+  // on the key's release, and so does the inline control
+  it('presses the inline control once for a held Space, as a button does (W3)', () => {
+    const onFocus = vi.fn();
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={[{ ...sixGroups[0], onFocus }]}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const control = screen.getByTestId('focus-l1');
+    const down = fireEvent.keyDown(control, { key: ' ' });
+    // the page does not scroll under a held Space
+    expect(down).toBe(false);
+    fireEvent.keyDown(control, { key: ' ', repeat: true });
+    fireEvent.keyDown(control, { key: ' ', repeat: true });
+    expect(onFocus).not.toHaveBeenCalled();
+    fireEvent.keyUp(control, { key: ' ' });
+    expect(onFocus).toHaveBeenCalledTimes(1);
   });
 
   it('marks a group with no code dep "—" in the matrix and leaves it out of the list', () => {
