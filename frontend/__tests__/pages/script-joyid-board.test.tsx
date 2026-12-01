@@ -621,12 +621,13 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     const shown = website.replace('https://', '');
     const link = within(lede).getByRole('link', { name: `${shown} ↗` });
     expect(link).toHaveAttribute('href', website);
-    // re-pinned (lane C6's fix round): the website is the lede run's last fact, in its box, which
-    // is never wider than the lede (max-w-full) and wraps inside it; no box that keeps it on one
-    // line stands between the two
+    // re-pinned (lane C6's fix round): the website is the lede run's last fact; re-pinned again (lane
+    // C6's fourth fix round, M2): a fact of 40 characters or more flows as words, no box round it,
+    // so it wraps by the lede's rule as main's text did; no box that keeps it on one line stands
+    // between the two
     const box = link.parentElement!;
     expect(box).toHaveAttribute('data-fact');
-    expect(box.className).toBe('inline-block max-w-full [text-decoration:inherit]');
+    expect(box.className).toBe('');
     expect(box.parentElement!.parentElement).toBe(lede);
     // nothing of the link forbids a wrap or cuts the address
     expect(link.className).not.toMatch(/(^|\s)(whitespace-nowrap|truncate)(\s|$)/);

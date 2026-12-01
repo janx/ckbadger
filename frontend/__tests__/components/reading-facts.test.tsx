@@ -45,7 +45,8 @@ describe('unitText: a string of facts joined by " · " is drawn as its items', (
     ]);
     // a box moves to the next line whole, and never stands wider than its line
     for (const fact of container.querySelectorAll('[data-fact]'))
-      expect(fact).toHaveClass('inline-block', 'max-w-full');
+      // re-pinned (lane C6's fourth fix round, V2): a box as wide as its words, no `max-w-full`
+      expect(fact).toHaveClass('inline-block');
     // the copy is the string: no character is added or changed
     expect(container.textContent).toBe(HODL);
     // the boxes stand in one wrapper, apart by a plain space, the line's one break between facts
@@ -66,7 +67,7 @@ describe('unitText: a string of facts joined by " · " is drawn as its items', (
     const { container } = render(<p>{unitText(HODL)}</p>);
     const third = container.querySelectorAll('[data-fact]')[2];
     expect(drawn(third)).toBe('1 to 3 years 24.31% ·');
-    expect(third).toHaveClass('inline-block', 'max-w-full');
+    expect(third).toHaveClass('inline-block');
     expect(container.querySelector('[data-fact-hold]')).toBeNull();
   });
 
@@ -233,7 +234,10 @@ describe('Facts: a separated run written as JSX', () => {
   // whatever the element ends in (a box, a link, a button, words broken anywhere). The helper never
   // looks inside an element, and nothing a page gives it can make it throw.
   const markAfter = (item: Element) => item.querySelector(':scope > [data-mark-after]');
-  it('draws the mark after a nested run, not inside its last item', () => {
+  // re-pinned (lane C6's fourth fix round, M1): a nested run is the helper's own; it takes the
+  // outer mark into its last item, held to that item's last word (after the nested run's box, the
+  // mark stood at the box's right edge where the box took two lines: /dao at 360)
+  it('draws the mark of a nested run’s outer item inside the nested run’s last item', () => {
     const { container } = render(
       <p>
         <Facts>
@@ -249,10 +253,10 @@ describe('Facts: a separated run written as JSX', () => {
       'for depositors 3 (claimed 1 · unclaimed 2 in 9 cells) · burnt 3'
     );
     const outer = container.querySelector('[data-fact]')!;
-    expect(outer).toHaveClass('pr-[2ch]');
-    expect(markAfter(outer)!.textContent).toBe(' ·');
+    expect(outer).not.toHaveClass('pr-[2ch]');
+    expect(markAfter(outer)).toBeNull();
     const inner = outer.querySelectorAll('[data-facts] [data-fact]');
-    expect(inner[inner.length - 1].textContent).toBe('unclaimed 2 in 9 cells)');
+    expect(inner[inner.length - 1].textContent).toBe('unclaimed 2 in 9 cells) ·');
   });
 
   it('leaves a page’s element its own words: a link, a button, words broken anywhere', () => {
@@ -296,7 +300,14 @@ describe('Facts: a separated run written as JSX', () => {
       ' ·',
       null,
     ]);
-    for (const box of boxes.slice(0, 3)) expect(box).toHaveClass('pr-[2ch]');
+    // re-pinned (lane C6's fourth fix round, M2): the link's run (68 characters) and the button's
+    // words (44) are long facts and flow as words, the run's space after each widened for the mark;
+    // the short one is a box keeping the mark's room
+    expect(boxes[0]).not.toHaveClass('inline-block');
+    expect(boxes[1]).not.toHaveClass('inline-block');
+    for (const box of boxes.slice(0, 2))
+      expect(box.nextElementSibling).toHaveClass('[word-spacing:2ch]');
+    expect(boxes[2]).toHaveClass('inline-block', 'pr-[2ch]');
     // a run's own words keep the mark held to their last characters, no room needed
     expect(boxes[3]).not.toHaveClass('pr-[2ch]');
   });
@@ -424,7 +435,7 @@ describe('factList and labelled: items given as a list', () => {
     const { container } = render(<p>{labelled('1 to 3 years', <i>24.31%</i>)}</p>);
     const hold = container.querySelector('[data-fact-hold]')!;
     expect(drawn(hold)).toBe('years 24.31%');
-    expect(hold).toHaveClass('inline-block', 'max-w-full');
+    expect(hold).toHaveClass('inline-block');
     expect(container.textContent).toBe('1 to 3 years 24.31%');
   });
 
@@ -956,5 +967,143 @@ describe('labelled draws its strings through the helper', () => {
     expect(container.textContent!.replace(/ /g, ' ')).toBe(
       'fee · paid by the sender 1 · 2 CKB · next'
     );
+  });
+});
+
+// Lane C6's fourth fix round (BRIEF-C6-FIX4): M1, a dot adrift; M2, a fact too long for a phone's
+// line is not a box; V1, prose that ends in an element; V2, a box that never wraps.
+describe('the fourth round: the mark beside the last word, a long fact as words', () => {
+  const word = (el: Element) => el.textContent!.replace(/ /g, ' ');
+  // M1 (/dao at 360): the outer run's mark stood after the nested run's last box, at its right edge
+  // where that box took two lines: a nested run is the helper's own, so it takes the mark into its
+  // last item, after that item's last word
+  it('closes a nested run, an item’s last piece, inside the nested run’s last item (M1)', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          for depositors 1{' '}
+          <Facts>
+            (claimed 1<Separator /> unclaimed 2 in <span data-x="">9 cells)</span>
+          </Facts>
+          <Separator /> burnt 3
+        </Facts>
+      </p>
+    );
+    expect(word(container)).toBe('for depositors 1 (claimed 1 · unclaimed 2 in 9 cells) · burnt 3');
+    const inner = container.querySelector('[data-facts] [data-facts]')!;
+    // nothing after the nested run's wrapper: the mark is in its last item, after the span
+    expect(inner.nextElementSibling).toBeNull();
+    const span = inner.querySelector('[data-x]')!;
+    expect(span.nextElementSibling).toHaveAttribute('data-mark-after');
+    // a nested run ending in words holds the mark to its last characters
+    const held = render(
+      <p>
+        <Facts>
+          a{' '}
+          <Facts>
+            (b 1<Separator /> c 2)
+          </Facts>
+          <Separator /> d
+        </Facts>
+      </p>
+    ).container;
+    const innerHeld = held.querySelector('[data-facts] [data-facts]')!;
+    expect(innerHeld.nextElementSibling).toBeNull();
+    const helds = innerHeld.querySelectorAll('[data-nobreak]');
+    expect(word(helds[helds.length - 1])).toBe(') ·');
+  });
+
+  // M2 (the lead's amendment, board 18): an item is a box only if it is short; one of 40 characters
+  // or more (its closing mark counted) flows as words do, its mark held to its last word
+  it('draws a fact of 40 characters or more as words, a shorter one as a box (M2)', () => {
+    const long = 'Fullest of these 20: 3,354 bytes, 0.56% of the 597,000-byte limit';
+    const { container } = render(
+      <p>{unitText(`Size and cycles · ${long} · most work: 5 cycles`)}</p>
+    );
+    const facts = [...container.querySelectorAll('[data-fact]')];
+    expect(facts.map(word)).toEqual(['Size and cycles ·', `${long} ·`, 'most work: 5 cycles']);
+    expect(facts[0]).toHaveClass('inline-block');
+    expect(facts[1]).not.toHaveClass('inline-block');
+    expect(facts[1]).not.toHaveClass('pr-[2ch]');
+    const marks = facts[1].querySelectorAll('[data-separator]');
+    expect(word(marks[marks.length - 1])).toBe('t ·');
+    expect(facts[2]).toHaveClass('inline-block');
+    // 39 characters with the mark: a box; 40: words
+    const at = (n: number) =>
+      render(<p>{unitText(`${'x'.repeat(n - 2)} · tail`)}</p>).container.querySelector(
+        '[data-fact]'
+      )!;
+    expect(at(39)).toHaveClass('inline-block');
+    expect(at(40)).not.toHaveClass('inline-block');
+  });
+
+  it('counts an element’s words by the strings it is given; one it cannot count stays a box (M2)', () => {
+    const hash = `0x${'ab'.repeat(32)}`;
+    const { container } = render(
+      <p>
+        <Facts>
+          <a href="#c">{hash}</a>
+          <Separator /> Default Lock
+        </Facts>
+      </p>
+    );
+    const first = container.querySelector('[data-fact]')!;
+    expect(first).not.toHaveClass('inline-block');
+    // flowing, the mark after the link: a box of no width, and the run's space after the item as
+    // wide as a space and the mark (no character added)
+    const mark = container.querySelector('a')!.nextElementSibling!;
+    expect(mark).toHaveAttribute('data-mark-after');
+    expect(first.nextElementSibling).toHaveClass('[word-spacing:2ch]');
+    expect(first.nextElementSibling!.textContent).toBe(' ');
+    // an element that draws words it is not given as children: the helper cannot count them
+    function Drawn({ value }: { value: string }) {
+      return <span>{value}</span>;
+    }
+    const box = render(
+      <p>
+        <Facts>
+          <Drawn value={hash} />
+          <Separator /> Default Lock
+        </Facts>
+      </p>
+    ).container.querySelector('[data-fact]')!;
+    expect(box).toHaveClass('inline-block', 'pr-[2ch]');
+  });
+
+  it('keeps a readout’s room the reading’s: its ghost’s items flow or box as the reading’s (M2)', () => {
+    const reading = `2026-11-30 · ${'a fact of more than forty characters in all'} · 3 cells`;
+    const shown = render(<p>{unitText(reading)}</p>).container;
+    const ghost = render(<p>{factGhost(reading)}</p>).container;
+    const classes = (c: Element) => [...c.querySelectorAll('[data-fact]')].map((f) => f.className);
+    expect(classes(ghost)).toEqual(classes(shown));
+    expect(classes(shown)[1]).not.toMatch(/inline-block/);
+  });
+
+  // V1 (latent): prose that ends in an element, then an item: its mark is the box of no width, and
+  // its words lay over the next item's first letter; a space wide enough for them follows it now
+  it('gives the mark after prose’s last element the room of a wide space (V1)', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <ProseFact>
+            read the <a href="#d">deployment record</a>
+          </ProseFact>
+          <Separator /> next fact stands here
+        </Facts>
+      </p>
+    );
+    const mark = container.querySelector('[data-prose] [data-mark-after]')!;
+    expect(mark.previousElementSibling!.tagName).toBe('A');
+    expect(container.querySelector('[data-prose]')!.nextElementSibling).toHaveClass(
+      '[word-spacing:2ch]'
+    );
+  });
+
+  // V2 (latent): a box narrower than its item in a line that never wraps laid the item's words under
+  // the next item's: an item's box is as wide as its words (no `max-w-full`), as text would be
+  it('draws an item box as wide as its words, never narrower (V2)', () => {
+    const { container } = render(<p>{unitText('a short fact · another short fact')}</p>);
+    for (const f of container.querySelectorAll('[data-fact]'))
+      expect(f).not.toHaveClass('max-w-full');
   });
 });

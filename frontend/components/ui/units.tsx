@@ -1,4 +1,4 @@
-import { Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { ELLIPSIS, SHORT_FORMS, type IdKind } from '@/lib/shorten';
 import { countNoun, groupCount } from '@/lib/format-count';
@@ -435,6 +435,26 @@ export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
       );
     return <Fragment>{drawParts(readParts(text), mark)}</Fragment>;
   }
+  // a page's grouping (a fragment, a list) is no element: read through it to its last part (lane
+  // C6's fourth fix round, M1: the mark is put where the item's last word is)
+  if (Array.isArray(node) || (isValidElement(node) && node.type === Fragment)) {
+    const parts = proseParts(node);
+    const last = parts[parts.length - 1];
+    if (last === undefined) return <Fragment>{markAfter(mark)}</Fragment>;
+    return (
+      <Fragment>
+        {parts.slice(0, -1).map(({ node: part, key }) => (
+          <Fragment key={key}>{part}</Fragment>
+        ))}
+        <Fragment key={last.key}>{closedBy(last.node, mark)}</Fragment>
+      </Fragment>
+    );
+  }
+  // the helper's own last box (a nested run, a label held to its value): it takes the mark into
+  // itself, after its last word (M1: after the box, the mark stood at its right edge where the box
+  // took two lines)
+  if (isValidElement(node) && (node.type === Facts || node.type === LabelledFact))
+    return cloneElement(node as ReactElement<{ close?: ReactNode }>, { close: mark });
   return (
     <Fragment>
       {node}
@@ -443,9 +463,12 @@ export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
   );
 }
 
-/** Whether `closedBy` draws a part's mark after it (`markAfter`): its item's box keeps the room. */
+/**
+ * Whether `closedBy` draws a part's mark after a page's element (`markAfter`), so that a box round
+ * the part keeps its room (`endOf` is `bare`).
+ */
 export function closesAfter(node: ReactNode): boolean {
-  return !(typeof node === 'string' || typeof node === 'number') || String(node).trim() === '';
+  return endOf(node) === 'bare';
 }
 
 /**
@@ -456,7 +479,9 @@ export const CLOSED_ITEM = 'pr-[2ch]';
 
 /**
  * A mark after a part the page gave (`closedBy`): a box of no width, its words (a space and the
- * mark) shown past it, into its item's right room (`CLOSED_ITEM`). In the run's own ink.
+ * mark) shown past it, into its item's right room (`CLOSED_ITEM`) where the item is a box, or over
+ * the run's next space, widened for it, where the item flows as words (`WIDE_SPACE`). In the run's
+ * own ink.
  */
 function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
   return (
@@ -479,6 +504,46 @@ function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
 }
 
 /**
+ * The run's space after an item that flows as words (a long fact, prose) and ends in a page's
+ * element: the mark after that element (`markAfter`) has no box round it to keep its room, so the
+ * space after it is as wide as a space and the mark's words (lane C6's fourth fix round, V1: the
+ * mark lay over the next item's first letter). At a line's end the space is dropped, as a space is,
+ * and the mark keeps with the element's last word. No character is added: it is the run's own space.
+ */
+const WIDE_SPACE = '[word-spacing:2ch]';
+
+/**
+ * How a closing mark stands at a part's end (lane C6's fourth fix round, M1): `held` to its last
+ * characters (a string the helper draws); in a `box` of the helper's own that keeps its room (a
+ * label held to its value, a nested run's boxed last item); or `bare`, after a page's element. A
+ * grouping (a fragment, a list) and prose are read through to their last part, a nested run to its
+ * last item's.
+ */
+type End = 'held' | 'box' | 'bare';
+function endOf(node: ReactNode): End {
+  if (typeof node === 'string' || typeof node === 'number')
+    return String(node).trim() === '' ? 'bare' : 'held';
+  if (Array.isArray(node) || (isValidElement(node) && node.type === Fragment)) {
+    const parts = proseParts(node);
+    return parts.length === 0 ? 'bare' : endOf(parts[parts.length - 1].node);
+  }
+  if (!isValidElement(node)) return 'bare';
+  if (node.type === LabelledFact) return 'box';
+  if (node.type === ProseFact) return endOf((node.props as { children?: ReactNode }).children);
+  if (node.type === Facts) {
+    const run = readRun((node.props as { children?: ReactNode }).children);
+    const last = run.kept[run.kept.length - 1];
+    if (last === undefined) return 'bare';
+    const nodes = last.pieces.map((p) => p.node);
+    const unboxed =
+      run.kept.length === 1 || (nodes.length === 1 && isProse(nodes[0])) || flows(nodes, true);
+    if (!unboxed) return 'box';
+    return endOf(nodes[nodes.length - 1]);
+  }
+  return 'bare';
+}
+
+/**
  * A separated run (lane C6's fix round; the owner's rule, "点跟着前面的字，一行不以分隔号开头", and
  * what follows from it): a run of items joined by a mark breaks BETWEEN its items. An item (a
  * fact: its words, its value, the dot that closes it) is held whole wherever it fits its line;
@@ -498,7 +563,73 @@ function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
  * Where a line never wraps and an ellipsis cuts it (`.truncate`), the boxes are inline text
  * (app/globals.css), so the ellipsis cuts inside an item as it cuts text.
  */
-const ITEM = 'inline-block max-w-full [text-decoration:inherit]';
+const ITEM = 'inline-block [text-decoration:inherit]';
+
+/**
+ * A fact too long for a phone's line is no box (lane C6's fourth fix round, M2, the lead's
+ * amendment of the rule's second half on board 18): a box moves to a line of its own where what is
+ * left of its line does not hold it, and a fact wider than a whole line breaks inside it all the
+ * same, leaving a short line before it ("S ·" alone over the block pages' DAO sentence). A fact of
+ * `FLOW_CHARS` characters or more (its closing mark counted) flows as words do, as main's text did,
+ * its mark held to its last word; a shorter one is a box, whole wherever it fits.
+ *
+ * The number: the narrowest line the site lays a run in is a 360 px page's, 328 px between its two
+ * 16 px gutters; the site's face is 0.6 em a glyph (`lib/type-metrics.ts`), so that line holds 42
+ * glyphs at 13 px (7.8 px), 45 at 12 px (7.2) and 39 at 14 px (8.4): a fact of 40 or more cannot
+ * stand whole on it at the body step, and at the small step it stands only alone on its line.
+ */
+const FLOW_CHARS = 40;
+
+/** A fact's words counted: characters known, and whether some are drawn where they cannot be seen. */
+type Words = { chars: number; unknown: boolean };
+
+/**
+ * The characters a fact draws (M2): a string's own; a pair's label and value; an element's by the
+ * strings it is given as children (a link, a span, a nested run); a separator and a held mark by
+ * what they write. An element that draws words it is not given as children (an amount, an id from
+ * its value) is `unknown`: the helper cannot count them, and such a fact stays a box unless what it
+ * can count is already long.
+ */
+function wordsOf(node: unknown): Words {
+  if (node === null || node === undefined || typeof node === 'boolean')
+    return { chars: 0, unknown: false };
+  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'bigint')
+    return { chars: [...String(node)].length, unknown: false };
+  if (Array.isArray(node))
+    return node.reduce<Words>(
+      (sum, part) => {
+        const w = wordsOf(part);
+        return { chars: sum.chars + w.chars, unknown: sum.unknown || w.unknown };
+      },
+      { chars: 0, unknown: false }
+    );
+  if (isPair(node as Item)) {
+    const pair = node as FactPair;
+    return { chars: [...pair.label].length + 1 + [...pair.value].length, unknown: false };
+  }
+  if (!isValidElement(node)) return { chars: 0, unknown: true };
+  const props = node.props as {
+    children?: ReactNode;
+    mark?: ReactNode;
+    label?: ReactNode;
+    value?: ReactNode;
+  };
+  if (node.type === Separator)
+    return {
+      chars: 2 + (typeof props.mark === 'string' ? [...props.mark].length : 1),
+      unknown: false,
+    };
+  if (node.type === HeldMark)
+    return { chars: 1 + wordsOf(props.mark).chars, unknown: wordsOf(props.mark).unknown };
+  if (node.type === LabelledFact) return wordsOf([props.label, ' ', props.value]);
+  if (props.children === undefined) return { chars: 0, unknown: true };
+  return wordsOf(props.children);
+}
+
+/** Whether a fact flows as words (`FLOW_CHARS`): what can be counted of it is long. */
+function flows(pieces: unknown, closed: boolean): boolean {
+  return wordsOf(pieces).chars + (closed ? 2 : 0) >= FLOW_CHARS;
+}
 const FACT_DOT = ' · ';
 
 /**
@@ -558,18 +689,6 @@ function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
       </span>
     </>
   );
-}
-
-/**
- * Whether an item's closing mark is drawn after a page's element (`closedBy`), its box keeping the
- * mark's room (`CLOSED_ITEM`): an element, or a string with no character to hold; a string or a
- * pair the helper draws holds its mark to its last characters, and prose keeps no room (below).
- */
-function itemClosesAfter(item: unknown): boolean {
-  // prose is inline text, no box: room at its end is padding on its last line, which a line moves
-  // down with the mark (the mark opened a line, lane C6's third fix round): it keeps none
-  if (isPair(item as Item) || isProse(item)) return false;
-  return closesAfter(item as ReactNode);
 }
 
 /**
@@ -663,7 +782,9 @@ function boxes(
   stable = false,
   prose: readonly boolean[] = [],
   keys?: readonly string[],
-  after: readonly boolean[] = []
+  after: readonly boolean[] = [],
+  flow: readonly boolean[] = [],
+  wide: readonly boolean[] = []
 ): ReactNode {
   // one item has no boundary: its words as they are, with no wrapper and no box; but a run a
   // condition may grow (`stable`) keeps its wrapper and its boxes at every count, one item's box
@@ -677,12 +798,13 @@ function boxes(
         // an item keyed by its own (`Facts`: its last element), so an item a condition adds before
         // it does not take its node (lane C6's second fix round, T6)
         <Fragment key={keys?.[i] ?? i}>
-          {i > 0 && emit(' ')}
-          {/* a prose item flows as text, no box (`ProseFact`) */}
+          {i > 0 && (wide[i - 1] ? <span className={WIDE_SPACE}>{emit(' ')}</span> : emit(' '))}
+          {/* a prose item and a long fact flow as text, no box (`ProseFact`, `FLOW_CHARS`): an
+              inline item keeps no room (the mark after an element has its wide space) */}
           <span
             data-fact=""
             data-prose={prose[i] ? '' : undefined}
-            className={cn(one || prose[i] ? '' : ITEM, after[i] && CLOSED_ITEM)}
+            className={one || prose[i] || flow[i] ? undefined : cn(ITEM, after[i] && CLOSED_ITEM)}
           >
             {item}
           </span>
@@ -776,13 +898,29 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   const drawnShown = drawn.filter((_, i) => !empty(shown[i]));
   const proseShown = trimmed.filter((_, i) => !empty(shown[i])).map(isProse);
   const keysShown = keys.filter((_, i) => !empty(shown[i]));
-  // an item closed after a page's element keeps the mark's room (`CLOSED_ITEM`)
-  const afterShown = trimmed
-    .map((item, i) => i < end && itemClosesAfter(item))
-    .filter((_, i) => !empty(shown[i]));
+  // how each item stands: a box with the mark's room, a long fact flowing as words (M2), the run's
+  // space after a flowing item widened for its mark (V1)
+  const forms = itemForms(
+    trimmed
+      .map((item, i) => ({ nodes: [item], closed: i < end, prose: isProse(item) }))
+      .filter((_, i) => !empty(shown[i]))
+  );
   // a list given in code keeps its wrapper at every count, one item's box inline, so a list that
   // grows from one item keeps that item's node (T6); a string's run is its words alone
-  const run = edged(lead, boxes(drawnShown, emit, !keep, proseShown, keysShown, afterShown), trail);
+  const run = edged(
+    lead,
+    boxes(
+      drawnShown,
+      emit,
+      !keep,
+      proseShown,
+      keysShown,
+      forms.map((f) => f.after),
+      forms.map((f) => f.flow),
+      forms.map((f) => f.wide)
+    ),
+    trail
+  );
   return opening.length === 0 ? (
     run
   ) : (
@@ -805,6 +943,26 @@ export function factList(items: readonly Item[]): ReactNode {
  * separators, lane L) and the box breaks inside only where it alone is wider than its line.
  */
 export function labelled(label: ReactNode, value: ReactNode, tone?: string): ReactNode {
+  return <LabelledFact label={label} value={value} tone={tone} />;
+}
+
+/**
+ * `labelled`'s fact as the helper's own element, so a run that closes it puts its mark inside the
+ * hold, after the value (lane C6's fourth fix round, M1: after the hold, the mark stood at the
+ * hold's right edge where it took two lines): held to the value's last characters where the value
+ * is words, else after the value, the hold keeping the mark's room (`CLOSED_ITEM`).
+ */
+function LabelledFact({
+  label,
+  value,
+  tone,
+  close,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  tone?: string;
+  close?: ReactNode;
+}) {
   const words = typeof label === 'string' ? label.lastIndexOf(' ') + 1 : 0;
   // a label of words in an ink of its own (`tone`, a class): each part of it in that ink
   const inked = (text: ReactNode) =>
@@ -815,9 +973,12 @@ export function labelled(label: ReactNode, value: ReactNode, tone?: string): Rea
   return (
     <>
       {words > 0 && inked(drawn((label as string).slice(0, words)))}
-      <span data-fact-hold="" className={ITEM}>
+      <span
+        data-fact-hold=""
+        className={cn(ITEM, close !== undefined && closesAfter(value) && CLOSED_ITEM)}
+      >
         {words > 0 ? inked(drawn((label as string).slice(words))) : inked(drawn(label))}{' '}
-        {drawn(value)}
+        {close === undefined ? drawn(value) : closedBy(value, close)}
       </span>
     </>
   );
@@ -835,9 +996,30 @@ export function labelled(label: ReactNode, value: ReactNode, tone?: string): Rea
  */
 interface FactsProps {
   children: ReactNode;
+  /**
+   * The mark of an outer run whose item this run ends (the helper's own: `closedBy` gives it, lane
+   * C6's fourth fix round, M1): it closes this run's last item, after that item's last word.
+   */
+  close?: ReactNode;
 }
-export function Facts({ children }: FactsProps) {
-  type Piece = { node: ReactNode; key: string; empty?: true };
+type Piece = { node: ReactNode; key: string; empty?: true };
+type Kept = {
+  pieces: Piece[];
+  mark: ReactNode;
+  at: number;
+  lead: string;
+  trail: string;
+  /** An empty value after it, the run's last: it closes with its mark all the same (T5). */
+  closes?: true;
+};
+
+/**
+ * A run's children read as its items (`Facts`): split at each separator (a `<Separator />`, a
+ * string's own " · "), each item's own spaces at its ends the run's, an item of nothing dropped with
+ * its mark unless it is an empty value (T5), whose mark is kept. One reading for the run and for an
+ * outer run that asks where its last item ends (`endOf`).
+ */
+function readRun(children: ReactNode) {
   const items: Piece[][] = [[]];
   const marks: ReactNode[] = [];
   const leftOut = { any: false };
@@ -856,15 +1038,6 @@ export function Facts({ children }: FactsProps) {
       });
     } else items[items.length - 1].push(given);
   }
-  type Kept = {
-    pieces: Piece[];
-    mark: ReactNode;
-    at: number;
-    lead: string;
-    trail: string;
-    /** An empty value after it, the run's last: it closes with its mark all the same (T5). */
-    closes?: true;
-  };
   const kept: Kept[] = [];
   // the marks of empty values (an empty string, a value that came back empty; lane C6's second fix
   // round, T5): an empty value keeps its dot, held to what stands before it, so the values after it
@@ -905,16 +1078,62 @@ export function Facts({ children }: FactsProps) {
   // those items are drawn (a space next to a mark dropped with its item is the mark's, not the run's)
   const first = kept[0];
   const last = kept[kept.length - 1];
-  const lead = first?.at === 0 ? first.lead : '';
-  const trail = last?.at === items.length - 1 ? last.trail : '';
+  return {
+    kept,
+    opening,
+    lead: first?.at === 0 ? first.lead : '',
+    trail: last?.at === items.length - 1 ? last.trail : '',
+    stable: leftOut.any || opening.length > 0,
+  };
+}
+
+/**
+ * Where each item of a run ends and how it stands (`boxes`'s last three): a box keeps the mark's
+ * room where its mark stands bare after a page's element (`after`); a long fact flows (`flow`, M2);
+ * a flowing item whose mark stands bare widens the run's next space (`wide`, V1).
+ */
+function itemForms(
+  items: readonly { nodes: readonly unknown[]; closed: boolean; prose: boolean }[]
+) {
+  const one = items.length === 1;
+  return items.map(({ nodes, closed, prose }) => {
+    const flow = flows(nodes, closed);
+    const last = nodes[nodes.length - 1];
+    const bare = closed && !isPair(last as Item) && endOf(last as ReactNode) === 'bare';
+    const unboxed = one || prose || flow;
+    return { flow, after: bare && !unboxed, wide: bare && unboxed };
+  });
+}
+
+export function Facts({ children, close: closeLast }: FactsProps) {
+  const { kept, opening, lead, trail, stable } = readRun(children);
   // each piece keyed by its place among the children the run was given (a condition's empty slot
   // keeps its place), each item by its last element, else its first piece: a piece keeps its node
   // whatever a condition adds or removes around it (lane C6's second fix round, T6)
   const keyOf = (pieces: Piece[]) =>
     [...pieces].reverse().find((p) => isValidElement(p.node))?.key ?? pieces[0].key;
+  const closeOf = (i: number, mark: ReactNode, closes?: true): ReactNode =>
+    i < kept.length - 1 ? (
+      mark
+    ) : closes && closeLast !== undefined ? (
+      <>
+        {mark} {closeLast}
+      </>
+    ) : closes ? (
+      mark
+    ) : (
+      closeLast
+    );
+  const forms = itemForms(
+    kept.map(({ pieces, mark, closes }, i) => ({
+      nodes: pieces.map((p) => p.node),
+      closed: closeOf(i, mark, closes) !== undefined,
+      prose: pieces.length === 1 && isProse(pieces[0].node),
+    }))
+  );
   const run = boxes(
     kept.map(({ pieces, mark, closes }, i) => {
-      const close = i < kept.length - 1 || closes ? mark : undefined;
+      const close = closeOf(i, mark, closes);
       const end = pieces.length - 1;
       return pieces.map((p, k) => (
         <Fragment key={p.key}>
@@ -933,15 +1152,12 @@ export function Facts({ children }: FactsProps) {
       ));
     }),
     TEXT,
-    leftOut.any || opening.length > 0,
+    stable,
     kept.map(({ pieces }) => pieces.length === 1 && isProse(pieces[0].node)),
     kept.map(({ pieces }) => keyOf(pieces)),
-    // an item closed after a page's element keeps the mark's room (`CLOSED_ITEM`)
-    kept.map(({ pieces, closes }, i) => {
-      const closed = i < kept.length - 1 || closes === true;
-      const last = pieces[pieces.length - 1].node;
-      return closed && (pieces.length === 1 ? itemClosesAfter(last) : closesAfter(last));
-    })
+    forms.map((f) => f.after),
+    forms.map((f) => f.flow),
+    forms.map((f) => f.wide)
   );
   const drawn = edged(lead, run, trail);
   return opening.length === 0 ? (
@@ -971,11 +1187,15 @@ function keyed(
     return [];
   }
   if (node === '') return [{ node: '', key: path, empty: true }];
-  if (Array.isArray(node))
+  if (Array.isArray(node)) {
+    // a list of nothing is a slot a list may grow into, as a condition's is (lane C6's fourth fix
+    // round: a tile's notes given as a list, none)
+    if (node.length === 0) leftOut.any = true;
     return node.flatMap((child, i) => {
       const own = isValidElement(child) && child.key !== null ? `k${child.key}` : `${i}`;
       return keyed(child, `${path}.${own}`, leftOut);
     });
+  }
   if (isValidElement(node) && node.type === Fragment)
     return keyed((node.props as { children?: ReactNode }).children, `${path}:`, leftOut);
   return [{ node, key: path === '' ? '.0' : path }];
