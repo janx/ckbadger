@@ -31,9 +31,19 @@ import { describe, expect, it } from 'vitest';
  *
  * Not counted: an SVG `<text>` / `<tspan>` (lines the site wraps itself, `lib/chart-type.ts`, are
  * held there by the same rule and tested there), an `<option>` or a `<title>` (plain strings, no
- * line of the page), a string given as an attribute, and the helpers that draw the marks. A string
- * composed and kept in a variable before it is drawn raw is beyond what the AST states; the page
- * probe reads every tier of the 90 pages for it (lane C6).
+ * line of the page), a string given as an attribute, and the helpers that draw the marks.
+ *
+ * What this gate cannot see (READ-C6-FIX2 U9; the reader's probe of its eight blind shapes): a
+ * `.join` by a constant imported from another file; a marked template passed through a call
+ * (`fn(\`a · ${b}\`)`); a marked string kept in a variable or handed down as a prop and drawn raw
+ * there (the script group list's "Default Lock · by data1", `withNameBy`'s string through
+ * `groupLabel` into a link's words: drawn by the helper at its site since lane C6's third fix
+ * round); a lib function's string inside a template; a "•" (no mark of the rule); a mark string
+ * with its space on one side only inside a run (`{' ·'}`); a run nested in a link with words before
+ * it in the link. Each is a flow of data, not a shape of the tree: the page probe's `raw` measure
+ * (lane C6, every tier of the 96 pages, every tab and layer tapped at 390 and 1440) reads the
+ * drawn text for a spaced mark outside the helper's runs, and a site it finds is drawn by the
+ * helper where the string is drawn.
  */
 const SKIP_TAGS = new Set(['text', 'tspan', 'title', 'option', 'textarea', 'pre', 'code']);
 const HELPERS = new Set(['components/ui/units.tsx', 'components/ui/phone-row.tsx']);
