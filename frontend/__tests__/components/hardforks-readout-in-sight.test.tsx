@@ -198,6 +198,8 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
     const { svg, row, frame } = mount(1200);
     expect(frame).not.toBeNull();
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(box(0, 800));
+    // the plot's span runs on under the window: what the row covers at the foot runs to its foot
+    vi.spyOn(frame!.parentElement!, 'getBoundingClientRect').mockReturnValue(box(0, 2000));
     const stacked = [...svg.querySelectorAll('[data-lane-dot="type"]')].filter((g) =>
       /^(Omni|Stacked) Lock/.test(g.getAttribute('aria-label')!)
     );
@@ -232,6 +234,7 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
   it('scrolls a dot the keyboard focuses under the row clear of it, and only such a dot', () => {
     const { svg, frame } = mount(1200);
     const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    vi.spyOn(frame!.parentElement!, 'getBoundingClientRect').mockReturnValue(box(0, 2000));
     vi.spyOn(frame!, 'getBoundingClientRect').mockReturnValue(box(500, 80));
     const [first, second] = [...svg.querySelectorAll('[data-lane-dot="type"]')];
     vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(box(300, 7, 100, 7));
@@ -249,6 +252,7 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^all \d+\s+versions? ↓$/ }));
     const hit = document.querySelector('[data-dot-hit="strip"]') as HTMLElement;
     vi.spyOn(hit, 'getBoundingClientRect').mockReturnValue(box(600, 24, 190, 860));
+    vi.spyOn(frame!.parentElement!, 'getBoundingClientRect').mockReturnValue(box(0, 2000));
     // the row's top over the strip's first row of marks
     vi.spyOn(frame!, 'getBoundingClientRect').mockReturnValue(box(602, 80));
     fireEvent.pointerMove(hit, { clientX: 190, clientY: 603 });
