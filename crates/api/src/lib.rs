@@ -85,7 +85,8 @@ pub struct AppState {
     pub crawler_enabled: bool,
     pub ws_manager: Arc<WsManager>,
     pub cache: CacheBackend,
-    pub ckb_rpc_url: String,
+    /// The CKB node's JSON-RPC: its URL and this router's own clients for it.
+    pub node_rpc: utils::NodeRpc,
     pub ckb_network: String,
     pub script_roles: std::collections::HashMap<String, (String, String)>,
     /// Mining-pool names (`pools.toml`, bundled or `<work_dir>/metadata/`
@@ -264,7 +265,7 @@ impl AppState {
     /// hardcoded value stands in (a testnet or devnet chain may differ).
     pub async fn consensus(&self) -> Result<&ConsensusParams, ApiRouteError> {
         self.consensus
-            .get_or_load(&self.ckb_rpc_url)
+            .get_or_load(&self.node_rpc)
             .await
             .map_err(|e| ApiError::internal(format!("consensus parameters unavailable: {e}")))
     }
@@ -426,7 +427,7 @@ pub async fn try_create_app(config: AppConfig) -> anyhow::Result<(Arc<AppState>,
         crawler_enabled: config.crawler_enabled,
         ws_manager,
         cache,
-        ckb_rpc_url: config.ckb_rpc_url,
+        node_rpc: utils::NodeRpc::new(config.ckb_rpc_url),
         ckb_network: config.ckb_network,
         script_roles,
         pool_labels,
@@ -539,7 +540,7 @@ async fn start_background_tasks(state: Arc<AppState>, pool_poll_interval: std::t
     tokio::spawn(ws::start_block_broadcaster(
         state.store.clone(),
         state.ws_manager.clone(),
-        state.ckb_rpc_url.clone(),
+        state.node_rpc.url().to_string(),
         state.ckb_network.clone(),
     ));
     tokio::spawn(ws::start_reorg_broadcaster(

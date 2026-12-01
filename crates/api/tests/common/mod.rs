@@ -438,7 +438,7 @@ pub fn test_app_state(config: AppConfig) -> Arc<AppState> {
         crawler_enabled: config.crawler_enabled,
         ws_manager: Arc::new(WsManager::new()),
         cache: CacheBackend::new(),
-        ckb_rpc_url: config.ckb_rpc_url,
+        node_rpc: ckbadger_api::utils::NodeRpc::new(config.ckb_rpc_url),
         ckb_network: config.ckb_network,
         script_roles,
         pool_labels,
@@ -1416,7 +1416,9 @@ pub async fn refresh_pool_mirror_once(
     rpc_url: &str,
 ) -> ckbadger_api::pool::RefreshOutcome {
     let mut refresher = ckbadger_api::pool::PoolRefresher::new(
-        Arc::new(ckbadger_api::pool::HttpPoolSource::new(rpc_url)),
+        Arc::new(ckbadger_api::pool::HttpPoolSource::new(
+            ckbadger_api::utils::NodeRpc::new(rpc_url),
+        )),
         state.store.clone(),
         state.pool_mirror.clone(),
         ckbadger_api::pool::PoolRefresherConfig {

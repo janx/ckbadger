@@ -7,7 +7,6 @@
 //! Everything here is READ-ONLY node RPC. The mirror writes to no store.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -17,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::routes::tx_lookup::{
     describe_http_error, fetch_transaction_lookup_with, TransactionLookup,
 };
+use crate::utils::NodeRpc;
 
 /// A transaction's status as the node reports it.
 ///
@@ -196,29 +196,26 @@ pub fn parse_hash_type(label: &str) -> Result<i16, String> {
 /// How long [`HttpPoolSource`] waits for the node to accept a connection.
 const POOL_RPC_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The pool source's own HTTP client. The mirror bounds every call it makes
-/// (`POOL_RPC_TIMEOUT`); this client is the second line of defence, so the
-/// `/tx` pending branch — which talks to the node through the same source —
-/// cannot hang on a black-holed node either.
-fn pool_rpc_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .connect_timeout(POOL_RPC_CONNECT_TIMEOUT)
-            .timeout(super::mirror::POOL_RPC_TIMEOUT)
-            .build()
-            .expect("static reqwest client configuration is valid")
-    })
+/// The pool source's own HTTP client, one per router ([`NodeRpc`]). The
+/// mirror bounds every call it makes (`POOL_RPC_TIMEOUT`); this client is the
+/// second line of defence, so the `/tx` pending branch — which talks to the
+/// node through the same source — cannot hang on a black-holed node either.
+pub(crate) fn pool_rpc_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(POOL_RPC_CONNECT_TIMEOUT)
+        .timeout(super::mirror::POOL_RPC_TIMEOUT)
+        .build()
+        .expect("static reqwest client configuration is valid")
 }
 
-/// Talks to the local CKB node over JSON-RPC.
+/// Talks to the local CKB node over JSON-RPC, through the router's pool client.
 pub struct HttpPoolSource {
-    url: String,
+    node: NodeRpc,
 }
 
 impl HttpPoolSource {
-    pub fn new(url: impl Into<String>) -> Self {
-        Self { url: url.into() }
+    pub fn new(node: NodeRpc) -> Self {
+        Self { node }
     }
 
     async fn call<P: Serialize, T: serde::de::DeserializeOwned>(
@@ -226,7 +223,7 @@ impl HttpPoolSource {
         method: &'static str,
         params: P,
     ) -> Result<Option<T>, String> {
-        let client = pool_rpc_client();
+        let client = self.node.pool_client();
         let request = RpcRequest {
             jsonrpc: "2.0",
             method,
@@ -234,7 +231,7 @@ impl HttpPoolSource {
             id: 1,
         };
         let response = client
-            .post(&self.url)
+            .post(self.node.url())
             .json(&request)
             .send()
             .await
@@ -324,7 +321,8 @@ impl PoolSource for HttpPoolSource {
     async fn get_transaction(&self, tx_hash: &[u8; 32]) -> Result<Option<PoolTxLookup>, String> {
         let hash_hex = format!("0x{}", hex::encode(tx_hash));
         let Some(lookup) =
-            fetch_transaction_lookup_with(pool_rpc_client(), &self.url, &hash_hex).await?
+            fetch_transaction_lookup_with(self.node.pool_client(), self.node.url(), &hash_hex)
+                .await?
         else {
             return Ok(None);
         };

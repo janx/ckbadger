@@ -141,8 +141,8 @@ fn parse_hex(hex_str: &str) -> Result<u64, ApiRouteError> {
         .map_err(|_| ApiError::internal(format!("invalid hex value: {}", hex_str)))
 }
 
-async fn fetch_tx_pool_info(url: &str) -> Result<RpcTxPoolInfo, String> {
-    let client = crate::utils::shared_http_client();
+async fn fetch_tx_pool_info(node: &crate::utils::NodeRpc) -> Result<RpcTxPoolInfo, String> {
+    let client = node.client();
     let request = RpcRequest {
         jsonrpc: "2.0",
         method: "tx_pool_info",
@@ -151,7 +151,7 @@ async fn fetch_tx_pool_info(url: &str) -> Result<RpcTxPoolInfo, String> {
     };
 
     let response = client
-        .post(url)
+        .post(node.url())
         .json(&request)
         .send()
         .await
@@ -167,8 +167,10 @@ async fn fetch_tx_pool_info(url: &str) -> Result<RpcTxPoolInfo, String> {
     response.result.ok_or_else(|| "Empty response".to_string())
 }
 
-async fn fetch_raw_tx_pool_verbose(url: &str) -> Result<RpcTxPoolVerbose, String> {
-    let client = crate::utils::shared_http_client();
+async fn fetch_raw_tx_pool_verbose(
+    node: &crate::utils::NodeRpc,
+) -> Result<RpcTxPoolVerbose, String> {
+    let client = node.client();
     let request = RpcRequest {
         jsonrpc: "2.0",
         method: "get_raw_tx_pool",
@@ -177,7 +179,7 @@ async fn fetch_raw_tx_pool_verbose(url: &str) -> Result<RpcTxPoolVerbose, String
     };
 
     let response = client
-        .post(url)
+        .post(node.url())
         .json(&request)
         .send()
         .await
@@ -199,7 +201,7 @@ async fn get_mempool_info(State(state): State<Arc<AppState>>) -> ApiResult<Mempo
         return ok(cached);
     }
 
-    let info = fetch_tx_pool_info(&state.ckb_rpc_url)
+    let info = fetch_tx_pool_info(&state.node_rpc)
         .await
         .map_err(ApiError::internal)?;
 
@@ -238,7 +240,7 @@ async fn get_mempool_transactions(
         return ok(cached);
     }
 
-    let pool = fetch_raw_tx_pool_verbose(&state.ckb_rpc_url)
+    let pool = fetch_raw_tx_pool_verbose(&state.node_rpc)
         .await
         .map_err(ApiError::internal)?;
 
@@ -299,7 +301,7 @@ async fn get_mempool_blocks(
     let (max_block_bytes, max_block_cycles) =
         (consensus.max_block_bytes, consensus.max_block_cycles);
 
-    let pool = fetch_raw_tx_pool_verbose(&state.ckb_rpc_url)
+    let pool = fetch_raw_tx_pool_verbose(&state.node_rpc)
         .await
         .map_err(ApiError::internal)?;
 
