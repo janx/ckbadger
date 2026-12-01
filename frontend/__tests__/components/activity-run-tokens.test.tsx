@@ -1,5 +1,5 @@
 // Ruling 6 of gate P (the owner, 2026-11-20): tokens of one standard fold into one row ("Token
-// transfer · Simple UDT" holds USDC and USDC|bsc), and the folded row says how many tokens its rows
+// transfer · sUDT" holds USDC and USDC|bsc), and the folded row says how many tokens its rows
 // moved beside its transactions and its senders (its participants, at the ruling; the senders at
 // the merge into resync/int, the owner's word at Gate B): "2 tokens". Distinct tokens by the token's
 // identity as the rows carry it, its type script's hash (an item delta's `typeScriptHash`, the id

@@ -950,7 +950,9 @@ const ALSO_JOURNALED: bool = false;
 const LABEL_IMPORT: &str = "label import (indexer startup, `ckbadger label-import`)";
 const LABELS_REASON: &str =
     "label metadata, not chain state; a rollback through a block journaled \
-    before a label change restores that block's pre-change rows until the next import";
+    before a label change restores that block's pre-change rows until the next import, but for \
+    a family row's registry fields, which the rollback keeps as the row holds them \
+    (`ScriptFamilyInfo::with_registry_fields_of`)";
 /// `script_info` (lane rd/api-lock-names, L N1): the registry's labels of the
 /// pseudo deployments, which no batch journals.
 const PSEUDO_LABELS_REASON: &str =

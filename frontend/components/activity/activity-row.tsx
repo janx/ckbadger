@@ -891,7 +891,7 @@ export function rowReadFails(activity: ActivityBody): boolean {
 /**
  * The tx-level facts of an activity, from the one event classification (T7): the protocol actions
  * (`actions`, drawn inline or as a list by `ActivityRow`), then the recognised type codes that ran
- * (`recognizedTypes`, C7: "Script call · Simple UDT" for a wallet merging its own sUDT cells), the
+ * (`recognizedTypes`, C7: "Script call · sUDT" for a wallet merging its own sUDT cells), the
  * type calls and the lock calls by name ("lock …"), their args in each name's hover, a long call run
  * folded behind "+N more" (`calls`): one rule for a row's head and a folded run's. A row names its
  * recognised codes where it names its scripts (`showScriptDetails`: a plain asset feed names none,
@@ -2178,7 +2178,7 @@ export function FoldedActivityRow({
   const namesId = useId();
   // the script code is the same on every row of a run: the first row's recognised codes and calls,
   // by name, are the run's (with no row's count or args), by a row's head's one rule
-  // (`headScripts`): "Token transfer · Simple UDT"
+  // (`headScripts`): "Token transfer · sUDT"
   const { calls: details } = activityDetails(
     first,
     showScriptDetails,
