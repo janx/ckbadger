@@ -885,10 +885,13 @@ fn maybe_parse_dao_decode(
         meaning: meaning.to_string(),
         human_value,
     };
+    // The page shows a cell this indexer stored, so another length is a
+    // broken store, not a cell of the chain (READ-B7 R2).
     let phase = DaoParser::phase(data).map_err(|refused| {
         anyhow::anyhow!(
-            "Nervos DAO cell on {network}, created in block {}: {refused}",
-            info.created_at_block
+            "Nervos DAO cell on {network}, created in block {}: {refused}; {}",
+            info.created_at_block,
+            ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_STORED
         )
     })?;
     Ok(Some(match phase {
@@ -6058,9 +6061,12 @@ mod tests {
                 "mainnet".to_string(),
                 "block 100".to_string(),
                 format!("{len} bytes"),
+                "which this indexer never writes".to_string(),
+                "the store is broken".to_string(),
             ] {
                 assert!(err.contains(&named), "{len} bytes: {named} in {err}");
             }
+            assert!(!err.contains("valid on chain"), "{err}");
         }
     }
 
@@ -6232,8 +6238,13 @@ mod tests {
     /// Lane B7: a short payload under the Nervos DAO's type is refused by the
     /// one rule (`DaoParser::phase`), naming the network, the block and the
     /// length; it was answered with no decode and a "script_hint" guess
-    /// ("observed length=4 bytes"), the skip the one rule removes. No such
-    /// cell exists: the DAO script refuses one (`dao.c`).
+    /// ("observed length=4 bytes"), the skip the one rule removes. Such a
+    /// cell with all-zero data can be valid on chain, by the DAO script's
+    /// source and the node's rule (read, not executed; see
+    /// `DaoDataLengthError`), but no store this indexer writes can hold one:
+    /// both sync paths stop at it first. So the page, which shows a stored
+    /// cell, refuses it as a broken store. A count of every DAO-typed cell on
+    /// mainnet found none, to block 21,151,835.
     #[test]
     fn test_analyze_cell_data_refuses_a_short_dao_payload() {
         let info = LiveCellInfo {

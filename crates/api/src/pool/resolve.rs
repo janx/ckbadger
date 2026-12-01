@@ -201,10 +201,16 @@ impl ResolvedCell {
                 .is_some_and(|(code_hash, hash_type)| {
                     DaoParser::is_dao_code_hash(network, code_hash, hash_type)
                 });
+        // The node's datum: a refusal says such a cell can be valid on chain.
         let dao_phase = is_dao
             .then(|| DaoParser::phase(&data))
             .transpose()
-            .map_err(|refused| refused.to_string())?;
+            .map_err(|refused| {
+                format!(
+                    "{refused}; {}",
+                    ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_ON_CHAIN
+                )
+            })?;
 
         Ok(Self {
             capacity,
@@ -699,7 +705,10 @@ pub fn resolve_pool_tx(
         .map(|position| {
             let index = u32::try_from(position)
                 .map_err(|_| format!("transaction {} has more than u32::MAX outputs", tx.hash))?;
-            output_cell(tx, index, network)
+            // The transaction's own output, named (READ-B7 B6): a refusal of its
+            // cell (a Nervos DAO cell of another data length, among others) says
+            // which output.
+            output_cell(tx, index, network).map_err(|e| format!("output {index}: {e}"))
         })
         .collect::<Result<Vec<_>, String>>()?;
 
