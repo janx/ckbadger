@@ -19,7 +19,14 @@ import { denseColumns, drawnByColumn, plotColumns, type DenseColumn } from '@/li
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
-import { niceTicks, formatTick, placeXTicks, tickGutter, type Ticks } from '@/lib/chart-ticks';
+import {
+  logTicks,
+  niceTicks,
+  formatTick,
+  placeXTicks,
+  tickGutter,
+  type Ticks,
+} from '@/lib/chart-ticks';
 import { exactSignedDecimalRatio } from '@/lib/exact-integer';
 import { CLASS_COLORS, jadeRamp, type AssetClass } from '@/lib/design-tokens';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
@@ -554,6 +561,9 @@ export type ChartValueAxisInput = Pick<
 /**
  * A chart's values as plot geometry, its round value ticks and their labels. The Chart draws from
  * it, and charts stacked on one time axis size their shared gutter from it (`alignedPlotLeft`).
+ * `ticks` are the ticks' places on the axis, ascending, its ends the first and last: a tick's value,
+ * or on a log axis its logarithm; `tickValues` the value each one states, exactly, in its label
+ * (`labels`, `labelOf` a tick by its place).
  */
 export function chartValueAxis({
   title,
@@ -573,9 +583,10 @@ export function chartValueAxis({
 }: ChartValueAxisInput): {
   values: number[][];
   plotValues: number[];
-  ticks: Ticks | null;
-  tickLabel: (value: number, step: number) => string;
+  ticks: Pick<Ticks, 'values'> | null;
+  tickValues: number[];
   labels: string[];
+  labelOf: (place: number) => string;
 } {
   const values = data.map((p, i) =>
     series.map((s) => {
@@ -616,9 +627,7 @@ export function chartValueAxis({
   const ends = centred
     ? ([centred.ticks.values[0], centred.ticks.values[centred.ticks.values.length - 1]] as const)
     : null;
-  // a log axis ticks whole decades only: a tick between them (10^0.5) has no exact label, and a
-  // tick's label is its value (the lead's ruling of 2026-11-19)
-  const counted = { integer: integerTicks || yScale === 'log' };
+  const counted = { integer: integerTicks };
   // an axis cut is a linear axis's own top, or, centred on a target, both ends of its axis
   if (
     axisCap &&
@@ -635,28 +644,34 @@ export function chartValueAxis({
   const geometryValues = [
     ...plotValues.map((value) => (axisCap && value > axisCap.value ? axisCap.value : value)),
     ...referenceLines.map((line) => line.value),
-  ].map((value) => (yScale === 'log' ? Math.log10(value) : value));
+  ];
   const low = kind === 'line' ? Math.min(...geometryValues) : Math.min(0, ...geometryValues);
   const high = kind === 'line' ? Math.max(...geometryValues) : Math.max(0, ...geometryValues);
-  // a log axis ticks every decade it spans, its own unit (polish 2026-11-26, 3.3: every other
-  // decade left a log tile's newest value between 100 and 10k, its decade unnamed)
-  const count = yScale === 'log' ? Math.max(4, Math.ceil(high - low) + 1) : 4;
+  // a log axis: whole decades where its values span more than one, else the round values over them,
+  // each at its logarithm (lib/chart-ticks.ts `logTicks`; lane K6: under a decade, whole decades left
+  // no line for a number, and the page fell)
+  const log = yScale === 'log' && plotValues.length ? logTicks(low, high) : null;
   // a centred axis is drawn on the ticks it was decided with (fix round, G1)
-  const ticks = centred
+  const linear = centred
     ? centred.ticks
     : yDomain
       ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
-      : plotValues.length
-        ? niceTicks(low, high, count, 0, counted)
+      : plotValues.length && !log
+        ? niceTicks(low, high, 4, 0, counted)
         : null;
+  const ticks = log ? { values: log.at } : linear;
+  const tickValues = log ? log.values : (linear?.values ?? []);
+  const step = log ? log.step : (linear?.step ?? 0);
   // U-19 (lane A5): a bare tick is the value alone; its plot's name says the unit once.
   const tickUnit = bareTicks ? '' : (axisUnit ?? unit);
-  const tickLabel = (value: number, step: number) =>
-    yScale === 'log'
-      ? withUnit(formatAxis(10 ** value, 10 ** step), tickUnit)
-      : withUnit(formatAxis(value, step), tickUnit);
-  const labels = ticks?.values.map((v) => tickLabel(v, ticks.step)) ?? [];
-  return { values, plotValues, ticks, tickLabel, labels };
+  // a tick's label is its value (the lead's ruling of 2026-11-19), on a log axis too
+  const labels = tickValues.map((value) => withUnit(formatAxis(value, step), tickUnit));
+  const labelOf = (place: number) => {
+    const at = ticks?.values.indexOf(place) ?? -1;
+    if (at < 0) throw new Error(`${title}: ${place} is no tick of its axis`);
+    return labels[at];
+  };
+  return { values, plotValues, ticks, tickValues, labels, labelOf };
 }
 
 /** The one `plotLeft` for charts stacked on a shared time axis: the gutter of their longest tick. */
@@ -805,7 +820,7 @@ export function Chart({
     throw new Error(
       `${title}: a dense series is one line, read in its readout row and named in its plot`
     );
-  const { values, ticks, tickLabel, labels } = chartValueAxis({
+  const { values, ticks, labels, labelOf } = chartValueAxis({
     title,
     data,
     series,
@@ -1143,8 +1158,7 @@ export function Chart({
   let loggedTick: number | null = null;
   // the in-plot values' boxes, which a bar's count keeps clear of
   const tickBoxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
-  const insideLabel = (v: number, step: number) =>
-    v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
+  const insideLabel = (v: number) => (v === loggedTick ? `${labelOf(v)} log` : labelOf(v));
   if (ticksInside && ticks && right !== null) {
     // A log tile names the decade its newest value is in, by both its ends (3.3: its one number
     // stood on the line's end, "100" under a line at 6,000): the round values at and above it.
@@ -1169,7 +1183,7 @@ export function Chart({
     const boxes = tickBoxes;
     // `onMarks`: the place may cross the plot's marks (the least the axis keeps, drawn on a ground)
     const stand = (v: number, onMarks = false): boolean => {
-      const label = insideLabel(v, ticks.step);
+      const label = insideLabel(v);
       // at the left end it starts where the plot's name does (left + 8); at the right it ends 2 px in
       const wide = textPx(label.length, SVG_TEXT.label) + 10;
       const line = yTick(v);
@@ -1224,7 +1238,7 @@ export function Chart({
       for (const v of [head, foot])
         if (!stand(v) && !stand(v, true))
           throw new Error(
-            `${title}: the plot is too short for a centred scale: its end ${tickLabel(v, ticks.step)} has no place clear of the other numbers`
+            `${title}: the plot is too short for a centred scale: its end ${labelOf(v)} has no place clear of the other numbers`
           );
       for (const v of [...ticks.values].reverse())
         if (v !== head && v !== foot && v !== centred.centre) stand(v);
@@ -1261,7 +1275,7 @@ export function Chart({
       const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
       if (kept < needed)
         throw new Error(
-          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
+          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => labelOf(v)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
         );
       // the lines between, from the top down, each where a place is free
       const [high, low] = [highest, lowest];
@@ -1278,7 +1292,7 @@ export function Chart({
   const insideTickLabel = (v: number) => {
     const place = insidePlaces.get(v);
     if (!place || !ticks) return null;
-    const label = insideLabel(v, ticks.step);
+    const label = insideLabel(v);
     const text = (
       <text
         key={`y-tick:${v}`}
@@ -1532,7 +1546,7 @@ export function Chart({
                       fill="var(--c-text-dim)"
                       fontSize={SVG_TEXT.tick}
                     >
-                      {tickLabel(v, ticks.step)}
+                      {labelOf(v)}
                     </text>
                   </g>
                 )

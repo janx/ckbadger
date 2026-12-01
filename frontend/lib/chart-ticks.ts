@@ -178,13 +178,17 @@ function gridTicks(lo: number, hi: number, step: number, anchor: number): number
  * axis is never finer than its numbers can say, and its labels stay exact. The index of a tick is
  * a BigInt: as a double it stood still from 2^53, where `i++` adds nothing, and a range of one or
  * two such places never finished its ticks.
+ *
+ * `coarsest`: a round step the step is never coarser than (lane K6: a log axis under a decade, whose
+ * ticks must stay above 0, `logTicks`); where doubles cannot hold the grid of any step at most it,
+ * the ticks are refused.
  */
 export function niceTicks(
   min: number,
   max: number,
   target = 4,
   anchor = 0,
-  { integer = false }: { integer?: boolean } = {}
+  { integer = false, coarsest }: { integer?: boolean; coarsest?: number } = {}
 ): Ticks {
   assertFinite('niceTicks: min', min);
   assertFinite('niceTicks: max', max);
@@ -195,6 +199,8 @@ export function niceTicks(
   if (!Number.isInteger(target) || target < 2) {
     throw new Error(`niceTicks: target must be an integer of at least 2, got ${target}`);
   }
+  if (coarsest !== undefined && (integer || !(coarsest > 0) || niceStep(coarsest) !== coarsest))
+    throw new Error(`niceTicks: ${coarsest} is not a round step a non-count axis can stop at`);
   let lo = min;
   let hi = max;
   if (lo === hi) {
@@ -206,7 +212,8 @@ export function niceTicks(
       hi += pad;
     }
   }
-  let step = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
+  const nice = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
+  let step = coarsest !== undefined && nice > coarsest ? coarsest : nice;
   // Past the largest of the three no coarser step can help: the grid is then the anchor and a step
   // either side of it.
   const reach = Math.max(Math.abs(lo), Math.abs(hi), Math.abs(anchor));
@@ -218,7 +225,89 @@ export function niceTicks(
         `niceTicks: no round step from ${anchor} gives [${min}, ${max}] ticks a double can hold`
       );
     step = coarserStep(step, integer);
+    if (coarsest !== undefined && step > coarsest)
+      throw new Error(
+        `niceTicks: no round step at most ${coarsest} gives [${min}, ${max}] ticks a double can hold`
+      );
   }
+}
+
+/**
+ * The largest 1 / 2 / 2.5 / 5 × 10^k value at most `x`: a positive value's round floor (lane K6).
+ * The power is read from the decimal, not trusted to `Math.log10` (which may land a power of ten a
+ * place off).
+ */
+export function roundFloor(x: number): number {
+  assertFinite('roundFloor: x', x);
+  if (!(x > 0)) throw new Error(`roundFloor: x must be positive, got ${x}`);
+  let power = Math.floor(Math.log10(x));
+  if (decimalDouble(1, power) > x) power -= 1;
+  else if (decimalDouble(1, power + 1) <= x) power += 1;
+  for (const mantissa of ['5', '2.5', '2', '1']) {
+    const step = decimalDouble(mantissa, power);
+    if (step <= x) return step;
+  }
+  throw new Error(`roundFloor: no round value at most ${x} at 10^${power}`);
+}
+
+/** A log axis's ticks (lane K6). */
+export interface LogTicks {
+  /** Each tick's place on the axis, the base-10 logarithm of its value, ascending: the first and
+   * the last are the axis's ends. */
+  at: number[];
+  /** The value each tick stands for, the one its label states: a decimal, exactly. */
+  values: number[];
+  /** The step its labels are written to (their decimals): 10 on a decade axis, as before. */
+  step: number;
+}
+
+/**
+ * A log axis's ticks over values from `min` to `max`, both above 0: each one's place, the logarithm
+ * of its value, and the value its label states exactly.
+ *
+ * Where the values span more than a decade: every whole decade they span, 10^k (a tick's label is
+ * its value, the lead's ruling of 2026-11-19, and 10^0.5 has no exact one; every decade, polish
+ * 2026-11-26, 3.3), with at least one decade's line inside the values.
+ *
+ * Where they span a decade or less, no decade's line lies inside them: on whole decades the axis was
+ * its baseline and the decade above, the plot's top, where no number stands (lane K6, a fault of
+ * main's: Transactions over 30 days, 11,746 to 17,698 a day, drawn on 10k and 100k in the bottom
+ * sixth of its plot, its in-plot scale refused, the page down). Its ticks are then the round values
+ * over the values, as a linear axis's (`niceTicks`), of a step no coarser than the least value's
+ * round floor, so the first is above 0 (Nominal APC, 1.5881 to 5.3333: 1, 2 … 6, where a linear
+ * axis has 0, 2, 4, 6); each stands at its logarithm and says its value. Both ways the axis has
+ * three ticks or more: a line inside its ends, for the in-plot scale's second number.
+ */
+export function logTicks(min: number, max: number): LogTicks {
+  assertFinite('logTicks: min', min);
+  assertFinite('logTicks: max', max);
+  if (!(min > 0) || min > max)
+    throw new Error(`logTicks: a log axis runs over values above 0, not ${min} to ${max}`);
+  const low = Math.log10(min);
+  const high = Math.log10(max);
+  const decades = niceTicks(low, high, Math.max(4, Math.ceil(high - low) + 1), 0, {
+    integer: true,
+  });
+  // more than a decade, which its decades show by a line inside the values (three of them at least)
+  if (max > 10 * min && decades.values.length > 2)
+    return {
+      at: decades.values,
+      values: decades.values.map((power) => decimalDouble(1, power)),
+      step: 10,
+    };
+  const round = niceTicks(min, max, 4, 0, { coarsest: roundFloor(min) });
+  const at = round.values.map((value) => Math.log10(value));
+  // the least of a log axis, which only values at the limit of doubles miss (a series that moves in
+  // its last binary places, which `niceTicks` ticks with two values): refused, never drawn wrong
+  if (
+    round.values.length < 3 ||
+    !(round.values[0] > 0) ||
+    at.some((place, i) => i > 0 && !(place > at[i - 1]))
+  )
+    throw new Error(
+      `logTicks: ${min} to ${max} gave ${round.values.join(', ')}: a log axis needs three round values above 0, at places apart`
+    );
+  return { at, values: round.values, step: round.step };
 }
 
 /**
