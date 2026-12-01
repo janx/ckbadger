@@ -33,8 +33,9 @@ use ckbadger_indexer::sync::live_test_support::{recorded_chain, reorg_to, write_
 use ckbadger_store::{keys, CkbadgerStore};
 
 use crate::rollback_property::{
-    cell_payloads, compare_dumps, dump_domain, open_stores_on_with, rows_both_paths_write,
-    sync_prefix, three_ways_on_with, GenesisConstants, Stores,
+    cell_payloads, compare_dumps, dump_domain, live_cell_summary_counted_from_blocks,
+    live_cell_summary_counters, open_fixture_stores_with, open_stores_on_with,
+    rows_both_paths_write, sync_prefix, three_ways_on_with, Dump, GenesisConstants, Stores,
 };
 
 const RECORDED_CHAIN: &[u8] = include_bytes!("fixtures/x7_dev_chain_0_111.bin");
@@ -400,4 +401,225 @@ async fn a_restart_over_a_store_holding_unspendable_cells_syncs_on() {
     }
     let summary = stores.domain.get_live_cell_summary().unwrap().unwrap();
     assert_eq!((summary.dao, summary.typed_non_dao), (9, 7));
+}
+
+// ── Lane X7 fix round ─────────────────────────────────────────────────────
+//
+// After the reader of lane X7 (READ-X7 §3, §9, Y4), whose scratch tests these
+// are, adopted: the summary against a count of its own after every block, the
+// bulk-to-live hand-over with such cells in the bulk range, a rollback across
+// all four cells.
+
+/// After every live batch of the recorded chain the summary's four counters
+/// are the count made from the blocks alone
+/// (`live_cell_summary_counted_from_blocks`), and the `dao` class is the number
+/// of status-0/1 lifecycle records.
+#[tokio::test]
+async fn the_summary_is_the_blocks_own_count_after_every_block() {
+    let chain = chain();
+    let stores = open_stores_on_with(&genesis(&chain), NETWORK);
+    for range in plan(chain.len()) {
+        let end = *range.end();
+        write_live_batch(&stores.indexer, chain[*range.start()..=end].to_vec())
+            .await
+            .unwrap_or_else(|e| panic!("the live path stopped at block {end}: {e:#}"));
+        let summary = stores.domain.get_live_cell_summary().unwrap().unwrap();
+        assert_eq!(summary.tip_block_number, end as i64);
+        let expected = live_cell_summary_counted_from_blocks(&chain[..=end]);
+        assert_eq!(
+            live_cell_summary_counters(&stores.domain),
+            expected,
+            "after block {end}"
+        );
+        let records = stores.domain.count_dao_deposits_by_status(0).unwrap()
+            + stores.domain.count_dao_deposits_by_status(1).unwrap();
+        assert_eq!(records, expected.0, "after block {end}: status-0/1 records");
+    }
+    // the reader's values (READ-X7 §3), (dao, typed_non_dao, plain, data_bearing)
+    assert_eq!(
+        live_cell_summary_counted_from_blocks(&chain[..=49]),
+        (8, 4, 75, 15)
+    );
+    assert_eq!(
+        live_cell_summary_counted_from_blocks(&chain),
+        (9, 7, 257, 19)
+    );
+}
+
+/// A bulk build that ends below, at, among and above the four cells (a block a
+/// batch, and 16 blocks a batch), taken over by the live path through the
+/// startup steps and synced on to block 111: the bulk build's summary is the
+/// blocks' own count at its tip, no live batch stops, and at 111 the summary,
+/// every cell payload and every Nervos DAO column family equal those of the
+/// chain synced live from genesis.
+#[tokio::test]
+async fn a_bulk_build_ending_among_the_cells_is_taken_over_by_the_live_path() {
+    let chain = chain();
+    let g = genesis(&chain);
+    let all_live = live_to(&chain, 111)
+        .await
+        .unwrap_or_else(|stop| panic!("{stop}"));
+    let expected_cells = cell_payloads(&all_live._append);
+    let dao_only = |store: &CkbadgerStore| -> Dump {
+        rows_both_paths_write(store)
+            .into_iter()
+            .filter(|((cf, _), _)| cf.contains("dao"))
+            .collect()
+    };
+    let expected_dao = dao_only(&all_live.domain);
+    assert!(!expected_dao.is_empty());
+    for (handoff, batch_blocks) in [
+        (48usize, 1usize),
+        (49, 1),
+        (50, 1),
+        (53, 16),
+        (61, 16),
+        (80, 1),
+    ] {
+        let fixture = open_fixture_stores_with(&g);
+        let (domain, append) = (fixture.domain.clone(), fixture._append.clone());
+        ckbadger_indexer::sync::bulk_build_into_stores_in_batches_on_network_for_test(
+            &domain,
+            &append,
+            &chain[..=handoff],
+            batch_blocks,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+        )
+        .unwrap_or_else(|e| panic!("bulk build to {handoff}: {e:#}"));
+        assert_eq!(
+            live_cell_summary_counters(&domain),
+            live_cell_summary_counted_from_blocks(&chain[..=handoff]),
+            "the bulk build's summary at {handoff} ({batch_blocks} blocks a batch)"
+        );
+        let indexer = ckbadger_indexer::sync::live_test_support::restart(
+            domain.clone(),
+            append.clone(),
+            NETWORK,
+        )
+        .unwrap_or_else(|e| panic!("restart after the bulk build to {handoff}: {e:#}"));
+        for block in &chain[handoff + 1..=111] {
+            write_live_batch(&indexer, vec![block.clone()])
+                .await
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "bulk to {handoff}, then the live path at block {}: {e:#}",
+                        block.block.header.number
+                    )
+                });
+        }
+        assert_eq!(
+            live_cell_summary_counters(&domain),
+            live_cell_summary_counted_from_blocks(&chain),
+            "bulk to {handoff}, live to 111: the summary"
+        );
+        assert_eq!(
+            cell_payloads(&append),
+            expected_cells,
+            "bulk to {handoff}, live to 111: CF_CELLS"
+        );
+        compare_dumps(
+            &dao_only(&domain),
+            &expected_dao,
+            &format!(
+                "bulk to {handoff}, live to 111: the Nervos DAO column families vs live from genesis"
+            ),
+        )
+        .unwrap_or_else(|report| panic!("{report}"));
+    }
+}
+
+/// The hand-over once more, against the same blocks synced live with a
+/// restart at the same block (the startup steps import label rows a store
+/// never restarted does not hold): every row both paths write, whole, and
+/// every cell payload.
+#[tokio::test]
+async fn a_taken_over_bulk_build_equals_a_live_store_restarted_at_the_same_block() {
+    let chain = chain();
+    let g = genesis(&chain);
+    for (handoff, batch_blocks) in [(49usize, 1usize), (61, 16)] {
+        let live = live_to(&chain, handoff)
+            .await
+            .unwrap_or_else(|stop| panic!("{stop}"));
+        let live_indexer = ckbadger_indexer::sync::live_test_support::restart(
+            Arc::clone(&live.domain),
+            Arc::clone(&live._append),
+            NETWORK,
+        )
+        .expect("restart over the live store");
+        let fixture = open_fixture_stores_with(&g);
+        let (domain, append) = (fixture.domain.clone(), fixture._append.clone());
+        ckbadger_indexer::sync::bulk_build_into_stores_in_batches_on_network_for_test(
+            &domain,
+            &append,
+            &chain[..=handoff],
+            batch_blocks,
+            ckbadger_indexer::parser::registry::Network::Mainnet,
+        )
+        .unwrap_or_else(|e| panic!("bulk build to {handoff}: {e:#}"));
+        let indexer = ckbadger_indexer::sync::live_test_support::restart(
+            domain.clone(),
+            append.clone(),
+            NETWORK,
+        )
+        .unwrap_or_else(|e| panic!("restart after the bulk build to {handoff}: {e:#}"));
+        for block in &chain[handoff + 1..=111] {
+            write_live_batch(&live_indexer, vec![block.clone()])
+                .await
+                .unwrap_or_else(|e| panic!("live, restarted at {handoff}: {e:#}"));
+            write_live_batch(&indexer, vec![block.clone()])
+                .await
+                .unwrap_or_else(|e| panic!("bulk to {handoff}, then live: {e:#}"));
+        }
+        compare_dumps(
+            &rows_both_paths_write(&domain),
+            &rows_both_paths_write(&live.domain),
+            &format!(
+                "bulk to {handoff} ({batch_blocks} a batch) then live vs live restarted at {handoff}"
+            ),
+        )
+        .unwrap_or_else(|report| panic!("{}", report.chars().take(6000).collect::<String>()));
+        assert_eq!(cell_payloads(&append), cell_payloads(&live._append));
+    }
+}
+
+/// A rollback from block 111 to block 48, across all four creating blocks at
+/// once, equals a store synced to 48; the replay to 111 gives back the store
+/// at 111; no cell payload is changed or deleted on the way.
+#[tokio::test]
+async fn a_rollback_across_all_four_cells_and_its_replay() {
+    let chain = chain();
+    let rolled = live_to(&chain, 111)
+        .await
+        .unwrap_or_else(|stop| panic!("{stop}"));
+    let at_tip = dump_domain(&rolled.domain);
+    let cells_at_tip = cell_payloads(&rolled._append);
+    reorg_to(&rolled.indexer, 48)
+        .await
+        .unwrap_or_else(|e| panic!("rollback 111 -> 48: {e:#}"));
+    let reference = live_to(&chain, 48)
+        .await
+        .unwrap_or_else(|stop| panic!("{stop}"));
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &dump_domain(&reference.domain),
+        "rollback 111 -> 48 vs a store synced to 48",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        live_cell_summary_counters(&rolled.domain),
+        live_cell_summary_counted_from_blocks(&chain[..=48])
+    );
+    assert_eq!(cell_payloads(&rolled._append), cells_at_tip);
+    for block in &chain[49..=111] {
+        write_live_batch(&rolled.indexer, vec![block.clone()])
+            .await
+            .unwrap_or_else(|e| panic!("replay: {e:#}"));
+    }
+    compare_dumps(
+        &dump_domain(&rolled.domain),
+        &at_tip,
+        "49 ..= 111 replayed vs the store at 111",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(cell_payloads(&rolled._append), cells_at_tip);
 }

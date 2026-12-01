@@ -11453,6 +11453,104 @@ mod tests {
         );
     }
 
+    /// Lane X7 fix round (READ-X7 Y3): a Nervos DAO-typed input outside the
+    /// DAO lifecycle, which no valid chain spends, stops the tx index's fee,
+    /// naming the transaction, its block and the cell. (The bulk build meets
+    /// such a spend first at its activity builder; this arm stands behind it.)
+    #[test]
+    fn resolved_tx_fee_refuses_a_spent_cell_outside_the_dao_lifecycle() {
+        let tx = facts::TxFacts {
+            hash: [0xab; 32],
+            block_number: 1000,
+            block_hash: [0x01; 32],
+            timestamp_ms: 0,
+            chain_time_ms: 0,
+            block_dao_ar: 10_000,
+            tx_index: 1,
+            is_cellbase: false,
+            inputs_count: 1,
+            outputs_count: 1,
+            tx_size: 100,
+            cycles: None,
+            dotbit_action: None,
+            input_outpoints: vec![],
+            output_range: 0..1,
+        };
+        let dummy_intern = InternId::new(0);
+        let resolved_input = ResolvedInputFacts {
+            outpoint: facts::OutPointKey::new([0xcc; 32], 32),
+            created_at_block: 900,
+            created_by_block_dao_ar: 10_000,
+            capacity: 200_00000000,
+            occupied_capacity: 101_00000000,
+            udt_amount: None,
+            lock_script_hash_id: dummy_intern,
+            lock_code_hash_id: dummy_intern,
+            lock_hash_type: 1,
+            lock_args_id: dummy_intern,
+            type_script_hash_id: None,
+            type_code_hash_id: None,
+            type_hash_type: None,
+            type_args_id: None,
+            data_size: 7,
+            data_hash: None,
+            semantic_tag: facts::CellSemanticTag::Dao,
+            dao_state: Some(facts::DaoCellState::Unspendable { data_len: 7 }),
+            dao_compensation_ars: None,
+            protocol_facts: None,
+        };
+        let output_cell = facts::CellFacts {
+            outpoint: facts::OutPointKey::new([0xab; 32], 0),
+            created_at_block: 1000,
+            created_by_block_dao_ar: 10_000,
+            capacity: 199_00000000,
+            lock_script_hash_id: dummy_intern,
+            lock_code_hash_id: dummy_intern,
+            lock_hash_type: 1,
+            lock_args_id: dummy_intern,
+            type_script_hash_id: None,
+            type_code_hash_id: None,
+            type_hash_type: None,
+            type_args_id: None,
+            occupied_capacity: 61_00000000,
+            data_size: 0,
+            data: vec![],
+            data_hash: None,
+            udt_amount: None,
+            semantic_tag: facts::CellSemanticTag::Plain,
+            dao_state: None,
+            protocol_facts: None,
+        };
+        let resolved_tx = facts::ResolvedTxFacts {
+            tx_hash: tx.hash,
+            block_number: tx.block_number,
+            block_hash: tx.block_hash,
+            timestamp_ms: tx.timestamp_ms,
+            chain_time_ms: tx.timestamp_ms,
+            block_dao_ar: tx.block_dao_ar,
+            tx_index: tx.tx_index,
+            dotbit_action: None,
+            resolved_inputs: vec![resolved_input],
+            cells: std::borrow::Cow::Owned(vec![output_cell]),
+        };
+        let error = resolved_tx_fee(&tx, &resolved_tx).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "a Nervos DAO cell of 7 bytes of data is spent while materializing tx index"
+            ),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("tx=0x{}", hex::encode([0xab; 32]))),
+            "{error}"
+        );
+        assert!(error.contains("block=1000 tx_index=1"), "{error}");
+        assert!(
+            error.contains(&format!("outpoint=0x{}:32", hex::encode([0xcc; 32]))),
+            "{error}"
+        );
+    }
+
     #[test]
     fn activity_stats_build_rows_emits_address_rows_of_open_buckets() {
         let tx_actions = TxActions {

@@ -2327,6 +2327,198 @@ mod tests {
         );
     }
 
+    /// Lane X7 fix round (READ-X7 Y3): an input the API reads as a cell in
+    /// no DAO lifecycle is no input of a valid chain: an error naming it.
+    #[test]
+    fn a_nervos_dao_input_the_api_reads_as_outside_the_dao_lifecycle_is_an_error() {
+        let row = DetailInput {
+            previous_output: None,
+            cell_type: Some("nervos-dao".to_string()),
+            dao_phase: Some(DetailPhase {
+                phase: "unspendable".to_string(),
+                deposit_block: None,
+            }),
+        };
+        let error = phase_of("http://api:1/api/v1", "0xab", 2, &row)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "GET transactions/0xab/detail: input 2 is read as a Nervos DAO-typed cell in no \
+                 DAO lifecycle (unspendable), which the Nervos DAO script refuses to spend"
+            ),
+            "{error}"
+        );
+    }
+
+    // ── Lane X7 fix round (READ-X7 Y3): a node that holds a cell outside the
+    // DAO lifecycle where S46 meets it ──
+
+    /// `SPENDER` (block 90) spends `CREATOR`'s output 0 (block 80).
+    const SPENDER: u64 = 0xe7;
+    const CREATOR: u64 = 0xc7;
+
+    fn node_hash(seed: u64) -> String {
+        format!("0x{seed:064x}")
+    }
+
+    fn node_block_hash(n: u64) -> String {
+        node_hash(1000 + n)
+    }
+
+    /// A node at block 102 whose DAO history to the anchor (100) holds one
+    /// Nervos DAO input, `SPENDER`'s input 0, spending `CREATOR`'s output 0: a
+    /// Nervos DAO-typed cell of 7 zero bytes, which no valid chain spends. It
+    /// lists no live DAO cell.
+    struct OutsideNode;
+
+    impl wiremock::Respond for OutsideNode {
+        fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+            use serde_json::json;
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            let params = &body["params"];
+            let lock = json!({"code_hash": node_hash(0x9b), "hash_type": "type", "args": "0x"});
+            let tx = |hash: u64,
+                      inputs: serde_json::Value,
+                      outputs: serde_json::Value,
+                      data: serde_json::Value,
+                      block: u64| {
+                json!({
+                    "transaction": {
+                        "hash": node_hash(hash), "version": "0x0", "cell_deps": [],
+                        "header_deps": [], "inputs": inputs, "outputs": outputs,
+                        "outputs_data": data, "witnesses": []
+                    },
+                    "tx_status": {"status": "committed", "block_hash": node_block_hash(block),
+                                  "block_number": format!("0x{block:x}")}
+                })
+            };
+            let result = match body["method"].as_str().unwrap() {
+                "get_indexer_tip" => {
+                    json!({"block_number": "0x66", "block_hash": node_block_hash(102)})
+                }
+                "get_block_hash" => {
+                    let n = u64::from_str_radix(
+                        params[0].as_str().unwrap().trim_start_matches("0x"),
+                        16,
+                    )
+                    .unwrap();
+                    json!(node_block_hash(n))
+                }
+                "get_cells" => json!({"objects": [], "last_cursor": "0x"}),
+                "get_transactions" => {
+                    let from = params[0]["filter"]["block_range"][0].as_str().unwrap_or("");
+                    if params[3].is_null() && from == "0x0" {
+                        json!({
+                            "objects": [{"block_number": "0x5a", "io_index": "0x0",
+                                         "io_type": "input", "tx_hash": node_hash(SPENDER),
+                                         "tx_index": "0x1"}],
+                            "last_cursor": "0xt1"
+                        })
+                    } else {
+                        json!({"objects": [], "last_cursor": "0xt2"})
+                    }
+                }
+                "get_transaction" => {
+                    let hash = params[0].as_str().unwrap();
+                    if hash == node_hash(SPENDER) {
+                        tx(
+                            SPENDER,
+                            json!([{"since": "0x0", "previous_output":
+                                    {"tx_hash": node_hash(CREATOR), "index": "0x0"}}]),
+                            json!([{"capacity": "0x4a817c800", "lock": lock, "type": null}]),
+                            json!(["0x"]),
+                            90,
+                        )
+                    } else if hash == node_hash(CREATOR) {
+                        tx(
+                            CREATOR,
+                            json!([]),
+                            json!([{"capacity": "0x4a817c800", "lock": lock,
+                                    "type": serde_json::to_value(dao_type_script()).unwrap()}]),
+                            json!(["0x00000000000000"]),
+                            80,
+                        )
+                    } else {
+                        panic!("unexpected transaction {hash}")
+                    }
+                }
+                other => panic!("unexpected RPC {other}"),
+            };
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+        }
+    }
+
+    async fn outside_node() -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(OutsideNode)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The completed draw meets the spend of a cell outside the DAO lifecycle
+    /// in the node's history: an error naming the cell and its spender.
+    #[tokio::test]
+    async fn a_completed_draw_that_meets_a_spent_cell_outside_the_dao_lifecycle_is_an_error() {
+        let server = outside_node().await;
+        let client = CkbRpcClient::new(server.uri());
+        let mut budget = RunBudget::new(100, 10_000, std::time::Duration::from_secs(600));
+        let error = match sample_chain(&client, &mut budget, ANCHOR, 5, 42).await {
+            Err(error) => format!("{error:#}"),
+            Ok(_) => {
+                panic!("the spend of a cell outside the DAO lifecycle was drawn with no error")
+            }
+        };
+        let spent = CellRef {
+            tx_hash: node_hash(CREATOR),
+            index: 0,
+        };
+        assert!(
+            error.contains(&format!(
+                "the node's history spends {} (in {}), a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle: the Nervos DAO script refuses such an input",
+                spent.name(),
+                node_hash(SPENDER)
+            )),
+            "{error}"
+        );
+    }
+
+    /// A cell drawn as a withdrawing cell that the node holds outside the DAO
+    /// lifecycle (a node that answered its listing otherwise): an error naming
+    /// the cell.
+    #[tokio::test]
+    async fn a_cell_drawn_as_withdrawing_that_the_node_holds_outside_the_dao_lifecycle_is_an_error()
+    {
+        let server = outside_node().await;
+        let client = CkbRpcClient::new(server.uri());
+        let mut budget = RunBudget::new(100, 10_000, std::time::Duration::from_secs(600));
+        let request = CellRef {
+            tx_hash: node_hash(CREATOR),
+            index: 0,
+        };
+        let error = chain_withdrawal(
+            &client,
+            &mut budget,
+            &mut HashMap::new(),
+            request.clone(),
+            ChainCompletion::Unspent,
+            false,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(&format!(
+                "the node's cell {} is a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle, not the withdrawing cell it was drawn as",
+                request.name()
+            )),
+            "{error}"
+        );
+    }
+
     #[test]
     fn rows_are_counted_by_the_chains_kind_and_a_kind_drawn_but_never_read_is_a_finding() {
         let mut read = RowsRead::default();

@@ -2420,6 +2420,71 @@ mod tests {
         assert_eq!(entry.withdraw_request_output_index, Some(0));
     }
 
+    /// Lane X7 fix round (READ-X7 Y3): a Nervos DAO-typed cell outside the
+    /// DAO lifecycle (`DaoCellState::Unspendable`) spent as an input, which no
+    /// valid chain does (the DAO script refuses a DAO input whose data is not
+    /// 8 bytes): the DAO owner refuses it, naming the block, the transaction
+    /// and the cell, and records nothing.
+    #[test]
+    fn dao_owner_refuses_a_spent_cell_outside_the_dao_lifecycle() {
+        let interner = IdentityInterner::default();
+        let lock = interner.intern_bytes(vec![0xaa; 32]);
+        let dao_code_hash_id =
+            interner.intern_bytes(hex::decode(&DAO_CODE_HASH[2..]).expect("dao code hash"));
+        let frozen = interner.snapshot_for_reads();
+        let ctx = ReducerContext::new(&frozen);
+        let mut owner = DaoOwner::default();
+        let spend = ResolvedTxFacts {
+            tx_hash: [0x71; 32],
+            block_number: 77,
+            block_hash: [0x07; 32],
+            timestamp_ms: 1_700_000_000_000,
+            chain_time_ms: 1_700_000_000_000,
+            block_dao_ar: 10_000,
+            tx_index: 2,
+            dotbit_action: None,
+            resolved_inputs: vec![ResolvedInputFacts {
+                outpoint: OutPointKey::new([0x61; 32], 32),
+                created_at_block: 61,
+                created_by_block_dao_ar: 10_000,
+                capacity: 200_00000000,
+                occupied_capacity: 101_00000000,
+                data_size: 7,
+                data_hash: None,
+                udt_amount: None,
+                lock_script_hash_id: lock,
+                lock_code_hash_id: InternId::new(1),
+                lock_hash_type: 1,
+                lock_args_id: InternId::new(2),
+                type_script_hash_id: Some(InternId::new(3)),
+                type_code_hash_id: Some(dao_code_hash_id),
+                type_hash_type: Some(1),
+                type_args_id: Some(InternId::new(4)),
+                semantic_tag: CellSemanticTag::Dao,
+                dao_state: Some(DaoCellState::Unspendable { data_len: 7 }),
+                dao_compensation_ars: None,
+                protocol_facts: None,
+            }],
+            cells: Vec::<CellFacts>::new().into(),
+        };
+        let error = owner.apply_tx(&spend, &ctx).unwrap_err().to_string();
+        assert!(
+            error.contains("a Nervos DAO cell of 7 bytes of data is spent"),
+            "{error}"
+        );
+        assert!(error.contains("block=77"), "{error}");
+        assert!(
+            error.contains(&format!("tx=0x{}", hex::encode([0x71; 32]))),
+            "{error}"
+        );
+        assert!(error.contains("tx_index=2"), "{error}");
+        assert!(
+            error.contains(&format!("{}:32", hex::encode([0x61; 32]))),
+            "{error}"
+        );
+        assert!(owner.deposits.is_empty());
+    }
+
     #[test]
     fn dao_owner_returns_error_instead_of_panicking_when_request_output_index_is_ambiguous() {
         let interner = IdentityInterner::default();
