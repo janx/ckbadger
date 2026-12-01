@@ -2767,6 +2767,15 @@ pub fn dao_field_with_ar(ar: u64) -> Vec<u8> {
 /// lock of 33 bytes of args, whose request's lock has 20), both requested, one completed, a block
 /// a batch, and after each block its `dao_deposits` and `dao_by_withdraw_tx` rows are, decoded
 /// field for field, the rows this helper builds for that history (blocks whose timestamps rise).
+///
+/// Its two limits, where it states another store than the writer writes (no fixture today has
+/// either history):
+/// - it writes its one `timestamp_ms` into both `deposit_timestamp` and `deposit_chain_time_ms`.
+///   The writer stores the block's own timestamp and the chain's running-maximum time, which
+///   differ for a deposit in a block whose timestamp is behind the chain time (legal on chain,
+///   POSTMORTEM STATS-014): such a history is not what the writer stores;
+/// - it counts a DAO cell's occupied capacity with empty type args (`Some(0)`). The writer counts
+///   the cell's own type args.
 pub struct DaoHistory {
     key: [u8; 34],
     entry: DaoDepositCacheEntry,
