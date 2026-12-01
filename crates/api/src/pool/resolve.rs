@@ -201,10 +201,16 @@ impl ResolvedCell {
                 .is_some_and(|(code_hash, hash_type)| {
                     DaoParser::is_dao_code_hash(network, code_hash, hash_type)
                 });
+        // The node's datum: a refusal says such a cell can be valid on chain.
         let dao_phase = is_dao
             .then(|| DaoParser::phase(&data))
             .transpose()
-            .map_err(|refused| refused.to_string())?;
+            .map_err(|refused| {
+                format!(
+                    "{refused}; {}",
+                    ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_ON_CHAIN
+                )
+            })?;
 
         Ok(Self {
             capacity,

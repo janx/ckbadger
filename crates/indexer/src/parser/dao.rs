@@ -25,19 +25,27 @@ pub enum DaoPhase {
 ///
 /// RFC 0023 gives a deposit cell and a withdrawing cell 8 bytes of data, and
 /// the DAO script refuses a DAO-typed input of another length (so such a cell
-/// can never be spent). It does not data-check every DAO-typed output: `dao.c`
-/// (ckb-system-scripts v0.5.4, the binary mainnet runs) marks the outputs it
-/// has checked in a 64-bit mask, but shifts a 32-bit `int`
+/// can never be spent). By the script's source and the node's rule, read and
+/// never executed by anyone, it does not data-check every DAO-typed output:
+/// `dao.c` (ckb-system-scripts v0.5.4, the binary mainnet runs) marks the
+/// outputs it has checked in a 64-bit mask, but shifts a 32-bit `int`
 /// (`output_withdrawing_mask |= (1 << index);` at its line 533, the test at
 /// 591), so output `j` and output `j ± 32` share one bit, and a DAO-typed
-/// output 32 places from a deposit being withdrawn is passed over unread. The
-/// CKB node's newer rule (`DaoScriptSizeVerifier::verify_output_data`,
-/// ckb-verification 1.2.1) still admits all-zero data of any length there. So
-/// such a cell is chain-valid and unspendable; none exists on mainnet (a
-/// count of every DAO-typed cell, to block 21,151,835). This indexer does not
-/// read one yet: it stops, as it did before this rule (live sync before any
+/// output 32 places from a deposit being withdrawn is passed over. The CKB
+/// node's newer rule (`DaoScriptSizeVerifier::verify_output_data`,
+/// ckb-verification 1.2.1) admits all-zero data of any length at such an
+/// index, and refuses other data unless it sits at a deposit input's index.
+/// So such a cell with all-zero data can be valid on chain today; one with
+/// other data, only on a node without that rule. A count of every DAO-typed
+/// cell on mainnet found none, to block 21,151,835. This indexer does not read
+/// one yet: it stops, as it did before this rule (live sync before any
 /// commit, the bulk build at its facts builder), now naming the cell. Whether
 /// it should read one instead is an open question for the owner.
+///
+/// Its text states the length and the rule only. Where the datum came from is
+/// the caller's to say: data read from the chain (a node's block or pool,
+/// [`DAO_OTHER_LENGTH_ON_CHAIN`]) or a length this indexer stored
+/// ([`DAO_OTHER_LENGTH_STORED`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaoDataLengthError {
     /// The cell's data length.
@@ -49,8 +57,19 @@ const DAO_DATA_LEN: usize = 8;
 
 /// What every refusal of a Nervos DAO cell's data says after its length.
 const DAO_DATA_RULE: &str = "this indexer reads only 8-byte Nervos DAO data (RFC 0023: a \
-                             deposit's 8 zero bytes, a withdrawing cell's deposit block); a cell \
-                             of another length is chain-valid and not read yet";
+                             deposit's 8 zero bytes, a withdrawing cell's deposit block)";
+
+/// What a refusal of a datum read from the chain adds (a sync path, the
+/// verify walk, the tx-pool mirror): the chain can hold such a cell.
+pub const DAO_OTHER_LENGTH_ON_CHAIN: &str =
+    "a Nervos DAO cell of another data length can be valid on chain and is not read yet";
+
+/// What a refusal of a length this indexer STORED adds (the holdings route,
+/// the cell page): no store it writes holds one, since both sync paths stop at
+/// such a cell first, so the store is broken.
+pub const DAO_OTHER_LENGTH_STORED: &str = "the store holds a Nervos DAO cell of another data \
+                                           length, which this indexer never writes (both sync \
+                                           paths stop at one): the store is broken";
 
 impl std::fmt::Display for DaoDataLengthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -150,13 +169,15 @@ impl DaoParser {
         }
     }
 
-    /// [`Self::phase`] of the Nervos DAO cell `at`: its refusal is an error
-    /// naming the network, the block, the out point and the data's length.
+    /// [`Self::phase`] of the Nervos DAO cell `at`, read from the chain (a
+    /// sync path's block, the verify walk's node, the tx-pool mirror's): its
+    /// refusal is an error naming the network, the block, the out point and
+    /// the data's length, and saying that such a cell can be valid on chain.
     pub fn phase_at(at: DaoCellAt<'_>, data: &[u8]) -> anyhow::Result<DaoPhase> {
         Self::phase(data).map_err(|refused| {
             anyhow::anyhow!(
                 "Nervos DAO cell 0x{}:{} on {}, created in block {}, holds {} bytes of data; \
-                 {DAO_DATA_RULE}",
+                 {DAO_DATA_RULE}; {DAO_OTHER_LENGTH_ON_CHAIN}",
                 hex::encode(at.tx_hash),
                 at.output_index,
                 at.network,
@@ -331,13 +352,18 @@ mod tests {
                 "{len} bytes"
             );
         }
+        // The refusal's own text states the length and the rule only: where
+        // the datum came from (the chain, or this indexer's store) is the
+        // caller's to say (READ-B7 R1, R2).
         let refused = DaoParser::check_data_len(7).unwrap_err().to_string();
         assert!(
             refused.contains("holds 7 bytes of data")
-                && refused.contains("this indexer reads only 8-byte Nervos DAO data")
-                && refused.contains("chain-valid and not read yet"),
+                && refused.contains("this indexer reads only 8-byte Nervos DAO data"),
             "{refused}"
         );
+        for context in ["valid on chain", "store"] {
+            assert!(!refused.contains(context), "{context} in {refused}");
+        }
     }
 
     #[test]
@@ -361,6 +387,8 @@ mod tests {
                 "on testnet".to_string(),
                 "block 987".to_string(),
                 format!("{len} bytes"),
+                "this indexer reads only 8-byte Nervos DAO data".to_string(),
+                "can be valid on chain and is not read yet".to_string(),
             ] {
                 assert!(err.contains(&named), "{len} bytes: {named} in {err}");
             }

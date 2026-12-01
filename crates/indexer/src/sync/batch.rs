@@ -9333,9 +9333,14 @@ mod tests {
 
         /// Lane B7 fix round: write block 100 (the funding cellbase), then
         /// `bad`, which must be refused. Returns the refusal, having checked
-        /// that it wrote nothing: every domain row but `sync_meta`'s
-        /// wall-clock keys, every `CF_CELLS` payload and the sync tip are as
-        /// block 100 left them.
+        /// that it wrote nothing it is asked about: every `CF_CELLS` payload,
+        /// the sync tip, and every row of every domain column family but two
+        /// are as block 100 left them. The two are the ones
+        /// `modeled_domain_rows` leaves out whole, because it serves
+        /// comparisons across batch shapes: `sync_meta` (it holds wall-clock
+        /// runtime keys; the sync tip, kept there, is compared on its own) and
+        /// `reorg_undo_log_by_block` (keyed by each batch's pre-images). Those
+        /// two are not compared here.
         async fn refused_dao_block(bad: BlockResponseWithCycles) -> anyhow::Error {
             let _detectors =
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();

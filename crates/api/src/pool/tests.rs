@@ -2391,9 +2391,10 @@ async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
 }
 
 /// Lane B7 fix round (READ-B7 B6): a PENDING transaction that creates a
-/// Nervos DAO cell of 7 zero bytes (chain-valid: the deployed DAO script does
-/// not data-check a DAO output 32 places from a deposit being withdrawn, and
-/// the node's own rule admits all-zero data of any length). Main's mirror
+/// Nervos DAO cell of 7 zero bytes (it can be valid on chain, by the script's
+/// source and the node's rule, read and not executed: the deployed DAO script
+/// does not data-check a DAO output 32 places from a deposit being withdrawn,
+/// and the node's own rule admits all-zero data of any length). Main's mirror
 /// listed it as an ordinary pending transaction (its builder skipped the
 /// output); the one rule refuses the cell when the mirror reads it, and the
 /// entry error names the transaction's output. Whether such a cell should be
@@ -2429,7 +2430,11 @@ async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error
     assert_eq!(outcome.entry_errors, 1, "{outcome:?}");
     let snapshot = mirror.load();
     let message = &snapshot.status.entry_errors[0].message;
-    for named in ["output 1", "7 bytes of data"] {
+    for named in [
+        "output 1",
+        "7 bytes of data",
+        "can be valid on chain and is not read yet",
+    ] {
         assert!(message.contains(named), "{named} in {message}");
     }
     assert!(!snapshot.records.contains_key(&[0x01; 32]));
