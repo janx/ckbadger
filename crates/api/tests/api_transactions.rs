@@ -3852,8 +3852,9 @@ async fn awaiting_index_cellbase_names_the_hash_of_the_block_it_pays() {
 
 /// TX-18 / TX-22: one rule each, decided in the API. The fee is paid by the
 /// lock(s) whose inputs exceed what the transaction returns to them (net
-/// outflow, largest first); an output is change when its lock is an input
-/// lock of the same transaction and it carries no type script.
+/// outflow, largest first); an output is change when it carries no type
+/// script and its lock is an input lock whose outputs hold no more than its
+/// inputs (lane E7: the tests after this one).
 #[tokio::test]
 async fn detail_names_the_fee_payer_and_flags_change_outputs() {
     let store = test_store();
@@ -4504,6 +4505,89 @@ async fn change_stays_on_an_owners_own_remainder() {
         "{json}"
     );
     assert_eq!(flags, vec![false, true, false, true], "{json}");
+}
+
+/// Lane E7 fix round (READ-E7 E1, E6) · the boundary: a lock that comes out
+/// exactly even (its cell passes through the transaction whole, as a Godwoken
+/// custodian's or a bridge committee's cell does on mainnet, e.g.
+/// 0x13d43fe1…5c23) keeps "change" on its plain outputs and is not a payer.
+/// That is main's behaviour kept (main marked every plain output of an input
+/// lock) and the rule's words ("no more CKB than it put in"); whether such a
+/// cell should read change is put to the owner. Pinned so that `<=` cannot
+/// become `<` by accident: green on main's rule and on the lane's.
+#[tokio::test]
+async fn a_lock_that_comes_out_exactly_even_keeps_change_and_pays_nothing() {
+    let even = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x6666666666666666666666666666666666666666",
+    );
+    let payer = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x5555555555555555555555555555555555555555",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(100_00000000, even, None), "0x".into()),
+            (change_rule_cell(200_00000000, payer, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(100_00000000, even, None),
+            change_rule_cell(200_00000000 - 1_000, payer, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "1000", "{json}");
+    assert_eq!(payers, vec![(1, "1000".to_string())], "{json}");
+    assert_eq!(flags, vec![true, true], "{json}");
+}
+
+/// Lane E7 fix round (READ-E7 E6) · the committed branch of the detail route
+/// (the pool tests above never reach it): a block written by the indexer's
+/// live path, its transaction read back from the store and the node database.
+/// Three owners each spend one genesis cell of 100,000 CKB: the first pays
+/// 50,000 CKB to the second and the 1 CKB fee (its remainder is change), the
+/// second comes out with 150,000 CKB (it received: not change), the third
+/// passes its cell through whole (exactly even: change, as on main). Red on
+/// main's rule (it marked the second's cell change too).
+#[tokio::test]
+async fn a_committed_transaction_marks_no_change_on_a_lock_that_received() {
+    use crate::api_identity_one_id::{app_over, Written};
+    use crate::api_layout_pins::{plain, Chain, FUND, GENESIS_CELLBASE};
+
+    let mut chain = Chain::default();
+    let genesis = chain.block(0, 0, vec![]);
+    let inputs = (0..3)
+        .map(|index| chain.input(GENESIS_CELLBASE, index))
+        .collect();
+    let transfer = chain.tx(
+        0xe700,
+        inputs,
+        vec![
+            plain(FUND - 50_001, 0x20),
+            plain(FUND + 50_000, 0x21),
+            plain(FUND, 0x22),
+        ],
+    );
+    let hash = transfer.hash.clone();
+    let block = chain.block(1, 0, vec![transfer]);
+    let app = app_over(Written::Live, (chain, vec![genesis, block]), 1).await;
+
+    let (status, json) = get_json(&app.app, &format!("/transactions/{hash}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["blockNumber"], 1, "{json}");
+    assert_eq!(json["fee"], "100000000", "{json}");
+    let payers = json["feePaidBy"].as_array().expect("feePaidBy");
+    assert_eq!(payers.len(), 1, "{json}");
+    assert_eq!(payers[0]["address"], json["inputs"][0]["address"], "{json}");
+    assert_eq!(payers[0]["outflow"], "5000100000000", "{json}");
+    let flags: Vec<bool> = json["outputs"]
+        .as_array()
+        .expect("outputs")
+        .iter()
+        .map(|output| output["isChange"].as_bool().expect("isChange"))
+        .collect();
+    assert_eq!(flags, vec![true, false, true], "{json}");
 }
 
 /// TX-14 / TX-15: a cell dep that supplies the code of an OUTPUT lock (a lock
