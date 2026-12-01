@@ -338,16 +338,13 @@ describe('a step groups plain CKB cells of one owner, as the transaction page do
     const group = sheet(container, 'created').querySelector<HTMLElement>('[data-cell-group]')!;
     expect(within(group).getAllByText('ckb1…7sppedrr')).toHaveLength(1);
     // The group's head as the live page prints it (READ-F6 F2: the fixture is the API's whole
-    // answer since lane F6's fix round). "change" is the API's mark, not this page's: an output
-    // with no type whose lock is among the transaction's inputs is `isChange`
-    // (crates/api/src/routes/transactions.rs, the outputs' flows), which the tile's lock words
-    // carry (`changeMarked`, transaction-cell-tiles.tsx). Here output 1 is ckb1…7sppedrr's payout
-    // out of the commitment cell and output 2 the change of the cell it added for the fee, so the
-    // word over the pair is the owner's to rule (the lead put it to him, READ-F6 F1); this pins the
-    // page as it is today, and a ruling that changes the API's rule changes this line.
-    expect(group.querySelector('[data-tile-row="owner"]')).toHaveTextContent(
-      /^ckb1…7sppedrr\s*change$/
-    );
+    // answer since lane F6's fix round; its two marks here re-recorded in lane E7's fix round).
+    // "change" is the API's mark, not this page's (`isChange`, carried into the tile's lock words
+    // by `changeMarked`, transaction-cell-tiles.tsx). Since lane E7 the API marks no cell of a
+    // lock that comes out with more CKB than it put in: ckb1…7sppedrr put in 499.99999431 CKB
+    // and gets 899.99999545 (its payout out of the commitment cell) and 499.99998619 back, so the
+    // head is the owner alone.
+    expect(group.querySelector('[data-tile-row="owner"]')).toHaveTextContent(/^ckb1…7sppedrr$/);
     expect(group.querySelector('[data-tile-row="content"]')).toHaveTextContent(
       /^CKB\s·\soccupied 61\sB eachspent later$/
     );

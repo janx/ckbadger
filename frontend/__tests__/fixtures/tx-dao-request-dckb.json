@@ -182,7 +182,7 @@
       "address": "ckb1qzl58smqy32hnrq6vxjedcxe2fugvnz497h7yvwqvwel40uh4rltcqtjauat66jruvacv7yede2c6vx5nzpyzuqa6uu2f",
       "status": "consumed",
       "consumedByTx": "0x95e0e9765751795b6b2f984980e75b81532b6089f01dd3c1ef7451ca99ea6c29",
-      "isChange": true,
+      "isChange": false,
       "lockArgsDecoded": null,
       "lockArgsDecodeError": null
     }
