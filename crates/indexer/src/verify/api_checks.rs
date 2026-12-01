@@ -10075,8 +10075,8 @@ mod tests {
             .filter(|c| c.tier() == CheckTier::Sampling)
             .count();
         assert_eq!(fast_count, 10);
-        // 42 here; with the entity-history, DAO-cell and token-cell checks
-        // (their own modules), the 45 of S1-S45.
+        // 42 here; with the entity-history, DAO-cell, consumed-DAO-cell and
+        // token-cell checks (their own modules), the 46 of S1-S46.
         assert_eq!(sampling_count, 42);
     }
 

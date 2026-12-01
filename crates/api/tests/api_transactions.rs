@@ -3852,8 +3852,9 @@ async fn awaiting_index_cellbase_names_the_hash_of_the_block_it_pays() {
 
 /// TX-18 / TX-22: one rule each, decided in the API. The fee is paid by the
 /// lock(s) whose inputs exceed what the transaction returns to them (net
-/// outflow, largest first); an output is change when its lock is an input
-/// lock of the same transaction and it carries no type script.
+/// outflow, largest first); an output is change when it carries no type
+/// script and its lock is an input lock whose outputs hold no more than its
+/// inputs (lane E7: the tests after this one).
 #[tokio::test]
 async fn detail_names_the_fee_payer_and_flags_change_outputs() {
     let store = test_store();
@@ -3927,6 +3928,666 @@ async fn detail_names_the_fee_payer_and_flags_change_outputs() {
         .map(|output| output["isChange"].as_bool().expect("isChange"))
         .collect();
     assert_eq!(flags, vec![false, true, false], "{json}");
+}
+
+// Lane E7 · what "change" means. Change is plain CKB a transaction gives back to
+// a spender that comes out of it with no more CKB than it put in: an output with
+// no type script whose lock is an input lock, where that lock's outputs (typed
+// ones too) hold no more CKB than its inputs. Where they hold more, the lock
+// also received CKB here, and the chain does not say which of its cells (or
+// which part of one) holds what it received: none of them is marked. The fee
+// payer (TX-18) is the same sums' other answer (a lock whose outputs hold less
+// than its inputs) and does not move.
+
+/// A cell of `capacity` shannons under the lock `(code hash, args)` by type,
+/// with the type script `r#type` (or none), as a node's RPC writes it.
+fn change_rule_cell(
+    capacity: u64,
+    lock: (&str, &str),
+    r#type: Option<serde_json::Value>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "capacity": format!("0x{capacity:x}"),
+        "lock": {"code_hash": lock.0, "hash_type": "type", "args": lock.1},
+        "type": r#type,
+    })
+}
+
+/// The Fiber Commitment Lock's code hash (by type), as mainnet runs it.
+const FIBER_COMMITMENT_LOCK: &str =
+    "0x2d45c4d3ed3e942f1945386ee82a5d1b7e4bb16d7fe1ab015421174ab747406c";
+
+/// The detail of a pending transaction that spends every output of one
+/// committed parent (`spent`: each cell with its data, in order; the parent
+/// sits in block 2,000, hash `b1…`) and creates `created` (empty data): its
+/// outputs' change marks, its fee payers as (input index of the payer's first
+/// cell, outflow), and the whole answer. `server` may carry other mounts (the
+/// headers a Nervos DAO withdrawal reads).
+async fn change_marks_and_payers(
+    server: MockServer,
+    spent: Vec<(serde_json::Value, String)>,
+    created: Vec<serde_json::Value>,
+) -> (Vec<bool>, Vec<(usize, String)>, serde_json::Value) {
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let parent = format!("0x{}", "e7".repeat(32));
+    let (cells, data): (Vec<_>, Vec<_>) = spent.into_iter().unzip();
+    let spent_count = cells.len();
+    mount_transaction_rpc(
+        &server,
+        transaction_rpc_response(
+            &parent,
+            &[(&format!("0x{}", "e6".repeat(32)), 0)],
+            cells,
+            data,
+            "committed",
+            Some((2_000, &format!("0x{}", "b1".repeat(32)))),
+        ),
+    )
+    .await;
+    let hash = pending_tx_hash_hex();
+    let inputs: Vec<(&str, u32)> = (0..spent_count)
+        .map(|index| (parent.as_str(), u32::try_from(index).unwrap()))
+        .collect();
+    let created_data = vec!["0x".to_string(); created.len()];
+    mount_transaction_rpc(
+        &server,
+        transaction_rpc_response(&hash, &inputs, created, created_data, "pending", None),
+    )
+    .await;
+    let mut config = test_config(store);
+    config.ckb_rpc_url = server.uri();
+    let app = create_router(config).await;
+    let (status, json) = get_json(&app, &format!("/transactions/{hash}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let flags = json["outputs"]
+        .as_array()
+        .expect("outputs")
+        .iter()
+        .map(|output| output["isChange"].as_bool().expect("isChange"))
+        .collect();
+    let inputs = json["inputs"].as_array().expect("inputs");
+    let payers = json["feePaidBy"]
+        .as_array()
+        .expect("feePaidBy")
+        .iter()
+        .map(|payer| {
+            let first = inputs
+                .iter()
+                .position(|input| input["address"] == payer["address"])
+                .expect("a fee payer is an input's owner");
+            (
+                first,
+                payer["outflow"].as_str().expect("outflow").to_string(),
+            )
+        })
+        .collect();
+    (flags, payers, json)
+}
+
+/// Lane E7 · a Fiber channel's settlement (mainnet 0x648c489a…, channel
+/// 0x3cce5863…): the settling party spends a plain cell of its own for the fee
+/// beside the commitment cell, and gets two plain cells back, its payout out of
+/// the channel (999.99999545 CKB) and the remainder of its fee cell. The party
+/// put in 399.99997543 CKB and its plain cells hold 1,399.99996276: it received
+/// CKB here, and no rule tells which cell is the remainder, so neither says
+/// change. The commitment cell's lock paid the fee, as before.
+#[tokio::test]
+async fn a_fiber_settlement_payout_is_not_change() {
+    let party = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0xa9631ecab784e46aba801e4871c57a092929a6fa",
+    );
+    let other = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x9c636e7c3f711fc3b6784b073eac7777742c3d8f",
+    );
+    let commitment = (
+        FIBER_COMMITMENT_LOCK,
+        "0xac47cad13bef8a2b025abb8726b72bc59d6ffdef06000000000100a00000000000000000",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (
+                change_rule_cell(106_199_999_545, commitment, None),
+                "0x".into(),
+            ),
+            (change_rule_cell(39_999_997_543, party, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(6_199_999_545, other, None),
+            change_rule_cell(99_999_999_545, party, None),
+            change_rule_cell(39_999_996_731, party, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "1267", "{json}");
+    assert_eq!(payers, vec![(0, "106199999545".to_string())], "{json}");
+    assert_eq!(flags, vec![false, false, false], "{json}");
+}
+
+/// Lane E7 · a Fiber settlement into one cell of the party (mainnet
+/// 0x25fd4533…, channel 0x418f83b3…) and a partial settlement that replaces
+/// the commitment cell (0xbb279332…, channel 0x0296c287…): the party's one
+/// plain cell holds its fee cell's remainder and what it took out of the
+/// channel together. More than it put in: not change. The payer is the
+/// commitment cell's lock.
+#[tokio::test]
+async fn a_fiber_payout_merged_with_the_fee_cell_is_not_change() {
+    let party = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0xe2d5f53fcb8fde1a17cc8f81bde5ef9a92bcf7fc",
+    );
+    let commitment = (
+        FIBER_COMMITMENT_LOCK,
+        "0x1f3e0ef7a2f4f57afdd36b941b1daba9aac6960601000000000100a000000000000000065232a1e199cc96188b57f7fc7cb32cb18a8573c101",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (
+                change_rule_cell(9_899_999_544, commitment, None),
+                "0x".into(),
+            ),
+            (change_rule_cell(9_900_000_000, party, None), "0x".into()),
+        ],
+        vec![change_rule_cell(19_799_998_906, party, None)],
+    )
+    .await;
+    assert_eq!(json["fee"], "638", "{json}");
+    assert_eq!(payers, vec![(0, "9899999544".to_string())], "{json}");
+    assert_eq!(flags, vec![false], "{json}");
+
+    let party = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x95f4f4dc17a48d6617596cf8434bf052635fe5d4",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (
+                change_rule_cell(
+                    74_999_999_544,
+                    (
+                        FIBER_COMMITMENT_LOCK,
+                        "0xa630120875e9f25c4b875fb660ad4a69a169040601000000000100a00000000000000001cdf079f6a6dc74cf2c886763bdc528f87126814800",
+                    ),
+                    None,
+                ),
+                "0x".into(),
+            ),
+            (change_rule_cell(14_699_998_132, party, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(
+                49_999_999_544,
+                (
+                    FIBER_COMMITMENT_LOCK,
+                    "0xa630120875e9f25c4b875fb660ad4a69a169040601000000000100a000000000000000012d0ce29778ec0b1b5d22fd7b187715e55bd473d001",
+                ),
+                None,
+            ),
+            change_rule_cell(39_699_997_348, party, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "784", "{json}");
+    assert_eq!(payers, vec![(0, "74999999544".to_string())], "{json}");
+    assert_eq!(flags, vec![false, false], "{json}");
+}
+
+/// Lane E7 · an owner that puts in a cell of its own and is sent more into
+/// the same cell by another (mainnet 0x962b1060…: 29 cells of one lock and one
+/// of the receiver's, all into one cell of the receiver's). The receiver's
+/// cell holds more than it put in: not change. The sender pays the fee.
+#[tokio::test]
+async fn a_cell_that_also_receives_a_payment_is_not_change() {
+    let sender = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x8805eaf629140c223ece7e00000000000000aa01",
+    );
+    let receiver = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x0423def991ca6720065c1300000000000000bb02",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(56_975_641_624, sender, None), "0x".into()),
+            (change_rule_cell(56_975_652_497, sender, None), "0x".into()),
+            (change_rule_cell(9_090_356_811, receiver, None), "0x".into()),
+        ],
+        vec![change_rule_cell(
+            56_975_641_624 + 56_975_652_497 + 9_090_356_811 - 1_000,
+            receiver,
+            None,
+        )],
+    )
+    .await;
+    assert_eq!(json["fee"], "1000", "{json}");
+    assert_eq!(
+        payers,
+        vec![(0, (56_975_641_624u64 + 56_975_652_497).to_string())],
+        "{json}"
+    );
+    assert_eq!(flags, vec![false], "{json}");
+}
+
+/// Lane E7 · a Nervos DAO withdrawal whose compensation lands beside the
+/// principal in one plain cell (mainnet 0x10c32e3c…; the numbers of
+/// `pending_dao_withdrawal_is_served_with_its_exact_fee`: 300 CKB, 15.8 CKB of
+/// compensation, a 0.00001 CKB fee). The cell holds more than the owner put
+/// in: not change. No lock's balance fell, so nobody is named as the payer, as
+/// before. Where the compensation does not cover the fee (an equal accumulated
+/// rate), the cell holds less than the owner put in: change, and the owner
+/// pays the fee.
+#[tokio::test]
+async fn a_nervos_dao_withdrawal_is_change_only_where_it_returns_less_than_went_in() {
+    // 60 bytes of args: the cell occupies 142 CKB, the test vector's figure.
+    let args = format!("0x{}", "44".repeat(60));
+    let owner = (TEST_SECP_LOCK_CODE_HASH, args.as_str());
+    let deposit_block_number: u64 = 1_000;
+    let request_capacity: u64 = 300_00000000;
+    let fee: u64 = 1_000;
+    for (request_ar, compensation, change, payer) in [
+        (11_000u64, 15_80000000u64, false, None),
+        (10_000, 0, true, Some(fee)),
+    ] {
+        let server = MockServer::start().await;
+        mount_header_rpc(
+            &server,
+            deposit_block_number,
+            &format!("0x{}", "b0".repeat(32)),
+            10_000,
+        )
+        .await;
+        mount_header_rpc(
+            &server,
+            2_000,
+            &format!("0x{}", "b1".repeat(32)),
+            request_ar,
+        )
+        .await;
+        let (flags, payers, json) = change_marks_and_payers(
+            server,
+            vec![(
+                change_rule_cell(
+                    request_capacity,
+                    owner,
+                    Some(serde_json::json!({
+                        "code_hash": ckbadger_indexer::parser::dao::DAO_CODE_HASH,
+                        "hash_type": "type",
+                        "args": "0x",
+                    })),
+                ),
+                format!("0x{}", hex::encode(deposit_block_number.to_le_bytes())),
+            )],
+            vec![change_rule_cell(
+                request_capacity + compensation - fee,
+                owner,
+                None,
+            )],
+        )
+        .await;
+        assert_eq!(json["fee"], fee.to_string(), "{json}");
+        assert_eq!(
+            payers,
+            payer
+                .map(|outflow: u64| vec![(0, outflow.to_string())])
+                .unwrap_or_default(),
+            "AR {request_ar}: {json}"
+        );
+        assert_eq!(flags, vec![change], "AR {request_ar}: {json}");
+    }
+}
+
+/// A type script standing in for a token's (xUDT's on mainnet): the rule reads
+/// only whether a cell has a type script.
+fn change_rule_token() -> serde_json::Value {
+    serde_json::json!({
+        "code_hash": format!("0x{}", "99".repeat(32)),
+        "hash_type": "type",
+        "args": "0x",
+    })
+}
+
+/// Lane E7 · a pool whose plain reserve grows by a sliver while its token cell
+/// keeps its capacity (mainnet 0x398d6872…, a UTXOSwap fill: the pool took
+/// 0.00996994 CKB for the tokens it gave). The pool's outputs hold more than it
+/// put in, so its reserve is not change. A rule that set the lock's plain
+/// outputs against ALL its inputs (the token cell's capacity counted as spare)
+/// would call it change: it is what decided the rule over that one. The
+/// batcher's own cell, less the fee, stays change.
+#[tokio::test]
+async fn a_pool_reserve_that_grows_is_not_change() {
+    let user = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x3547c9aa00000000000000000000000000000001",
+    );
+    let receiver = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0xd00c84f000000000000000000000000000000002",
+    );
+    let pool = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x393df33500000000000000000000000000000003",
+    );
+    let batcher = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x42e11d5e294aa6901d30f0d4fb50fb30222b7f54",
+    );
+    let token = change_rule_token;
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(24_300_996_994, user, None), "0x".into()),
+            (
+                change_rule_cell(24_300_000_000, user, Some(token())),
+                "0x".into(),
+            ),
+            (
+                change_rule_cell(305_246_901_634_874, pool, None),
+                "0x".into(),
+            ),
+            (
+                change_rule_cell(15_400_000_000, pool, Some(token())),
+                "0x".into(),
+            ),
+            (change_rule_cell(99_438_421_510, batcher, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(14_800_000_000, receiver, Some(token())),
+            change_rule_cell(14_400_000_000, receiver, Some(token())),
+            change_rule_cell(19_400_000_000, receiver, None),
+            change_rule_cell(305_246_902_631_868, pool, None),
+            change_rule_cell(15_400_000_000, pool, Some(token())),
+            change_rule_cell(99_438_411_180, batcher, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "10330", "{json}");
+    assert_eq!(
+        payers,
+        vec![(0, "48600996994".to_string()), (4, "10330".to_string())],
+        "{json}"
+    );
+    assert_eq!(
+        flags,
+        vec![false, false, false, false, false, true],
+        "{json}"
+    );
+}
+
+/// Lane E7 · a plain cell beside a typed cell given by another: the owner put
+/// in 1,000 CKB and comes out with its plain cell (999.99999 CKB) and the
+/// giver's 142 CKB token cell. Its outputs hold more than it put in, and which
+/// of its cells holds what it was given is no fact of the chain: not change.
+/// (No transaction of the count has this shape; it is the price of the rule
+/// that reads the pool above right.) The giver pays the fee.
+#[tokio::test]
+async fn a_plain_cell_beside_a_cell_given_by_another_is_not_change() {
+    let owner = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x7777777777777777777777777777777777777777",
+    );
+    let giver = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x8888888888888888888888888888888888888888",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(100_000_000_000, owner, None), "0x".into()),
+            (
+                change_rule_cell(142_00000000, giver, Some(change_rule_token())),
+                "0x".into(),
+            ),
+        ],
+        vec![
+            change_rule_cell(142_00000000, owner, Some(change_rule_token())),
+            change_rule_cell(100_000_000_000 - 1_000, owner, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "1000", "{json}");
+    assert_eq!(payers, vec![(1, "14200000000".to_string())], "{json}");
+    assert_eq!(flags, vec![false, false], "{json}");
+}
+
+/// Lane E7 · what stays change, each a shape of the count:
+/// - an owner gathering its own cells (every output its own, less than it put
+///   in);
+/// - two parties opening a Fiber channel (mainnet 0x6c88fa92…, channel
+///   0x01f14367…): each funds the channel's cell and gets its remainder back;
+///   both pay;
+/// - an owner sending a token out of two token cells of its own and getting
+///   their spare capacity back in a plain cell (0xad8cb227…): its plain cell
+///   holds more than its PLAIN inputs, yet the owner put in more than it got
+///   back, so it is change (a rule by plain inputs only would drop it);
+/// - a pool paying CKB out of its reserve (0x36a14913…, a UTXOSwap fill): the
+///   reserve, less what it paid, is the pool's change.
+#[tokio::test]
+async fn change_stays_on_an_owners_own_remainder() {
+    let owner = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x7777777777777777777777777777777777777777",
+    );
+    let (flags, payers, _) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(100_00000000, owner, None), "0x".into()),
+            (change_rule_cell(200_00000000, owner, None), "0x".into()),
+        ],
+        vec![change_rule_cell(300_00000000 - 1_000, owner, None)],
+    )
+    .await;
+    assert_eq!(payers, vec![(0, "1000".to_string())]);
+    assert_eq!(flags, vec![true]);
+
+    let a = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x7f0a30a2da9ee266d6f901daa52605d855c04449",
+    );
+    let b = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0xb2811a989616fdd2c5a676a798c6f9aa64eb6338",
+    );
+    let funding = (
+        "0xe45b1f8f21bff23137035a3ab751d75b36a981deec3e7820194b9c042967f4f1",
+        "0x06ddf5294a4c682731edbfc6d9093d1b057055c6",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(49_999_999_456, a, None), "0x".into()),
+            (change_rule_cell(9_999_982_576, a, None), "0x".into()),
+            (change_rule_cell(25_000_000_006, b, None), "0x".into()),
+            (change_rule_cell(15_300_599_308, b, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(75_000_000_000, funding, None),
+            change_rule_cell(9_999_981_516, a, None),
+            change_rule_cell(15_300_599_016, b, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "814", "{json}");
+    assert_eq!(
+        payers,
+        vec![
+            (0, "50000000516".to_string()),
+            (2, "25000000298".to_string())
+        ],
+        "{json}"
+    );
+    assert_eq!(flags, vec![false, true, true], "{json}");
+
+    let holder = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0xd00c84f000000000000000000000000000000004",
+    );
+    let intent = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x3547c9aa00000000000000000000000000000005",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (
+                change_rule_cell(14_400_000_000, holder, Some(change_rule_token())),
+                "0x".into(),
+            ),
+            (
+                change_rule_cell(14_400_000_000, holder, Some(change_rule_token())),
+                "0x".into(),
+            ),
+        ],
+        vec![
+            change_rule_cell(21_200_000_000, intent, Some(change_rule_token())),
+            change_rule_cell(7_599_995_575, holder, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "4425", "{json}");
+    assert_eq!(payers, vec![(0, "21200004425".to_string())], "{json}");
+    assert_eq!(flags, vec![false, true], "{json}");
+
+    let user = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x3547c9aa00000000000000000000000000000006",
+    );
+    let receiver = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x9b81979300000000000000000000000000000007",
+    );
+    let pool = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x393df33500000000000000000000000000000008",
+    );
+    let batcher = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x42e11d5e294aa6901d30f0d4fb50fb30222b7f54",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (
+                change_rule_cell(21_200_000_000, user, Some(change_rule_token())),
+                "0x".into(),
+            ),
+            (
+                change_rule_cell(46_763_625_593_734, pool, None),
+                "0x".into(),
+            ),
+            (
+                change_rule_cell(15_400_000_000, pool, Some(change_rule_token())),
+                "0x".into(),
+            ),
+            (change_rule_cell(99_981_918_900, batcher, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(553_250_337_795, receiver, None),
+            change_rule_cell(46_231_575_255_939, pool, None),
+            change_rule_cell(15_400_000_000, pool, Some(change_rule_token())),
+            change_rule_cell(99_981_910_930, batcher, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "7970", "{json}");
+    assert_eq!(
+        payers,
+        vec![
+            (1, "532050337795".to_string()),
+            (0, "21200000000".to_string()),
+            (3, "7970".to_string()),
+        ],
+        "{json}"
+    );
+    assert_eq!(flags, vec![false, true, false, true], "{json}");
+}
+
+/// Lane E7 fix round (READ-E7 E1, E6) · the boundary: a lock that comes out
+/// exactly even (its cell passes through the transaction whole, as a Godwoken
+/// custodian's or a bridge committee's cell does on mainnet, e.g.
+/// 0x13d43fe1…5c23) keeps "change" on its plain outputs and is not a payer.
+/// That is main's behaviour kept (main marked every plain output of an input
+/// lock) and the rule's words ("no more CKB than it put in"); whether such a
+/// cell should read change is put to the owner. Pinned so that `<=` cannot
+/// become `<` by accident: green on main's rule and on the lane's.
+#[tokio::test]
+async fn a_lock_that_comes_out_exactly_even_keeps_change_and_pays_nothing() {
+    let even = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x6666666666666666666666666666666666666666",
+    );
+    let payer = (
+        TEST_SECP_LOCK_CODE_HASH,
+        "0x5555555555555555555555555555555555555555",
+    );
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(100_00000000, even, None), "0x".into()),
+            (change_rule_cell(200_00000000, payer, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(100_00000000, even, None),
+            change_rule_cell(200_00000000 - 1_000, payer, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "1000", "{json}");
+    assert_eq!(payers, vec![(1, "1000".to_string())], "{json}");
+    assert_eq!(flags, vec![true, true], "{json}");
+}
+
+/// Lane E7 fix round (READ-E7 E6) · the committed branch of the detail route
+/// (the pool tests above never reach it): a block written by the indexer's
+/// live path, its transaction read back from the store and the node database.
+/// Three owners each spend one genesis cell of 100,000 CKB: the first pays
+/// 50,000 CKB to the second and the 1 CKB fee (its remainder is change), the
+/// second comes out with 150,000 CKB (it received: not change), the third
+/// passes its cell through whole (exactly even: change, as on main). Red on
+/// main's rule (it marked the second's cell change too).
+#[tokio::test]
+async fn a_committed_transaction_marks_no_change_on_a_lock_that_received() {
+    use crate::api_identity_one_id::{app_over, Written};
+    use crate::api_layout_pins::{plain, Chain, FUND, GENESIS_CELLBASE};
+
+    let mut chain = Chain::default();
+    let genesis = chain.block(0, 0, vec![]);
+    let inputs = (0..3)
+        .map(|index| chain.input(GENESIS_CELLBASE, index))
+        .collect();
+    let transfer = chain.tx(
+        0xe700,
+        inputs,
+        vec![
+            plain(FUND - 50_001, 0x20),
+            plain(FUND + 50_000, 0x21),
+            plain(FUND, 0x22),
+        ],
+    );
+    let hash = transfer.hash.clone();
+    let block = chain.block(1, 0, vec![transfer]);
+    let app = app_over(Written::Live, (chain, vec![genesis, block]), 1).await;
+
+    let (status, json) = get_json(&app.app, &format!("/transactions/{hash}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["blockNumber"], 1, "{json}");
+    assert_eq!(json["fee"], "100000000", "{json}");
+    let payers = json["feePaidBy"].as_array().expect("feePaidBy");
+    assert_eq!(payers.len(), 1, "{json}");
+    assert_eq!(payers[0]["address"], json["inputs"][0]["address"], "{json}");
+    assert_eq!(payers[0]["outflow"], "5000100000000", "{json}");
+    let flags: Vec<bool> = json["outputs"]
+        .as_array()
+        .expect("outputs")
+        .iter()
+        .map(|output| output["isChange"].as_bool().expect("isChange"))
+        .collect();
+    assert_eq!(flags, vec![true, false, true], "{json}");
 }
 
 /// TX-14 / TX-15: a cell dep that supplies the code of an OUTPUT lock (a lock

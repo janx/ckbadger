@@ -309,7 +309,7 @@
       "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
       "status": "consumed",
       "consumedByTx": "0xcd690c00dedc8146b09f111da6f113763c344ac593b406af1bdf87f2d7c1e372",
-      "isChange": true,
+      "isChange": false,
       "lockArgsDecoded": {
         "lock": "secp256k1_blake160",
         "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"

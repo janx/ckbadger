@@ -964,7 +964,10 @@ interface TransactionDetail extends Omit<
     lock?: Script;
     type?: Script;
     address?: string;
-    /** F2-tx (R2b-a 40): the output's lock is an input lock and it has no type script. */
+    /**
+     * F2-tx (R2b-a 40, lane E7): the output has no type script and its lock is an input lock whose
+     * outputs hold no more CKB than its inputs; a lock that received CKB here has no change.
+     */
     isChange: boolean;
     /**
      * Round 3 (contracts R-B · R-9): the output's data is the binary of this registry family

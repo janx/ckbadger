@@ -6,6 +6,7 @@
 pub mod api_checks;
 pub mod checks;
 pub mod dao_cells;
+pub mod dao_consumed;
 pub mod entity_history;
 pub mod explorer;
 pub mod manifest;
@@ -177,6 +178,7 @@ fn all_checks() -> Vec<Box<dyn Check>> {
     checks.extend(api_checks::api_checks());
     checks.push(Box::new(entity_history::EntityCapacityHistoryMatchesChain));
     checks.push(Box::new(dao_cells::DaoLiveCellsMatchNode));
+    checks.push(Box::new(dao_consumed::DaoConsumedCellsMatchNode));
     checks.push(Box::new(token_cells::TokenRowsMatchNodeCells));
     checks.extend(explorer::explorer_checks());
     checks
@@ -428,14 +430,15 @@ mod selection_tests {
             .expect("registry should contain such a check")
     }
 
-    /// The numbers every document states: 81 checks, Fast 10, Sampling 45
-    /// (S1-S45: 42 in `api_checks`, and the entity-history, DAO-cell and
-    /// token-cell checks of their own modules), Explorer 26 (X1-X26, the
-    /// checks of `explorer`, whatever each one reads); each name once.
+    /// The numbers every document states: 82 checks, Fast 10, Sampling 46
+    /// (S1-S46: 42 in `api_checks`, and the entity-history, DAO-cell,
+    /// consumed-DAO-cell and token-cell checks of their own modules), Explorer
+    /// 26 (X1-X26, the checks of `explorer`, whatever each one reads); each
+    /// name once.
     #[test]
-    fn the_registry_holds_81_checks_fast_10_sampling_45_explorer_26() {
+    fn the_registry_holds_82_checks_fast_10_sampling_46_explorer_26() {
         let all = all_checks();
-        assert_eq!(all.len(), 81);
+        assert_eq!(all.len(), 82);
         let names: std::collections::HashSet<&str> = all.iter().map(|c| c.name()).collect();
         assert_eq!(names.len(), all.len(), "a check name is registered twice");
 
@@ -450,8 +453,9 @@ mod selection_tests {
                 .count()
         };
         assert_eq!(of_tier(CheckTier::Fast), 10);
-        assert_eq!(of_tier(CheckTier::Sampling), 45);
+        assert_eq!(of_tier(CheckTier::Sampling), 46);
         assert!(names.contains("token_rows_match_node_cells"));
+        assert!(names.contains("dao_consumed_cells_match_node"));
     }
 
     #[test]

@@ -914,7 +914,7 @@
       "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
       "status": "consumed",
       "consumedByTx": "0xe91c7b2eeb5ceed7f1ba22750e927d946f016f1ef6e3b1d940235aa25284f748",
-      "isChange": true,
+      "isChange": false,
       "lockArgsDecoded": {
         "lock": "joyid",
         "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
