@@ -268,6 +268,18 @@ describe('Asset history', () => {
     // F2 objects (OB-C6, visual pass): before any hover, today's week is incomplete, so the
     // reading names the latest complete week instead of "No completed weekly total".
     expect(readout).toHaveTextContent('Latest complete week, from 2024-01-01: 3 transfers');
+    // lane C6's third fix round, L3 (the lead's measure, every asset page at 390 and 360): the words
+    // before the week's facts are their lead-in, as "tapped" is before a reading, not the first
+    // fact: plain words with no box and no hold, so the line breaks after the date's colon as main's
+    // ("Latest complete week, from 2026-11-23: / 0 transfers · peak …"), never inside the lead-in
+    // ("… from / 2026-11-23: 0 transfers ·", the date held to the count by a guessed hold)
+    const week = readout.querySelector('[data-role="readout-week"]')!;
+    const facts = [...week.querySelectorAll('[data-fact]')];
+    expect(facts[0].textContent!.replace(/\u00a0/g, ' ')).toBe('3 transfers ·');
+    expect(facts.some((f) => f.textContent!.includes('2024-01-01:'))).toBe(false);
+    expect(week.textContent!.replace(/\u00a0/g, ' ')).toMatch(
+      /^Latest complete week, from 2024-01-01: 3 transfers · peak/
+    );
     // Lane P (Main.dc.html): the peak is the readout row's last item, not a sentence of its own.
     // re-pinned with readability R4 (lane B7): the reading is labelled facts, the detail pages' dl rows (was one line of facts joined by "·")
     expect(readout.querySelector('[data-role="readout-week"]')).toHaveTextContent(

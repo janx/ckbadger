@@ -5,7 +5,8 @@ import {
   ScriptDeploymentTimeline,
 } from '@/components/hardforks/script-deployment-timeline';
 import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
-import { readingShape } from '@/components/ui/units';
+import { readingShape, unitText } from '@/components/ui/units';
+import type { HardforkTypeIdBinding } from '@/lib/api';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 
 describe('ScriptDeploymentTimeline', () => {
@@ -45,6 +46,29 @@ describe('ScriptDeploymentTimeline', () => {
     expect(room).toEqual(
       roomFor(['a dot reads its script version, its code cell and its block (keyboard: focus it)'])
     );
+  });
+
+  // lane C6's third fix round, L3 (the lead's measure at 390): the reading of a dot bound to a Type ID
+  // the registry does not name for its script. The helper guessed a label and its value in it and
+  // held "ID 0x5ddb4007…1d0eea, one the registry does not name for … Lock ·" whole, from the word
+  // before the hash to the item's end: the line broke "bound to Type / ID 0x5ddb…", where main
+  // breaks after the hash. A string's facts carry no hold the helper guesses (a hold is what a call
+  // site gives, `labelled`): its words break as words do where the item is wider than its line.
+  it('reads a Type ID binding with no hold the helper guessed (L3)', () => {
+    const selected = producer.scriptDeployments[0];
+    const binding: HardforkTypeIdBinding = {
+      typeIdHash: `0x5ddb4007${'0'.repeat(50)}1d0eea`,
+      blockNumber: 7_000_000,
+      timestampMs: Date.UTC(2022, 5, 21, 4),
+      epochNumber: 5_000,
+      txHash: `0x${'5'.repeat(64)}`,
+      txIndex: 1,
+      outputIndex: 0,
+      registeredForFamily: false,
+    };
+    const { container } = render(<p>{unitText(deploymentReading(selected, binding))}</p>);
+    expect(container.textContent).toContain('bound to Type ID 0x5ddb4007…1d0eea, one the registry');
+    expect(container.querySelector('[data-fact-hold]')).toBeNull();
   });
 
   it('shows an explicit empty state when no named deployments exist', () => {

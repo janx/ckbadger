@@ -57,16 +57,17 @@ describe('unitText: a string of facts joined by " · " is drawn as its items', (
       if (node.nodeType === Node.TEXT_NODE) expect(node.textContent).toBe(' ');
   });
 
-  it('holds a value to its label’s last word in a box of its own, the dot with it', () => {
+  // re-pinned (lane C6's third fix round, L3): a string's fact is its words, no hold guessed in it.
+  // The guess ("years 24.31%" held by a box of its own, read from the figure after a label's last
+  // word) helped at no site of the 96 pages and held the wrong words where an item was wider than
+  // its line ("bound to Type / ID 0x5ddb…", "Latest complete week, from / 2026-11-23: …"): a hold
+  // is what a call site gives (`labelled`, a pair), and an item that fits is held by its box
+  it('holds no value the helper guessed: a string fact is its words, held by its box', () => {
     const { container } = render(<p>{unitText(HODL)}</p>);
     const third = container.querySelectorAll('[data-fact]')[2];
-    const held = third.querySelector('[data-fact-hold]')!;
-    expect(drawn(held)).toBe('years 24.31% ·');
-    // the hold is a box: where it alone is wider than its line it breaks inside, last of all
-    expect(held).toHaveClass('inline-block', 'max-w-full');
-    expect(held).not.toHaveClass('whitespace-nowrap');
-    // the label's other words break as words do, where the fact is wider than its line
-    expect(third.firstChild!.textContent).toBe('1 to 3 ');
+    expect(drawn(third)).toBe('1 to 3 years 24.31% ·');
+    expect(third).toHaveClass('inline-block', 'max-w-full');
+    expect(container.querySelector('[data-fact-hold]')).toBeNull();
   });
 
   it('holds no value where a fact is a value alone (a date, a range, a count)', () => {
@@ -403,16 +404,20 @@ describe('factList and labelled: items given as a list', () => {
     expect(drawn(container.querySelector('[data-fact-hold]')!)).toBe('held 1,059,692 CKB');
   });
 
-  it('draws a label and its value given as a pair as a string fact is drawn', () => {
+  // re-pinned (lane C6's third fix round, L3): a pair is a hold given by its caller, a string's
+  // words are not (the same words, the same item, the pair's value held to its label's last word)
+  it('draws a label and its value given as a pair with its value held, a string as its words', () => {
     const { container } = render(
       <>
         <p data-p>{factList(['2026-11-29', { label: '1 to 3 years', value: '24.31%' }])}</p>
         <p data-s>{unitText('2026-11-29 · 1 to 3 years 24.31%')}</p>
       </>
     );
-    expect(container.querySelector('[data-p]')!.innerHTML).toBe(
-      container.querySelector('[data-s]')!.innerHTML
-    );
+    const pair = container.querySelector('[data-p]')!;
+    const string = container.querySelector('[data-s]')!;
+    expect(drawn(pair)).toBe(drawn(string));
+    expect(drawn(pair.querySelector('[data-fact-hold]')!)).toBe('years 24.31%');
+    expect(string.querySelector('[data-fact-hold]')).toBeNull();
   });
 
   it('holds an element value to the last word of a label of words, in a box', () => {
@@ -848,6 +853,45 @@ describe('Facts: a piece keeps its node when a condition changes the run', () =>
     expect(container.querySelector('a')).toBe(node);
     rerender(<p>{factList(['first', link, 'last'])}</p>);
     expect(container.querySelector('a')).toBe(node);
+  });
+
+  // lane C6's third fix round, U8 (READ-C6-FIX2): the two shapes the reader found remounting, a
+  // fragment of items and a string with its mark, each written as `cond ? … : ''`: on this head the
+  // links before and after keep their nodes, on and off (the third shape, an unkeyed list growing at
+  // its front, remounts as any unkeyed React list does: its caller keys it)
+  it.each([
+    [
+      'a fragment of items',
+      (on: boolean) =>
+        on ? (
+          <>
+            <Separator /> b<Separator /> c
+          </>
+        ) : (
+          ''
+        ),
+    ],
+    ['a string with its mark', (on: boolean) => (on ? ' · more' : '')],
+  ] as const)("keeps the links round %s written `on ? … : ''`", (_, middle) => {
+    const Shape = ({ on }: { on: boolean }) => (
+      <p>
+        <Facts>
+          <a href="#a">first</a>
+          {middle(on)}
+          <Separator /> <a href="#z">last</a>
+        </Facts>
+      </p>
+    );
+    const { container, rerender } = render(<Shape on={false} />);
+    const nodes = () => [...container.querySelectorAll('a')].filter((a) => /#[az]$/.test(a.href));
+    const before = nodes();
+    rerender(<Shape on={true} />);
+    expect(nodes()).toEqual(before);
+    expect(nodes()[0]).toBe(before[0]);
+    expect(nodes()[1]).toBe(before[1]);
+    rerender(<Shape on={false} />);
+    expect(nodes()[0]).toBe(before[0]);
+    expect(nodes()[1]).toBe(before[1]);
   });
 });
 

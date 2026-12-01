@@ -492,8 +492,8 @@ function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
  * box wider than its line takes the line and wraps inside at its spaces. The boxes stand apart by a
  * plain space, the line's one break between items, in one inline wrapper (`data-facts`), so a flex
  * or grid parent holds the run as one child, never its items and dots as loose children (S2). A
- * label and its value are held by a box of their own (`data-fact-hold`), which breaks inside only
- * where it alone is wider than the line. An item is drawn with no decoration of its ancestors (an
+ * label and its value given as one (`labelled`, a pair) are held by a box of their own
+ * (`data-fact-hold`), which breaks inside only where it alone is wider than the line. An item is drawn with no decoration of its ancestors (an
  * atomic inline), so the boxes take their parent's (`text-decoration: inherit`, as `CountUnit`).
  * Where a line never wraps and an ellipsis cuts it (`.truncate`), the boxes are inline text
  * (app/globals.css), so the ellipsis cuts inside an item as it cuts text.
@@ -547,21 +547,6 @@ export function readingsByShape(readings: readonly Reading[]): Reading[] {
   return [...byShape.values()];
 }
 
-/**
- * Where a string fact's value begins after its label: the last plain space with a label's last
- * character before it (a letter, a mark of one, a closing bracket, a colon: "years", "Type ID
- * (type)", "Week of 2026-11-09:") and a figure after it (a sign, a block's or an object's `#`, a
- * digit). A fact that is a value alone (a date, a count, a range: "3.70 – 4.37 h") has none.
- */
-const VALUE_SPACE = /(?<=[\p{L}\p{M})\]:]) (?=[+−-]?#?\d)/gu;
-
-/** A string fact as a label's words and its held value, or none where it has no label. */
-function factSplit(text: string): FactPair | null {
-  let at = -1;
-  for (const match of text.matchAll(VALUE_SPACE)) at = match.index ?? -1;
-  return at < 0 ? null : { label: text.slice(0, at), value: text.slice(at + 1) };
-}
-
 /** A label's words and its value, the value held to the label's last word (`data-fact-hold`). */
 function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
   const last = pair.label.lastIndexOf(' ') + 1;
@@ -586,13 +571,15 @@ function itemClosesAfter(item: unknown): boolean {
   return closesAfter(item as ReactNode);
 }
 
-/** One item drawn: a string as a fact (its value held where it has a label), a pair, an element. */
+/**
+ * One item drawn: a string as its words (no hold guessed in it: lane C6's third fix round, L3, a
+ * label and its value guessed from a string's figures held the wrong words where the item was wider
+ * than its line, and helped at no site of the pages), a pair given as one (its value held), an
+ * element.
+ */
 function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
   if (isProse(item)) return drawProse((item.props as { children: ReactNode }).children, close);
-  if (typeof item === 'string') {
-    const pair = factSplit(item);
-    return pair === null ? drawParts(readParts(item), close, emit) : drawPair(pair, close, emit);
-  }
+  if (typeof item === 'string') return drawParts(readParts(item), close, emit);
   if (isPair(item)) return drawPair(item, close, emit);
   return close === undefined ? (item as ReactNode) : closedBy(item as ReactNode, close);
 }
@@ -601,9 +588,8 @@ function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
  * Prose in a run (lane C6's second fix round, T3): a sentence or more of words (a description, a
  * lede, a note), which the call site says is prose, never a length. A run draws it as text, flowing
  * as a paragraph flows: no box round it, no label held to a value in it, nothing in it held; its
- * closing mark held to its last word. A fact's value is what `factSplit` reads; a sentence that
- * names a number is no fact (READ-C6-FIX T3: "block 4,919,802 with no successor, and …" was held
- * as one value, and the lede broke where main's did not).
+ * closing mark held to its last word: a box would move a sentence wider than what is left of its line
+ * to a line of its own (READ-C6-FIX T3: the lede broke where main's did not).
  */
 export function ProseFact({ children }: { children: ReactNode }) {
   return <>{children}</>;

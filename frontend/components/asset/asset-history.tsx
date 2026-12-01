@@ -610,14 +610,21 @@ export function AssetHistory({
       on {unitNode(peak.date)}
     </span>
   );
-  const weekText =
+  const weekCount = (count: number) => formatCount(count, WEEKLY_ONE[weeklyNoun], weeklyNoun);
+  // the week's words: a lead-in naming the week ("Week of <date>:") and its count, the first of the
+  // line's facts; the lead-in is no fact of the run (lane C6's third fix round, L3: as "tapped" before
+  // a reading, plain words, so the line breaks after its colon as main's, never inside it)
+  const weekRead: string | { lead: string; count: string } =
     weeklyUnavailable ??
     (week
-      ? `Week of ${week.weekStart}: ${formatCount(week.count, WEEKLY_ONE[weeklyNoun], weeklyNoun)}`
+      ? { lead: `Week of ${week.weekStart}:`, count: weekCount(week.count) }
       : // F2 objects (OB-C6): before any hover the reading is today, whose week is not
         // complete yet; it names the latest complete week instead of nothing.
         selectedDate === null && weekly.length > 0
-        ? `Latest complete week, from ${weekly[weekly.length - 1].weekStart}: ${formatCount(weekly[weekly.length - 1].count, WEEKLY_ONE[weeklyNoun], weeklyNoun)}`
+        ? {
+            lead: `Latest complete week, from ${weekly[weekly.length - 1].weekStart}:`,
+            count: weekCount(weekly[weekly.length - 1].count),
+          }
         : 'No completed weekly total for this day');
   // The reading in two short lines at the head's precision (polish 2026-11-26, 3.4: it was a grid
   // of seven label and value pairs, its amounts to eight decimals): the day, what its cells held and
@@ -714,8 +721,9 @@ export function AssetHistory({
         ])}
       </div>
       <div data-role="readout-week" className="text-text">
+        {typeof weekRead !== 'string' && <>{unitText(weekRead.lead)} </>}
         {factList([
-          weekText,
+          typeof weekRead === 'string' ? weekRead : weekRead.count,
           ...(peak
             ? [
                 <span key="peak" title="the most CKB its cells held on any complete day">
