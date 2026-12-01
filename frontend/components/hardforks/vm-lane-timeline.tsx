@@ -876,13 +876,13 @@ export function VmLaneTimeline({
                   {dots.map((mark, k) => {
                     // a version's dots light together, on every lane (as before)
                     const active = mark.deployment.versionHash === selected?.deployment.versionHash;
-                    const bound = readout.bind(mark.key);
                     return (
                       <g
                         key={mark.key}
-                        {...bound}
+                        {...readout.bind(mark.key)}
                         onFocus={(event) => {
-                          bound.onFocus();
+                          // the binder's focus, then the row's: a dot under it is moved clear
+                          readout.bind(mark.key).onFocus();
                           keepClear(event.currentTarget);
                         }}
                         data-lane-dot={hashType}

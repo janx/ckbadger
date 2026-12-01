@@ -225,7 +225,6 @@ export function ScriptDeploymentTimeline({
           />
           {placed.map(({ mark, left: x, row }) => {
             const active = mark.versionHash === selected?.versionHash;
-            const bound = readout.bind(mark.versionHash);
             return (
               <span
                 role="listitem"
@@ -237,9 +236,10 @@ export function ScriptDeploymentTimeline({
                   type="button"
                   title={`${mark.versionName} · deployed ${formatUtc8Date(mark.timestampMs)}`}
                   aria-label={`${markName(mark, 'row')}, first code cell at block ${formatBlockNumber(mark.blockNumber)}, ${formatUtc8Date(mark.timestampMs)}`}
-                  {...bound}
+                  {...readout.bind(mark.versionHash)}
                   onFocus={(event) => {
-                    bound.onFocus();
+                    // the binder's focus, then the lane timeline's (a mark under its row moved clear)
+                    readout.bind(mark.versionHash).onFocus();
                     onMarkFocus?.(event.currentTarget);
                   }}
                   className={`focus-visible:outline-jade block h-[7px] w-[7px] -translate-x-1/2 rounded-full border focus-visible:outline ${active ? 'bg-jade border-jade' : 'border-text-bright bg-base-bg hover:bg-jade'}`}
