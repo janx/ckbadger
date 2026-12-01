@@ -2,10 +2,21 @@ use anyhow::{anyhow, bail, Result};
 
 use ckbadger_store::LiveCellSummary;
 
+use crate::parser::dao::DaoParser;
+
+/// The three mutually exclusive classes of a live cell (the stored
+/// `LiveCellSummary`'s `dao`, `typed_non_dao` and `plain`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LiveCellSummaryClass {
-    Dao,
-    TypedNonDao,
+    /// A cell in the Nervos DAO lifecycle: a deposit or a withdrawing cell
+    /// (`summary.dao`), the class the pre-commit invariant holds to the
+    /// lifecycle's status-0/1 records.
+    DaoLifecycle,
+    /// Any other cell with a type script (`summary.typed_non_dao`), a Nervos
+    /// DAO-typed cell outside the lifecycle (`DaoPhase::Unspendable`, lane X7)
+    /// included.
+    TypedOutsideDaoLifecycle,
+    /// A cell without a type script.
     Plain,
 }
 
@@ -16,10 +27,14 @@ pub(crate) struct LiveCellSummaryProjection {
 }
 
 impl LiveCellSummaryProjection {
+    /// `is_dao_type`: the cell's type script runs the Nervos DAO
+    /// (`DaoParser::is_dao_code_hash`). Whether such a cell is in the DAO
+    /// lifecycle is the length half of the one rule
+    /// (`DaoParser::is_lifecycle_len`): every caller holds the data's length.
     pub(crate) fn from_parts(
         has_type_script: bool,
         has_type_code_hash: bool,
-        is_dao: bool,
+        is_dao_type: bool,
         data_size: i32,
         context: CellSummaryContext<'_>,
     ) -> Result<Self> {
@@ -31,7 +46,7 @@ impl LiveCellSummaryProjection {
                 has_type_code_hash,
             );
         }
-        if is_dao && !has_type_script {
+        if is_dao_type && !has_type_script {
             bail!(
                 "live-cell summary DAO classification without a type script: {}",
                 context
@@ -45,12 +60,23 @@ impl LiveCellSummaryProjection {
             );
         }
 
-        let class = if is_dao {
-            LiveCellSummaryClass::Dao
-        } else if has_type_script {
-            LiveCellSummaryClass::TypedNonDao
-        } else {
-            LiveCellSummaryClass::Plain
+        let data_len = usize::try_from(data_size).map_err(|_| {
+            anyhow!(
+                "live-cell summary data size does not fit usize: {} data_size={}",
+                context,
+                data_size,
+            )
+        })?;
+        let class = match (is_dao_type, has_type_script) {
+            // The one rule's length half: 8 bytes are a deposit or a
+            // withdrawing cell; any other length is a cell outside the DAO
+            // lifecycle (`DaoPhase::Unspendable`), a typed cell like any other.
+            (true, _) => match DaoParser::is_lifecycle_len(data_len) {
+                true => LiveCellSummaryClass::DaoLifecycle,
+                false => LiveCellSummaryClass::TypedOutsideDaoLifecycle,
+            },
+            (false, true) => LiveCellSummaryClass::TypedOutsideDaoLifecycle,
+            (false, false) => LiveCellSummaryClass::Plain,
         };
         Ok(Self {
             class,
@@ -140,8 +166,8 @@ impl LiveCellSummaryCounter {
         is_birth: bool,
     ) -> Result<Self> {
         let class_counter = match projection.class {
-            LiveCellSummaryClass::Dao => &mut self.dao,
-            LiveCellSummaryClass::TypedNonDao => &mut self.typed_non_dao,
+            LiveCellSummaryClass::DaoLifecycle => &mut self.dao,
+            LiveCellSummaryClass::TypedOutsideDaoLifecycle => &mut self.typed_non_dao,
             LiveCellSummaryClass::Plain => &mut self.plain,
         };
         *class_counter = update_counter(*class_counter, is_birth, "class", context)?;
@@ -255,6 +281,41 @@ mod tests {
         let error = counter.after_spend(typed, context("spend")).unwrap_err();
         assert!(error.to_string().contains("counter underflow"));
         assert!(error.to_string().contains("block=42"));
+    }
+
+    /// Lane X7: a Nervos DAO-typed cell is in the `dao` class (the DAO
+    /// lifecycle) by the length half of the one rule: 8 bytes alone; a cell
+    /// of 0, 7, 9 or 16 bytes (the lengths a dev chain committed) is a typed
+    /// cell outside the lifecycle, so the class the pre-commit invariant holds
+    /// to the lifecycle's records stays the lifecycle's.
+    #[test]
+    fn a_dao_typed_cell_of_another_length_is_a_typed_cell_outside_the_dao_lifecycle() {
+        let class = |data_size: i32| {
+            LiveCellSummaryProjection::from_parts(true, true, true, data_size, context("birth"))
+                .unwrap()
+                .class
+        };
+        assert_eq!(class(8), LiveCellSummaryClass::DaoLifecycle);
+        for len in [0, 1, 7, 9, 16] {
+            assert_eq!(
+                class(len),
+                LiveCellSummaryClass::TypedOutsideDaoLifecycle,
+                "{len} bytes"
+            );
+        }
+        let counter = [8, 0, 7, 8]
+            .into_iter()
+            .try_fold(LiveCellSummaryCounter::default(), |counter, len| {
+                counter.after_birth(
+                    LiveCellSummaryProjection::from_parts(true, true, true, len, context("birth"))
+                        .unwrap(),
+                    context("birth"),
+                )
+            })
+            .unwrap();
+        let summary = counter.snapshot(42, &[0x42; 32]).unwrap();
+        assert_eq!((summary.dao, summary.typed_non_dao), (2, 2));
+        assert_eq!(summary.data_bearing, 3);
     }
 
     #[test]

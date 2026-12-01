@@ -718,7 +718,7 @@ fn parsed_cell_summary_projection(
 ) -> Result<LiveCellSummaryProjection> {
     let has_type_script = cell.type_script_hash.is_some();
     let has_type_code_hash = cell.type_code_hash.is_some();
-    let is_dao = cell
+    let is_dao_type = cell
         .type_code_hash
         .as_deref()
         .zip(cell.type_hash_type)
@@ -726,7 +726,7 @@ fn parsed_cell_summary_projection(
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
-        is_dao,
+        is_dao_type,
         cell.data_size,
         context,
     )
@@ -742,7 +742,7 @@ fn positioned_cell_summary_projection(
     // code hash.
     let has_type_script = cell.type_hash_type.is_some() && cell.type_args.is_some();
     let has_type_code_hash = cell.type_code_hash.is_some();
-    let is_dao = cell
+    let is_dao_type = cell
         .type_code_hash
         .as_ref()
         .zip(cell.type_hash_type)
@@ -752,7 +752,7 @@ fn positioned_cell_summary_projection(
     LiveCellSummaryProjection::from_parts(
         has_type_script,
         has_type_code_hash,
-        is_dao,
+        is_dao_type,
         cell.data_size,
         context,
     )
@@ -1186,10 +1186,14 @@ fn build_activity_input_views<'a>(
         .collect()
 }
 
-/// Every live DAO cell is exactly one lifecycle entry: a deposit (status 0)
-/// or a withdraw request (status 1). The cell layer counts live DAO-typed
-/// cells in the live-cell summary from created/consumed cells alone; the
-/// lifecycle counts them from `dao_deposits`. Before the batch commits, the
+/// Every live cell in the DAO lifecycle (a Nervos DAO-typed cell of 8 bytes
+/// of data: a deposit or a withdrawing cell) is exactly one lifecycle entry:
+/// a deposit (status 0) or a withdraw request (status 1). The cell layer
+/// counts them in the live-cell summary's `dao` class from created/consumed
+/// cells alone, by the length half of the one rule (a Nervos DAO-typed cell of
+/// another data length, `DaoPhase::Unspendable`, is in no lifecycle and is a
+/// typed cell outside it); the lifecycle counts them from `dao_deposits`.
+/// Before the batch commits, the
 /// post-batch lifecycle count (committed status-0/1 rows plus this batch's
 /// net change) must equal the post-batch summary's DAO class.
 ///
@@ -1207,7 +1211,7 @@ fn ensure_dao_lifecycle_matches_live_dao_cells(
     let lifecycle = i128::from(deposits) + i128::from(requests) + live_dao.live_dao_cell_delta();
     if lifecycle != i128::from(summary.dao) {
         bail!(
-            "DAO lifecycle disagrees with the live DAO cells at block {} (0x{}): status-0/1 entries after this batch={} (committed deposits={}, committed requests={}, batch delta={}), live DAO-typed cells={}; a DAO transition was lost or duplicated — fix the writer, then purge and re-sync from genesis",
+            "DAO lifecycle disagrees with the live DAO cells at block {} (0x{}): status-0/1 entries after this batch={} (committed deposits={}, committed requests={}, batch delta={}), live cells in the DAO lifecycle (deposits and withdrawing cells)={}; a DAO transition was lost or duplicated — fix the writer, then purge and re-sync from genesis",
             summary.tip_block_number,
             hex::encode(summary.tip_block_hash),
             lifecycle,
@@ -9249,7 +9253,10 @@ mod tests {
             let msg = format!("{err:#}");
             assert!(msg.contains("at block 104"), "{msg}");
             assert!(msg.contains("committed requests=1"), "{msg}");
-            assert!(msg.contains("live DAO-typed cells=0"), "{msg}");
+            assert!(
+                msg.contains("live cells in the DAO lifecycle (deposits and withdrawing cells)=0"),
+                "{msg}"
+            );
             assert_eq!(
                 store
                     .get_live_cell_summary()
@@ -9331,17 +9338,10 @@ mod tests {
             assert_eq!(left.len(), right.len(), "{phase}: domain row count differs");
         }
 
-        /// Lane B7 fix round: write block 100 (the funding cellbase), then
-        /// `bad`, which must be refused. Returns the refusal, having checked
-        /// that it wrote nothing it is asked about: every `CF_CELLS` payload,
-        /// the sync tip, and every row of every domain column family but two
-        /// are as block 100 left them. The two are the ones
-        /// `modeled_domain_rows` leaves out whole, because it serves
-        /// comparisons across batch shapes: `sync_meta` (it holds wall-clock
-        /// runtime keys; the sync tip, kept there, is compared on its own) and
-        /// `reorg_undo_log_by_block` (keyed by each batch's pre-images). Those
-        /// two are not compared here.
-        async fn refused_dao_block(bad: BlockResponseWithCycles) -> anyhow::Error {
+        /// Lane X7: write block 100 (the funding cellbase), then `block`,
+        /// whose Nervos DAO output of 7 data bytes (lane B7 refused one) the
+        /// live batch now commits; returns the store at block 101.
+        async fn written_dao_block(block: BlockResponseWithCycles) -> Arc<CkbadgerStore> {
             let _detectors =
                 crate::db::writer::activities::test_detector_override::without_extra_detectors();
             let (store, indexer) = live_dao_fixture_store();
@@ -9351,69 +9351,58 @@ mod tests {
             )
             .await
             .expect("block 100, the funding cellbase");
-            let rows = |store: &CkbadgerStore| {
-                let mut rows = modeled_domain_rows(store);
-                for item in store.iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start) {
-                    let (key, value) = item.expect("iterate cells");
-                    rows.push(("cells", key.to_vec(), value.to_vec()));
-                }
-                rows
-            };
-            let before = rows(&store);
-            let tip_before = store.get_sync_tip().unwrap();
-            let error = write_live_blocks_with_parser_script_deltas(&indexer, vec![bad])
+            write_live_blocks_with_parser_script_deltas(&indexer, vec![block])
                 .await
-                .expect_err("the block with the Nervos DAO cell of 7 data bytes is refused");
-            assert_eq!(store.get_sync_tip().unwrap(), tip_before, "{error:#}");
-            assert!(
-                rows(&store) == before,
-                "the refused block wrote a row: {error:#}"
-            );
-            error
+                .expect("the block with a Nervos DAO cell of 7 data bytes is written");
+            assert_eq!(store.get_sync_tip().unwrap().0, 101);
+            store
         }
 
-        fn assert_names_the_dao_cell_and_fails_fast(error: &anyhow::Error, out_point: &str) {
-            let text = format!("{error:#}");
-            for named in [
-                format!("Nervos DAO cell {out_point}"),
-                "on mainnet".to_string(),
-                "block 101".to_string(),
-                "7 bytes of data".to_string(),
-            ] {
-                assert!(text.contains(&named), "{named} in {text}");
-            }
-            assert_eq!(
-                crate::sync::pipeline::classify_batch_write_failure(error),
-                crate::sync::pipeline::BatchWriteFailurePolicy::FailFastPreCommitInvariant,
-                "{text}"
-            );
+        /// Lane X7: the store a live batch leaves for a Nervos DAO cell of 7
+        /// data bytes (`DaoPhase::Unspendable`) at `out_point`: its payload is
+        /// in `CF_CELLS`; no DAO lifecycle record, request row or deposit
+        /// holds it; the live-cell summary counts it among the typed cells
+        /// outside the DAO lifecycle, so the `dao` class stays the
+        /// lifecycle's (the pre-commit invariant held).
+        fn assert_written_outside_the_dao_lifecycle(
+            store: &CkbadgerStore,
+            out_point: ([u8; 32], i16),
+        ) {
+            let key = ckbadger_store::keys::encode_outpoint(&out_point.0, out_point.1);
+            assert!(store.get_cf(store.cf_cells(), &key).unwrap().is_some());
+            assert!(store
+                .get_cf(store.cf_dao_deposits(), &key)
+                .unwrap()
+                .is_none());
+            assert!(store
+                .get_cf(store.cf_dao_by_withdraw_tx(), &key)
+                .unwrap()
+                .is_none());
+            assert_eq!(store.count_dao_deposits_by_status(0).unwrap(), 0);
+            assert_eq!(store.count_dao_deposits_by_status(1).unwrap(), 0);
+            let summary = store.get_live_cell_summary().unwrap().unwrap();
+            assert_eq!(summary.dao, 0, "no cell in the DAO lifecycle");
+            assert_eq!(summary.typed_non_dao, 1, "the 7-byte Nervos DAO cell");
         }
 
-        /// Lane B7 fix round (READ-B7 B2): a live batch whose transaction
-        /// creates a Nervos DAO cell of 7 data bytes stops before any commit,
-        /// fail fast, naming the cell (the DAO writer reads it first). Main's
-        /// writer took the cell for no DAO cell, and the batch stopped later,
-        /// at the lifecycle-against-live-cells invariant
-        /// (`ensure_dao_lifecycle_matches_live_dao_cells`), naming a block.
+        /// Lane X7 (lane B7 fix round's READ-B7 B2 case, now read): a live
+        /// batch whose transaction creates a Nervos DAO cell of 7 data bytes
+        /// commits, the cell outside the DAO lifecycle. Lane B7 stopped the
+        /// batch before its commit, naming the cell; main before it stopped
+        /// at the lifecycle-against-live-cells invariant, naming the block.
         #[tokio::test]
-        async fn a_live_batch_stops_at_a_dao_output_of_7_bytes_naming_it_and_writes_nothing() {
-            let mut bad = phase_setup_blocks()[1].clone();
-            bad.block.transactions[1].outputs_data[0] = format!("0x{}", "00".repeat(7));
-            let error = refused_dao_block(bad).await;
-            assert_names_the_dao_cell_and_fails_fast(
-                &error,
-                &format!("0x{}:0", hex::encode([0xd1u8; 32])),
-            );
+        async fn a_live_batch_writes_a_dao_output_of_7_bytes_outside_the_dao_lifecycle() {
+            let mut block = phase_setup_blocks()[1].clone();
+            block.block.transactions[1].outputs_data[0] = format!("0x{}", "00".repeat(7));
+            let store = written_dao_block(block).await;
+            assert_written_outside_the_dao_lifecycle(&store, ([0xd1; 32], 0));
         }
 
-        /// Lane B7 fix round (READ-B7 B5): a cellbase's Nervos DAO output of
-        /// 7 data bytes (a dev chain's genesis can issue one) stops the live
-        /// batch the same way: fail fast, no cleanup and retry, naming the
-        /// cell, nothing written. The DAO writer skips cellbases' lifecycle,
-        /// so the activity builder read it first and its refusal was a
-        /// retried failure; main stopped at the lifecycle invariant.
+        /// Lane X7 (READ-B7 B5's case, now read): a cellbase's Nervos DAO
+        /// output of 7 data bytes (a dev chain's genesis can issue one) is
+        /// written the same way: outside the DAO lifecycle, no transition.
         #[tokio::test]
-        async fn a_cellbase_dao_output_of_7_bytes_fails_fast_naming_it_and_writes_nothing() {
+        async fn a_cellbase_dao_output_of_7_bytes_is_written_outside_the_dao_lifecycle() {
             let mut cellbase = cellbase_tx(0xc1, 500_00000000);
             cellbase.outputs.push(CellOutput {
                 capacity: format!("0x{DEPOSIT_CAPACITY:x}"),
@@ -9421,11 +9410,8 @@ mod tests {
                 type_: Some(dao_type_script()),
             });
             cellbase.outputs_data.push(format!("0x{}", "00".repeat(7)));
-            let error = refused_dao_block(block(101, AR_DEPOSIT, vec![cellbase])).await;
-            assert_names_the_dao_cell_and_fails_fast(
-                &error,
-                &format!("0x{}:1", hex::encode([0xc1u8; 32])),
-            );
+            let store = written_dao_block(block(101, AR_DEPOSIT, vec![cellbase])).await;
+            assert_written_outside_the_dao_lifecycle(&store, ([0xc1; 32], 1));
         }
 
         /// The class assertion: one batch over blocks 100-103 (deposit,

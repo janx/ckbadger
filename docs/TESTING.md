@@ -625,9 +625,16 @@ the node), the token's cells and rows again between two `/assets/summary` and tw
 ### DAO Lifecycle vs Live DAO Cells (S31)
 
 `dao_live_cells_match_node` proves the DAO lifecycle cell by cell against the
-node. Every live NervosDAO cell is exactly one lifecycle entry: a deposit
-(status 0, keyed by its own outpoint) or a withdraw request (status 1, keyed
-by the request outpoint). At one anchor block `H` — the tip
+node. Every live Nervos DAO lifecycle cell (a Nervos DAO-typed cell of 8 bytes
+of data, by the one rule `DaoParser::phase`) is exactly one lifecycle entry: a
+deposit (status 0, keyed by its own outpoint) or a withdraw request (status 1,
+keyed by the request outpoint). A live Nervos DAO-typed cell whose data is not
+8 bytes (`DaoPhase::Unspendable`, lane X7) is in no lifecycle: the check reads
+it on the node by the same rule, compares it with no record and no total, and
+counts it in its result ("N live Nervos DAO-typed cells outside the DAO
+lifecycle"); it is neither a missing deposit nor a finding. One that the
+node's history says was consumed is an error (the DAO script cannot spend it).
+At one anchor block `H` — the tip
 `/dao/statistics` reports — it requires, with zero tolerance:
 
 | Compared                                       | Against the node's live DAO cells at `H`                                                              |
@@ -635,7 +642,7 @@ by the request outpoint). At one anchor block `H` — the tip
 | the lifecycle's live cells (`/dao/deposits`)   | the same outpoints, each with the same kind and capacity (and, for a request, the same deposit block) |
 | `/dao/statistics` `activeDeposits`             | deposits + withdraw requests                                                                          |
 | `totalDeposited` / `pendingWithdrawalCapacity` | Σ capacity of the deposits / of the withdraw requests                                                 |
-| `/cells/live-summary` `classes.dao`            | the live DAO-cell count at the summary's own tip                                                      |
+| `/cells/live-summary` `classes.dao`            | the live DAO lifecycle-cell count at the summary's own tip                                            |
 
 Both sides are pinned to `H` exactly rather than raced. The unfiltered
 `/dao/deposits` listing is ordered by deposit block, which a status change
@@ -690,7 +697,9 @@ requests withdrawing 450 deposits, the largest 62, and one completion that makes
 3 indices it spends), so they are held every run rather than met by chance, up to 512 withdrawals
 (the result line says how many of how many indices). The node's side is its transactions
 (`get_transaction`): the request transaction's block and its input at the request's index (the deposit), each cell's data
-read by the one rule (`DaoParser::phase_at`), the deposit's block and lock, the completion's
+read by the one rule (`DaoParser::phase`; a drawn cell of another data length is an error: the
+draw takes cells at a deposit input's index, which the chain never makes one of), the deposit's
+block and lock, the completion's
 transaction and block. The API's side, per withdrawal: the cell page of both cells (status, deposit
 block, request block, withdraw block of the record each resolves to); the deposit's own row through
 its lock's listing (`/dao/deposits/{lock}`, one row, after a cursor just before the row's

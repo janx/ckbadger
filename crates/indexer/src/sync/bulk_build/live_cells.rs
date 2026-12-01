@@ -554,11 +554,23 @@ mod tests {
             .insert_created(typed_outpoint, typed, None, None)
             .unwrap();
 
+        // A Nervos DAO lifecycle cell: 8 bytes of data (a deposit's or a
+        // withdrawing cell's, lane X7: the class is the DAO lifecycle's).
         let mut dao = typed;
         dao.semantic_tag = CellSemanticTag::Dao;
-        dao.data_size = 0;
+        dao.data_size = 8;
         let dao_outpoint = OutPointKey::new([0x22; 32], 0);
         owner.insert_created(dao_outpoint, dao, None, None).unwrap();
+
+        // Lane X7: a Nervos DAO-typed cell of 0 data bytes is in no DAO
+        // lifecycle: a typed cell outside it.
+        let mut unspendable = typed;
+        unspendable.semantic_tag = CellSemanticTag::Dao;
+        unspendable.data_size = 0;
+        let unspendable_outpoint = OutPointKey::new([0x24; 32], 32);
+        owner
+            .insert_created(unspendable_outpoint, unspendable, None, None)
+            .unwrap();
 
         let plain_outpoint = OutPointKey::new([0x23; 32], 0);
         owner
@@ -566,19 +578,19 @@ mod tests {
             .unwrap();
 
         let summary = owner.summary(14_000_000, &[0x42; 32]).unwrap();
-        assert_eq!(summary.live_cells().unwrap(), 3);
+        assert_eq!(summary.live_cells().unwrap(), 4);
         assert_eq!(summary.dao, 1);
-        assert_eq!(summary.typed_non_dao, 1);
+        assert_eq!(summary.typed_non_dao, 2);
         assert_eq!(summary.plain, 1);
-        assert_eq!(summary.data_bearing, 1);
+        assert_eq!(summary.data_bearing, 2);
 
         owner
             .consume(&typed_outpoint, &sample_consume_ctx())
             .unwrap();
         let after_spend = owner.summary(14_000_001, &[0x43; 32]).unwrap();
-        assert_eq!(after_spend.live_cells().unwrap(), 2);
-        assert_eq!(after_spend.typed_non_dao, 0);
-        assert_eq!(after_spend.data_bearing, 0);
+        assert_eq!(after_spend.live_cells().unwrap(), 3);
+        assert_eq!(after_spend.typed_non_dao, 1);
+        assert_eq!(after_spend.data_bearing, 1);
         assert!(std::mem::size_of::<LiveCellSlot>() <= 120);
     }
 

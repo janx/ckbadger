@@ -122,8 +122,11 @@ pub struct ResolvedCell {
     pub dao_compensation: Option<i64>,
     /// A Nervos DAO cell's phase, read once here from its data by the
     /// indexer's one rule (`DaoParser::phase`); `None` for every cell of
-    /// another type. A Nervos DAO cell whose data is not 8 bytes is no cell
-    /// here: [`Self::new`] refuses it.
+    /// another type. A Nervos DAO cell whose data is not 8 bytes is read as
+    /// one in no DAO lifecycle (`DaoPhase::Unspendable`, lane X7): no
+    /// withdrawal request, no DAO action. A pending transaction that creates
+    /// one is listed; one that spends one is refused
+    /// ([`resolve_previous_outputs`]).
     pub dao_phase: Option<DaoPhase>,
 }
 
@@ -201,16 +204,7 @@ impl ResolvedCell {
                 .is_some_and(|(code_hash, hash_type)| {
                     DaoParser::is_dao_code_hash(network, code_hash, hash_type)
                 });
-        // The node's datum: a refusal says such a cell can be valid on chain.
-        let dao_phase = is_dao
-            .then(|| DaoParser::phase(&data))
-            .transpose()
-            .map_err(|refused| {
-                format!(
-                    "{refused}; {}",
-                    ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_ON_CHAIN
-                )
-            })?;
+        let dao_phase = is_dao.then(|| DaoParser::phase(&data));
 
         Ok(Self {
             capacity,
@@ -513,6 +507,23 @@ pub async fn resolve_previous_outputs(
         }
     }
 
+    // A spent cell in no DAO lifecycle (lane X7): the DAO script refuses a
+    // DAO input whose data is not 8 bytes, so no node's pool holds a
+    // transaction that spends one.
+    for ((parent_hash, index), cell) in &resolved {
+        match cell.dao_phase {
+            None | Some(DaoPhase::Deposit) | Some(DaoPhase::Withdrawing { .. }) => {}
+            Some(DaoPhase::Unspendable { data_len }) => {
+                return Err(format!(
+                    "previous transaction 0x{}, output {index}: a Nervos DAO-typed cell of \
+                     {data_len} bytes of data, in no DAO lifecycle, is spent: the Nervos DAO \
+                     script refuses such an input",
+                    hex::encode(parent_hash)
+                ))
+            }
+        }
+    }
+
     price_dao_withdrawals(source, &mut resolved, &request_blocks).await?;
     Ok(resolved)
 }
@@ -706,8 +717,7 @@ pub fn resolve_pool_tx(
             let index = u32::try_from(position)
                 .map_err(|_| format!("transaction {} has more than u32::MAX outputs", tx.hash))?;
             // The transaction's own output, named (READ-B7 B6): a refusal of its
-            // cell (a Nervos DAO cell of another data length, among others) says
-            // which output.
+            // cell says which output.
             output_cell(tx, index, network).map_err(|e| format!("output {index}: {e}"))
         })
         .collect::<Result<Vec<_>, String>>()?;

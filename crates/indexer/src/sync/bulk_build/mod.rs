@@ -5142,7 +5142,14 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                                 input.outpoint.index
                             );
                         }
-                        _ => (false, None),
+                        (None | Some(facts::DaoCellState::Deposit), _) => (false, None),
+                        // A cell in no DAO lifecycle cannot be spent (the DAO
+                        // script refuses a DAO input whose data is not 8 bytes).
+                        (Some(facts::DaoCellState::Unspendable { data_len }), _) => bail!(
+                            "a Nervos DAO cell of {data_len} bytes of data is spent while building bulk DAO activity input: it is in no DAO lifecycle, and the Nervos DAO script refuses such an input: outpoint=0x{}:{}",
+                            hex::encode(input.outpoint.tx_hash),
+                            input.outpoint.index
+                        ),
                     };
                     Ok(crate::db::writer::activities::InputCellView {
                         previous_tx_hash: &input.outpoint.tx_hash,
@@ -6294,7 +6301,19 @@ fn resolved_tx_fee(tx: &facts::TxFacts, resolved_tx: &facts::ResolvedTxFacts<'_>
                         input.outpoint.index
                     ));
                 }
-                _ => 0i64,
+                (None | Some(facts::DaoCellState::Deposit), _) => 0i64,
+                // A cell in no DAO lifecycle cannot be spent (the DAO script
+                // refuses a DAO input whose data is not 8 bytes).
+                (Some(facts::DaoCellState::Unspendable { data_len }), _) => {
+                    return Err(anyhow!(
+                        "bulk build: a Nervos DAO cell of {data_len} bytes of data is spent while materializing tx index: it is in no DAO lifecycle, and the Nervos DAO script refuses such an input: tx=0x{} block={} tx_index={} outpoint=0x{}:{}",
+                        hex::encode(tx.hash),
+                        tx.block_number,
+                        tx.tx_index,
+                        hex::encode(input.outpoint.tx_hash),
+                        input.outpoint.index
+                    ));
+                }
             };
             acc.checked_add(compensation).ok_or_else(|| {
                 anyhow!(

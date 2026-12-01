@@ -57,9 +57,12 @@ async fn served() -> Served {
     let blocks: Vec<BlockResponseWithCycles> = recorded_chain(RECORDED_CHAIN).unwrap();
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
+    // The API reads the stores through the handles the indexer wrote with: the indexer's
+    // background work may still hold RocksDB's lock when it is dropped, so the directories are
+    // not opened twice in one process.
+    let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
+    let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
     {
-        let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
-        let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
         domain
             .set_genesis_baseline(
                 &ckbadger_indexer::genesis_baseline::derive_genesis_baseline(
@@ -85,8 +88,6 @@ async fn served() -> Served {
                 .unwrap_or_else(|e| panic!("the live path stopped at block {first}: {e:#}"));
         }
     }
-    let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
-    let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
     let seeded = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
     let node = MockServer::start().await;
     Mock::given(method("POST"))
@@ -130,7 +131,7 @@ async fn served() -> Served {
 
 impl Served {
     async fn get(&self, path: &str) -> serde_json::Value {
-        let (status, json) = get_json(&self.app, &format!("/api/v1{path}")).await;
+        let (status, json) = get_json(&self.app, path).await;
         assert_eq!(status, StatusCode::OK, "{path}: {json}");
         json
     }

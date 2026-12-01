@@ -393,6 +393,19 @@ impl BulkReducer for DaoOwner {
             let Some(input_view) = DaoCellView::from_input(input, ctx, tx)? else {
                 continue;
             };
+            match input_view.state {
+                DaoCellState::Deposit | DaoCellState::WithdrawRequest { .. } => {}
+                // A cell in no DAO lifecycle (`DaoPhase::Unspendable`) cannot
+                // be spent: the DAO script refuses a DAO input whose data is
+                // not 8 bytes.
+                DaoCellState::Unspendable { data_len } => bail!(
+                    "a Nervos DAO cell of {data_len} bytes of data is spent: it is in no DAO lifecycle, and the Nervos DAO script refuses such an input, so no valid chain spends it: block={}, tx=0x{}, tx_index={}, outpoint={}",
+                    tx.block_number,
+                    hex::encode(tx.tx_hash),
+                    tx.tx_index,
+                    format_outpoint(&input_view.outpoint)
+                ),
+            }
 
             let origin_outpoint = if self.deposits.contains_key(&input_view.outpoint) {
                 if matches!(
@@ -693,8 +706,12 @@ impl BulkReducer for DaoOwner {
         }
 
         for output in dao_outputs.into_iter().flatten() {
-            if !matches!(output.state, DaoCellState::Deposit) {
-                continue;
+            match output.state {
+                DaoCellState::Deposit => {}
+                // A withdrawing cell is recorded with the deposit it withdraws
+                // (the inputs above); a cell in no DAO lifecycle
+                // (`DaoPhase::Unspendable`) starts none.
+                DaoCellState::WithdrawRequest { .. } | DaoCellState::Unspendable { .. } => continue,
             }
 
             let existing = self.deposits.insert(

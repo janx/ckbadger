@@ -858,8 +858,9 @@ fn maybe_parse_mnft_decode(
 }
 
 /// The data decode of a Nervos DAO cell; `None` for a cell of another type.
-/// A Nervos DAO cell whose data is not 8 bytes is refused (the route names its
-/// out point), never decoded as no DAO cell.
+/// The indexer's one rule (`DaoParser::phase`) decides it: a deposit, a
+/// withdraw request, or a cell in no DAO lifecycle (`dao_unspendable_cell`,
+/// data of any other length, lane X7).
 fn maybe_parse_dao_decode(
     network: ckbadger_indexer::parser::registry::Network,
     info: &ckbadger_store::PositionedCellInfo,
@@ -873,10 +874,8 @@ fn maybe_parse_dao_decode(
     if !is_dao_type_code_hash(network, type_code_hash, type_hash_type) {
         return Ok(None);
     }
-    // The indexer's one rule (`DaoParser::phase`): 8 zero bytes are a
-    // deposit, any other 8 bytes a withdraw request naming its deposit's
-    // block. The data is ONE field either way, so it is one segment: the
-    // deposit block number, which a deposit cell holds as 0.
+    // A deposit's and a withdraw request's data is ONE field, so it is one
+    // segment: the deposit block number, which a deposit cell holds as 0.
     use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
     let deposit_block_number = |meaning: &str, human_value: String| CellDataSegment {
         label: "deposit_block_number".to_string(),
@@ -885,16 +884,7 @@ fn maybe_parse_dao_decode(
         meaning: meaning.to_string(),
         human_value,
     };
-    // The page shows a cell this indexer stored, so another length is a
-    // broken store, not a cell of the chain (READ-B7 R2).
-    let phase = DaoParser::phase(data).map_err(|refused| {
-        anyhow::anyhow!(
-            "Nervos DAO cell on {network}, created in block {}: {refused}; {}",
-            info.created_at_block,
-            ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_STORED
-        )
-    })?;
-    Ok(Some(match phase {
+    Ok(Some(match DaoParser::phase(data) {
         DaoPhase::Deposit => CellDeterministicDecode {
             kind: "dao_deposit_cell".to_string(),
             summary: "DAO deposit cell detected (8-byte zero data)".to_string(),
@@ -912,6 +902,38 @@ fn maybe_parse_dao_decode(
                 "The block of the deposit this request withdraws (u64 LE)",
                 block.to_string(),
             )],
+        },
+        DaoPhase::Unspendable { data_len } => CellDeterministicDecode {
+            kind: "dao_unspendable_cell".to_string(),
+            summary: format!(
+                "Nervos DAO type, neither a deposit nor a withdrawal request: {data_len} bytes of \
+                 data, where a deposit and a withdrawing cell hold 8 (RFC 0023); the Nervos DAO \
+                 script will not spend it"
+            ),
+            segments: if data_len == 0 {
+                Vec::new()
+            } else {
+                let end = i32::try_from(data_len).map_err(|_| {
+                    anyhow::anyhow!(
+                        "Nervos DAO cell on {network}, created in block {}: {data_len} bytes of \
+                         data exceed a segment's range",
+                        info.created_at_block
+                    )
+                })?;
+                vec![CellDataSegment {
+                    label: "data".to_string(),
+                    start: 0,
+                    end,
+                    meaning: "Not the 8 bytes of a deposit or a withdrawing cell: the cell is in \
+                              no Nervos DAO lifecycle"
+                        .to_string(),
+                    human_value: if data.iter().all(|byte| *byte == 0) {
+                        format!("{data_len} zero bytes")
+                    } else {
+                        format!("{data_len} bytes")
+                    },
+                }]
+            },
         },
     }))
 }
@@ -1729,7 +1751,7 @@ fn analyze_cell_data(
         // a cell the read cannot read gets none of them.
         _ => match maybe_parse_dotbit_decode(network, info, data) {
             Some(decode) => Some(decode),
-            // A Nervos DAO cell's decode, or its refusal (`?`).
+            // A Nervos DAO cell's decode (`?`: a datum past a segment's range).
             None => maybe_parse_dao_decode(network, info, data)?
                 .or_else(|| maybe_parse_udt_decode(network, info, data))
                 .or_else(|| {
@@ -1794,8 +1816,13 @@ pub struct LiveCellSummaryTipResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveCellSummaryClassesResponse {
+    /// The live cells in the Nervos DAO lifecycle: deposits and withdrawing
+    /// cells.
     pub dao: u64,
+    /// Every other live cell with a type script, a Nervos DAO-typed cell whose
+    /// data is not 8 bytes (in no DAO lifecycle, lane X7) included.
     pub typed_non_dao: u64,
+    /// The live cells without a type script.
     pub plain: u64,
 }
 
@@ -3728,6 +3755,10 @@ fn lookup_code_cell_scripts(
     }
 }
 
+/// The cell's DAO lifecycle (`daoInfo`), from its record. A cell in no DAO
+/// lifecycle has none: a cell of another type, and a Nervos DAO-typed cell
+/// whose data is not 8 bytes (`DaoPhase::Unspendable`, lane X7), which no
+/// writer records; its data decode (`dao_unspendable_cell`) says what it is.
 fn lookup_dao_info(
     state: &AppState,
     tx_hash: &[u8],
@@ -6035,13 +6066,14 @@ mod tests {
         assert_eq!(labels, [("deposit_block_number", 0, 8, "20888889")]);
     }
 
-    /// Lane B7: the cell page's data decode reads a Nervos DAO cell's phase by
-    /// the indexer's one rule (`DaoParser::phase`); data of a length other
-    /// than 8 under the DAO's type is refused (naming the network, the block
-    /// that created the cell and the length; the route adds the out point),
-    /// never decoded as no DAO cell. Its copy of the rule answered no decode.
+    /// Lane X7 (after lane B7's one rule): the cell page's data decode reads a
+    /// Nervos DAO cell's phase by the indexer's one rule (`DaoParser::phase`);
+    /// data of a length other than 8 under the DAO's type (0, 7, 9, 16 zero
+    /// bytes, the lengths a dev chain committed, and 7 non-zero bytes) is a
+    /// cell in no DAO lifecycle, `dao_unspendable_cell`: one `data` segment
+    /// over its bytes, none for 0 bytes. Lane B7 refused it as a broken store.
     #[test]
-    fn test_analyze_cell_data_refuses_a_dao_cell_of_7_or_9_bytes() {
+    fn test_analyze_cell_data_reads_a_dao_cell_of_another_length_as_unspendable() {
         let info = positioned(LiveCellInfo {
             type_code_hash: Some(
                 hex::decode(DAO_CODE_HASH.trim_start_matches("0x"))
@@ -6051,22 +6083,38 @@ mod tests {
             ),
             ..make_payload()
         });
-        for len in [7usize, 9] {
-            let err = format!(
-                "{:#}",
-                analyze(&info, &vec![0u8; len])
-                    .expect_err("a Nervos DAO cell of other than 8 data bytes is refused")
+        for (data, words) in [
+            (vec![0u8; 0], None),
+            (vec![0u8; 7], Some("7 zero bytes")),
+            (vec![0u8; 9], Some("9 zero bytes")),
+            (vec![0u8; 16], Some("16 zero bytes")),
+            (vec![0x11u8; 7], Some("7 bytes")),
+        ] {
+            let analysis = analyze(&info, &data).expect("cell data analysis");
+            let decode = analysis.deterministic.expect("a Nervos DAO cell's decode");
+            assert_eq!(decode.kind, "dao_unspendable_cell", "{} bytes", data.len());
+            assert!(
+                decode
+                    .summary
+                    .contains(&format!("{} bytes of data", data.len())),
+                "{}",
+                decode.summary
             );
-            for named in [
-                "mainnet".to_string(),
-                "block 100".to_string(),
-                format!("{len} bytes"),
-                "which this indexer never writes".to_string(),
-                "the store is broken".to_string(),
-            ] {
-                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            assert!(analysis.heuristic_guesses.is_empty());
+            match words {
+                None => assert!(decode.segments.is_empty()),
+                Some(words) => {
+                    let segments: Vec<_> = decode
+                        .segments
+                        .iter()
+                        .map(|s| (s.label.as_str(), s.start, s.end, s.human_value.as_str()))
+                        .collect();
+                    assert_eq!(
+                        segments,
+                        [("data", 0, i32::try_from(data.len()).unwrap(), words)]
+                    );
+                }
             }
-            assert!(!err.contains("valid on chain"), "{err}");
         }
     }
 
@@ -6235,18 +6283,11 @@ mod tests {
             .any(|g| g.kind == "numeric_pattern" && g.human_value.as_deref() == Some("0")));
     }
 
-    /// Lane B7: a short payload under the Nervos DAO's type is refused by the
-    /// one rule (`DaoParser::phase`), naming the network, the block and the
-    /// length; it was answered with no decode and a "script_hint" guess
-    /// ("observed length=4 bytes"), the skip the one rule removes. Such a
-    /// cell with all-zero data can be valid on chain, by the DAO script's
-    /// source and the node's rule (read, not executed; see
-    /// `DaoDataLengthError`), but no store this indexer writes can hold one:
-    /// both sync paths stop at it first. So the page, which shows a stored
-    /// cell, refuses it as a broken store. A count of every DAO-typed cell on
-    /// mainnet found none, to block 21,151,835.
+    /// Lane X7: a short payload under the Nervos DAO's type is the one rule's
+    /// third reading (`dao_unspendable_cell`), not a "script_hint" guess
+    /// ("observed length=4 bytes", before lane B7) and not a refusal (lane B7).
     #[test]
-    fn test_analyze_cell_data_refuses_a_short_dao_payload() {
+    fn test_analyze_cell_data_reads_a_short_dao_payload_as_unspendable() {
         let info = LiveCellInfo {
             type_code_hash: Some(
                 hex::decode(DAO_CODE_HASH.trim_start_matches("0x"))
@@ -6257,15 +6298,12 @@ mod tests {
             ..make_payload()
         };
         let info = positioned(info);
-        let data = vec![0u8; 4];
-
-        let err = format!(
-            "{:#}",
-            analyze(&info, &data).expect_err("a Nervos DAO cell of 4 data bytes is refused")
+        let analysis = analyze(&info, &[0u8; 4]).expect("cell data analysis");
+        assert_eq!(
+            analysis.deterministic.expect("a decode").kind,
+            "dao_unspendable_cell"
         );
-        for named in ["mainnet", "block 100", "4 bytes"] {
-            assert!(err.contains(named), "{named} in {err}");
-        }
+        assert!(analysis.heuristic_guesses.is_empty());
     }
 
     #[test]

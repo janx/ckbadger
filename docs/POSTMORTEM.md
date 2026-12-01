@@ -4121,6 +4121,50 @@ rejection tests for an output that is not the paired request.
 
 ---
 
+### DAO-034: A chain-valid Nervos DAO cell of another data length stopped the indexer
+
+**Date**: 2026-12-02 (lane X7)
+
+**Symptom**: Latent on mainnet (no such cell there, to block 21,155,237), measured on a CKB dev
+chain: one valid transaction stops every instance. On the recorded chain the bulk build stopped at
+its facts builder, the live path at its DAO lifecycle, each at block 49: "Nervos DAO cell
+0x1773fba5…7023:32 on mainnet, created in block 49, holds 0 bytes of data; this indexer reads only
+8-byte Nervos DAO data …". The tx-pool mirror refused the pending transaction that creates one (an
+entry error), and the holdings route and the cell page refused a stored one as a broken store.
+
+**Root Cause**: The one rule (`DaoParser::phase`, lane B7) read a Nervos DAO-typed cell as a
+deposit or a withdrawing cell and refused every other data length, on the premise that the chain
+holds none. The deployed DAO script (`dao.c` v0.5.4) marks the outputs it has checked in a 64-bit
+mask with a 32-bit shift, so a DAO output 32 places from a deposit being withdrawn is never
+data-checked, and the node's own output-data rule admits all-zero data of any length. Executed on
+a dev chain (`ckb 0.210.0`): the node accepted and committed such cells of 0, 1, 7, 9 and 16 zero
+bytes, and refused a spend of one (`-4`: the script refuses a DAO input whose data is not 8 bytes).
+
+**Fix**: A third reading in the one rule, by the data's length alone: `DaoPhase::Unspendable {
+data_len }` for any length but 8, whatever its bytes. Every site handles it on purpose: no DAO
+record or transition (live writer, bulk owner), no DAO action (activity builder), no DAO delta or
+total; the live-cell summary's `dao` class is the cells in the DAO lifecycle and such a cell is a
+typed cell outside it (no stored value changes for a chain without one); verify reads it and
+reports it; the API serves `daoPhase` `unspendable`, the cell decode `dao_unspendable_cell`, a
+`script` holding; the mirror lists the transaction. A DAO input of another length is refused,
+naming it (the chain cannot spend one).
+
+**Tests**: from blocks 0 to 111 recorded from the dev chain (`tests/fixtures/x7_dev_chain_0_111.bin`):
+live sync, the bulk build and the three-way comparison, a rollback of the creating block, a
+restart, the API's answers, verify S31 / S46 against a node of the same blocks, the pool mirror.
+
+**Re-sync required**: No. No key, layout or stored value changes for a chain without such a cell
+(lane B7's three-way dump, byte-equal); a store that holds one could not exist before (both paths
+stopped).
+
+**Files**: `crates/indexer/src/parser/dao.rs`, `crates/indexer/src/sync/live_cell_summary.rs`,
+`crates/indexer/src/db/writer/{dao,activities}.rs`, `crates/indexer/src/sync/dao_helpers.rs`,
+`crates/indexer/src/sync/bulk_build/{binary_facts,facts,owners/dao,mod}.rs`,
+`crates/indexer/src/verify/{dao_cells,dao_consumed}.rs`, `crates/api/src/routes/{cells,
+transactions,address_holdings}.rs`, `crates/api/src/pool/resolve.rs`
+
+---
+
 ### STATS-016: Daily work was rounded before storage and not reversed on rollback
 
 **Date**: 2026-10-25

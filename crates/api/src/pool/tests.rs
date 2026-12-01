@@ -2328,11 +2328,12 @@ async fn test_withdrawal_from_an_uncommitted_request_is_an_entry_error() {
     assert!(!snapshot.records.contains_key(&[0x01; 32]));
 }
 
-/// Lane B7: the mirror reads a Nervos DAO cell's phase by the indexer's one
-/// rule (`DaoParser::phase`). A spent Nervos DAO cell whose data is not 8
-/// bytes is an entry error naming its out point and length; the mirror's copy
-/// of the rule took it for no withdrawal request and interpreted the
-/// transaction as if the cell were an ordinary one.
+/// Lane X7 (lane B7's case): the mirror reads a Nervos DAO cell's phase by the
+/// indexer's one rule (`DaoParser::phase`). A spent Nervos DAO cell whose data
+/// is not 8 bytes is in no DAO lifecycle, and the DAO script refuses to spend
+/// one, so no node's pool holds such a transaction: an entry error naming the
+/// out point and the length (lane B7 refused the cell by its length; the
+/// mirror's copy of the rule before it took the cell for an ordinary one).
 #[tokio::test]
 async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
     use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
@@ -2390,18 +2391,15 @@ async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
     }
 }
 
-/// Lane B7 fix round (READ-B7 B6): a PENDING transaction that creates a
-/// Nervos DAO cell of 7 zero bytes (it can be valid on chain, by the script's
-/// source and the node's rule, read and not executed: the deployed DAO script
-/// does not data-check a DAO output 32 places from a deposit being withdrawn,
-/// and the node's own rule admits all-zero data of any length). Main's mirror
-/// listed it as an ordinary pending transaction (its builder skipped the
-/// output); the one rule refuses the cell when the mirror reads it, and the
-/// entry error names the transaction's output. Whether such a cell should be
-/// read instead is the owner's item; this pins what a client sees meanwhile.
+/// Lane X7 (READ-B7 B6's case, lane B7's stopped item 4): a PENDING
+/// transaction that creates a Nervos DAO cell of 7 zero bytes (valid on chain:
+/// a dev chain's node accepted such cells to its pool and committed them) is
+/// LISTED, as main's mirror listed it before lane B7: no entry error, its
+/// interpretation complete, the output read as in no DAO lifecycle and given
+/// no DAO action. Lane B7 made it an entry error.
 #[tokio::test]
-async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error_naming_it() {
-    use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
+async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_listed_as_neither_phase() {
+    use ckbadger_indexer::parser::dao::{DaoPhase, DAO_CODE_HASH};
 
     let (source, mirror, mut refresher) = setup(100);
     let mut creating = TxBuilder::new(0x01)
@@ -2427,24 +2425,30 @@ async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error
     source.set_transaction([0x01; 32], lookup(creating, NodeTxStatus::Pending));
 
     let outcome = refresher.refresh_once().await;
-    assert_eq!(outcome.entry_errors, 1, "{outcome:?}");
+    assert_eq!(outcome.entry_errors, 0, "{outcome:?}");
     let snapshot = mirror.load();
-    let message = &snapshot.status.entry_errors[0].message;
-    for named in [
-        "output 1",
-        "7 bytes of data",
-        "can be valid on chain and is not read yet",
-    ] {
-        assert!(message.contains(named), "{named} in {message}");
-    }
-    assert!(!snapshot.records.contains_key(&[0x01; 32]));
+    let record = snapshot.records.get(&[0x01; 32]).expect("listed");
+    assert!(!record.interpretation.is_partial());
+    assert_eq!(
+        record.outputs[1].dao_phase,
+        Some(DaoPhase::Unspendable { data_len: 7 })
+    );
+    assert!(!record.outputs[1].is_dao_withdraw_request());
+    assert!(record
+        .actions
+        .as_ref()
+        .unwrap()
+        .protocol_actions
+        .iter()
+        .all(|action| action.protocol != "dao"));
 }
 
-/// Lane B7: a resolved cell's Nervos DAO phase is read once, by the one rule
-/// (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal request), any
-/// other 8 bytes a withdrawing cell naming its deposit's block (a withdrawal
-/// request, as before); a cell of another type has none; a Nervos DAO cell of
-/// 7 or 9 data bytes is refused.
+/// Lane B7, lane X7: a resolved cell's Nervos DAO phase is read once, by the
+/// one rule (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal
+/// request), any other 8 bytes a withdrawing cell naming its deposit's block
+/// (a withdrawal request, as before); a cell of another type has none; a
+/// Nervos DAO cell of 0, 7 or 9 data bytes is in no DAO lifecycle (no
+/// withdrawal request; lane B7 refused it).
 #[test]
 fn a_resolved_cell_reads_its_dao_phase_by_the_one_rule() {
     use ckbadger_indexer::parser::dao::{DaoPhase, DAO_CODE_HASH};
@@ -2478,9 +2482,14 @@ fn a_resolved_cell_reads_its_dao_phase_by_the_one_rule() {
     let other = cell(SUDT_CODE_HASH, 1_000u128.to_le_bytes().to_vec()).unwrap();
     assert_eq!(other.dao_phase, None);
     assert!(!other.is_dao_withdraw_request());
-    for len in [7usize, 9] {
-        let err = cell(DAO_CODE_HASH, vec![0u8; len]).unwrap_err();
-        assert!(err.contains(&format!("{len} bytes")), "{len} bytes: {err}");
+    for len in [0usize, 7, 9] {
+        let odd = cell(DAO_CODE_HASH, vec![0u8; len]).unwrap();
+        assert_eq!(
+            odd.dao_phase,
+            Some(DaoPhase::Unspendable { data_len: len }),
+            "{len} bytes"
+        );
+        assert!(!odd.is_dao_withdraw_request());
     }
 }
 
