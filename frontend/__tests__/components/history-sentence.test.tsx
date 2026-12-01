@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
+import mnft from '@/__tests__/fixtures/scripts/mnft-family-history.json';
 import { AssetHistory, HISTORY_PLOT_HEIGHT } from '@/components/asset/asset-history';
 import { ScriptHistoryFigure } from '@/components/scripts/script-family-board';
 
@@ -273,5 +274,57 @@ describe('the script history: 160 px under its sentence', () => {
       'JoyID capacity history 2025-01-07: the API sends no capacity: it is older than this page'
     );
     error.mockRestore();
+  });
+});
+
+// Lane A7 (board 16, ask 7 (1)): the M-NFT family's page said "fell from 2,679 CKB on 2021-05-06 to
+// 2,679 CKB on 2021-05-14, rose to …": a trough 0.00008982 CKB under its first day, true of the data,
+// said between two figures that print alike. Its own series, as :8193 sent it (the fixture names the
+// requests and when), its sentence asserted whole: the dip is not said, every verb is the exact
+// values' and every figure is the page's summary form.
+describe('a history sentence says no move between two figures that print the same', () => {
+  it('says the M-NFT family’s history without the dip its figures cannot show', () => {
+    stubChartWidth(1248);
+    render(
+      <ScriptHistoryFigure
+        family={mnft.family as never}
+        chart={mnft.chart as never}
+        lineage={null}
+        numbers={new Map()}
+        active={null}
+        onActive={() => {}}
+      />
+    );
+    expect(sentence().textContent!.replace(/\s+/g, ' ')).toBe(
+      'CKB held: rose from 2,679 CKB on 2021-05-06 to 6,294,418 CKB on 2023-04-21, then fell to 6,168,389 CKB; unchanged since 2025-09-15.'
+    );
+    // each cut figure carries its exact value (R5): the first day's, not the dip's
+    expect(sentence().querySelector('[data-ckb-amount]')).toHaveAttribute(
+      'title',
+      '2,679.99995509 CKB'
+    );
+  });
+
+  it('says a series whose every figure prints alike as that figure: no verb, no day', () => {
+    // the same family's first nine days (the fixture's own): 2,679.99995509 down to 2,679.99986527,
+    // every one "2,679"; main said "fell from 2,679 CKB on 2021-05-06 to 2,679 CKB."
+    stubChartWidth(1248);
+    render(
+      <ScriptHistoryFigure
+        family={mnft.family as never}
+        chart={{ ...mnft.chart, data: mnft.chart.data.slice(0, 9) } as never}
+        lineage={null}
+        numbers={new Map()}
+        active={null}
+        onActive={() => {}}
+      />
+    );
+    expect(mnft.chart.data[8].date).toBe('2021-05-14');
+    expect(sentence().textContent!.replace(/\s+/g, ' ')).toBe('CKB held: 2,679 CKB.');
+    // the figure is the last day's, its exact value its title
+    expect(sentence().querySelector('[data-ckb-amount]')).toHaveAttribute(
+      'title',
+      '2,679.99986527 CKB'
+    );
   });
 });

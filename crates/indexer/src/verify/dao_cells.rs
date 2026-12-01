@@ -50,6 +50,8 @@ use super::source::{
     collect_transactions, qualify_source, reverify_anchor, RunBudget, SourceAnchor,
     SourceDeclaration, SourceQualification,
 };
+use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
+use crate::parser::registry::Network;
 use crate::rpc::{CkbRpcClient, IndexerIoType, IndexerSearchKey, Script, TransactionWithStatus};
 
 pub struct DaoLiveCellsMatchNode;
@@ -65,7 +67,7 @@ const GET_TRANSACTIONS_MAX_PAGES: usize = 10_000;
 /// Findings listed in full; the rest are counted.
 const MAX_LISTED_FINDINGS: usize = 200;
 
-fn dao_type_script() -> Script {
+pub(super) fn dao_type_script() -> Script {
     Script {
         code_hash: DAO_TYPE_CODE_HASH.to_string(),
         hash_type: "type".to_string(),
@@ -146,20 +148,13 @@ impl DaoCell {
         }
     }
 
-    /// RFC-0023 cell data: 8 zero bytes for a deposit, the deposit block
-    /// number (u64 LE) for a withdraw request.
-    fn from_data(capacity: u64, data: &[u8], outpoint: &str) -> anyhow::Result<Self> {
-        let bytes: [u8; 8] = data.try_into().map_err(|_| {
-            anyhow!(
-                "DAO cell {outpoint} carries {} data bytes; RFC-0023 cells carry 8",
-                data.len()
-            )
-        })?;
-        let deposit_block = u64::from_le_bytes(bytes);
-        let kind = if deposit_block == 0 {
-            DaoCellKind::Deposit
-        } else {
-            DaoCellKind::Request { deposit_block }
+    /// RFC-0023 cell data, by the one rule (`DaoParser::phase_at`): 8 zero
+    /// bytes for a deposit, the deposit block number (u64 LE) for a withdraw
+    /// request; any other length refused, naming the cell at `at`.
+    fn from_data(capacity: u64, data: &[u8], at: DaoCellAt<'_>) -> anyhow::Result<Self> {
+        let kind = match DaoParser::phase_at(at, data)? {
+            DaoPhase::Deposit => DaoCellKind::Deposit,
+            DaoPhase::Withdrawing { deposit_block } => DaoCellKind::Request { deposit_block },
         };
         Ok(Self { capacity, kind })
     }
@@ -318,9 +313,10 @@ impl NodeDaoObservation {
 
 /// Walk the node's live DAO cells, then replay every DAO consumption since
 /// `replay_from`. `Ok(Err(reason))` is an inconclusive source.
-async fn observe_node_dao_cells(
+pub(super) async fn observe_node_dao_cells(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
+    network: Network,
     replay_from: u64,
     must_cover: u64,
 ) -> anyhow::Result<Result<NodeDaoObservation, String>> {
@@ -367,8 +363,14 @@ async fn observe_node_dao_cells(
                 );
             }
             let outpoint = outpoint_key(&cell.tx_hash, u64::from(cell.index));
+            let at = DaoCellAt {
+                network,
+                block_number: i64::try_from(cell.block_number)?,
+                tx_hash: &crate::rpc::parse_hex_to_bytes(&cell.tx_hash),
+                output_index: usize::try_from(cell.index)?,
+            };
             listed.push(ListedDaoCell {
-                cell: DaoCell::from_data(cell.capacity, &cell.output_data, &outpoint)?,
+                cell: DaoCell::from_data(cell.capacity, &cell.output_data, at)?,
                 outpoint,
                 created_at: cell.block_number,
             });
@@ -458,11 +460,17 @@ async fn observe_node_dao_cells(
             .get(index as usize)
             .ok_or_else(|| anyhow!("transaction {} has no output data {index}", input.tx_hash))?;
         let outpoint = outpoint_key(&input.tx_hash, u64::from(index));
+        let at = DaoCellAt {
+            network,
+            block_number: i64::try_from(created_at)?,
+            tx_hash: &crate::rpc::parse_hex_to_bytes(&input.tx_hash),
+            output_index: usize::try_from(index)?,
+        };
         consumed.push(ConsumedDaoCell {
             cell: DaoCell::from_data(
                 parse_hex_quantity(&output.capacity, "capacity")?,
                 &crate::rpc::parse_hex_to_bytes(data),
-                &outpoint,
+                at,
             )?,
             outpoint,
             created_at,
@@ -492,14 +500,14 @@ async fn observe_node_dao_cells(
     }))
 }
 
-fn parse_hex_quantity(raw: &str, field: &str) -> anyhow::Result<u64> {
+pub(super) fn parse_hex_quantity(raw: &str, field: &str) -> anyhow::Result<u64> {
     let digits = raw
         .strip_prefix("0x")
         .ok_or_else(|| anyhow!("{field} '{raw}' is not 0x-prefixed hex"))?;
     u64::from_str_radix(digits, 16).map_err(|e| anyhow!("{field} '{raw}': {e}"))
 }
 
-async fn fetch_transaction(
+pub(super) async fn fetch_transaction(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
     cache: &mut HashMap<String, TransactionWithStatus>,
@@ -664,6 +672,7 @@ impl Check for DaoLiveCellsMatchNode {
             .rpc_url
             .clone()
             .ok_or_else(|| anyhow!("DAO cell verification requires --rpc-url"))?;
+        let network = Network::from_name(ctx.network)?;
 
         // Each endpoint is one pinned read, so each is exact at its own tip.
         let stats: DaoStatisticsAnchor = api_get(ctx, "dao/statistics")?;
@@ -722,7 +731,8 @@ impl Check for DaoLiveCellsMatchNode {
                 if !matches!(qualification, SourceQualification::Qualified(_)) {
                     return Ok((qualification, None));
                 }
-                let observation = observe_node_dao_cells(&client, &mut budget, low, high).await?;
+                let observation =
+                    observe_node_dao_cells(&client, &mut budget, network, low, high).await?;
                 let observation = match observation {
                     Ok(observation) => {
                         let mut moved = None;
@@ -1010,19 +1020,39 @@ mod tests {
         assert!(compare_cells(&chain, &chain, 1).is_empty());
     }
 
+    /// Lane B7: the verify walk reads a node cell's phase by the one rule
+    /// (`DaoParser::phase_at`): a deposit and a request as before; a DAO cell
+    /// of 4, 7 or 9 data bytes refused with its network, block, out point and
+    /// length (the walk's own copy named the out point and the length only).
     #[test]
     fn dao_cell_data_must_be_eight_bytes() {
+        let at = DaoCellAt {
+            network: Network::Mainnet,
+            block_number: 4_321,
+            tx_hash: &[0xd9; 32],
+            output_index: 5,
+        };
         assert_eq!(
-            DaoCell::from_data(1, &[0u8; 8], "x").unwrap().kind,
+            DaoCell::from_data(1, &[0u8; 8], at).unwrap().kind,
             DaoCellKind::Deposit
         );
         assert_eq!(
-            DaoCell::from_data(1, &7u64.to_le_bytes(), "x")
-                .unwrap()
-                .kind,
+            DaoCell::from_data(1, &7u64.to_le_bytes(), at).unwrap().kind,
             DaoCellKind::Request { deposit_block: 7 }
         );
-        assert!(DaoCell::from_data(1, &[0u8; 4], "x").is_err());
+        for len in [4usize, 7, 9] {
+            let err = DaoCell::from_data(1, &vec![0u8; len], at)
+                .unwrap_err()
+                .to_string();
+            for named in [
+                format!("0x{}:5", hex::encode([0xd9u8; 32])),
+                "mainnet".to_string(),
+                "block 4321".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
     }
 
     // ── run() end to end, against a mocked API and node ──────────────────

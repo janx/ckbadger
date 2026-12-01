@@ -587,6 +587,12 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `outputs[].isChange` (lane E7) — change is plain CKB the transaction gives back to a spender
+  that comes out of it with no more CKB than it put in: `true` for an output with no type script
+  whose lock is a lock of the transaction's inputs and whose outputs (typed ones too) hold no more
+  capacity than its inputs. It claims nothing where a lock received CKB in the transaction: none
+  of that lock's cells is marked, because the chain does not say which of its cells holds what it
+  received.
 - `inputs[].daoPhase` / `outputs[].daoPhase` (lane J6) — a Nervos DAO cell's phase as its own data
   states it by the DAO's rule (RFC 0023, `docs/DAO_CALCULATIONS.md`): `{"phase":"deposit"}` for 8
   zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
@@ -594,9 +600,17 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in both phases), and
   from the cellbase's null input. One function answers it (`dao_phase`): from the cell's data
   where the route holds it (a committed transaction's outputs, a pool transaction's cells), by the
-  indexer's rule (`DaoParser::parse_dao_state`, which the bulk build, the live DAO writer and the
-  cell page read; any other data length under the Nervos DAO type is a `500` naming the cell's
-  out point); and for a committed transaction's consumed cell from the indexer's own record of it
+  indexer's one rule (`DaoParser::phase`, which the bulk build, the live DAO writer, the activity
+  builder, the daily DAO deltas, the verify walk, the cell page and the tx-pool mirror read). A
+  Nervos DAO cell whose data is not 8 bytes can never be spent; with all-zero data it can be valid
+  on chain, with other data only on a node without the newer output-data rule (the deployed DAO
+  script does not data-check every DAO output; by its source and the node's rule, not executed);
+  a count of every Nervos DAO cell on mainnet found none, to block 21,151,835. This indexer does
+  not read one: it stops before it stores a transaction that creates one, so the detail of such a
+  transaction, pending or committed, is answered from the node, a `500` from the pool resolver,
+  "failed to read uncommitted transaction 0x…: output <i>: a Nervos DAO cell holds <n> bytes of
+  data; …". For a
+  committed transaction's consumed cell the phase comes from the indexer's own record of it
   (`dao_deposits` by a deposit's out point, `dao_by_withdraw_tx` by a request's, then its
   deposit's record for the block: two or three point reads of the domain store), which the
   indexer decided with the same rule and checked against the request's data; the cell page and the

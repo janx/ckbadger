@@ -416,13 +416,21 @@ pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
             if let Some((type_code_hash, type_hash_type)) =
                 cell.type_code_hash.as_deref().zip(cell.type_hash_type)
             {
+                // Its phase by the one rule (`DaoParser::phase_at`): a DAO
+                // output whose data is not 8 bytes is refused, never skipped.
                 if crate::parser::dao::DaoParser::is_dao_code_hash(
                     network,
                     type_code_hash,
                     type_hash_type,
-                ) && cell.data_size == 8
-                    && cell.data.len() == 8
-                    && cell.data.iter().all(|&b| b == 0)
+                ) && crate::parser::dao::DaoParser::phase_at(
+                    crate::parser::dao::DaoCellAt {
+                        network,
+                        block_number: tx_data.block_number,
+                        tx_hash: &tx_data.hash,
+                        output_index,
+                    },
+                    &cell.data,
+                )? == crate::parser::dao::DaoPhase::Deposit
                 {
                     let output_index_i16 = checked_usize_to_i16(
                         output_index,
@@ -1495,6 +1503,82 @@ mod tests {
             ),
             "the DAO's code hash by data is no deposit"
         );
+    }
+
+    /// Lane B7: the daily DAO deltas read an output's phase by the one rule
+    /// (`DaoParser::phase_at`). A deposit adds its capacity to the day and a
+    /// withdrawing cell adds nothing, as before; a Nervos DAO output whose
+    /// data is not 8 bytes is refused with the cell's network, block, out
+    /// point and length. The deltas' own copy of the rule skipped it.
+    #[test]
+    fn the_daily_dao_deltas_read_an_output_by_the_one_rule_and_refuse_7_or_9_bytes() {
+        let network = crate::parser::registry::Network::Mainnet;
+        let block_date = chrono::NaiveDate::from_ymd_opt(2026, 2, 18).unwrap();
+        let tx_hash = [0xAD; 32];
+        let accumulate = |cell: crate::parser::cell::ParsedCell| {
+            let mut tx = dummy_tx_data(tx_hash, false, vec![], vec![cell], vec![]);
+            tx.block_number = 1_234;
+            let mut daily_active_delta: HashMap<chrono::NaiveDate, i128> = HashMap::new();
+            let mut daily_new_deposits_delta: HashMap<chrono::NaiveDate, i64> = HashMap::new();
+            accumulate_dao_snapshot_deltas_for_txs(
+                network,
+                &[tx],
+                block_date,
+                &HashMap::new(),
+                &mut HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+                &mut daily_active_delta,
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+                &mut daily_new_deposits_delta,
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+            )
+            .map(|()| (daily_active_delta, daily_new_deposits_delta))
+        };
+
+        let deposit = accumulate(dummy_dao_cell_with_lock(
+            20_000_000_000,
+            true,
+            vec![0x57; 20],
+        ))
+        .unwrap();
+        assert_eq!(
+            deposit,
+            (
+                HashMap::from([(block_date, 20_000_000_000i128)]),
+                HashMap::from([(block_date, 1i64)])
+            )
+        );
+        let withdrawing = accumulate(dummy_dao_cell_with_lock(
+            20_000_000_000,
+            false,
+            vec![0x57; 20],
+        ))
+        .unwrap();
+        assert_eq!(withdrawing, (HashMap::new(), HashMap::new()));
+
+        for len in [7usize, 9] {
+            let mut cell = dummy_dao_cell_with_lock(20_000_000_000, true, vec![0x57; 20]);
+            cell.data = vec![0u8; len];
+            cell.data_size = i32::try_from(len).unwrap();
+            let err = accumulate(cell)
+                .expect_err("a Nervos DAO output of other than 8 data bytes is refused")
+                .to_string();
+            for named in [
+                format!("0x{}:0", hex::encode(tx_hash)),
+                "mainnet".to_string(),
+                "block 1234".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
     }
 
     #[test]

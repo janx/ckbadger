@@ -920,11 +920,12 @@ pub(crate) enum DaoPhaseSource<'a> {
 /// The one reading of a Nervos DAO cell's phase on the transaction detail,
 /// its inputs, outputs and pending cells alike. `None` for a cell whose type is
 /// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
-/// From data: the indexer's rule (`DaoParser::parse_dao_state`, which the bulk
-/// build, the live DAO writer and the cell page's data decode read), any data
-/// but 8 bytes refused. From the records: while a bulk build has not finalized,
-/// the `initializing` state (503: the records are not written yet; the page
-/// retries behind its "waiting to sync" banner); after it, a Nervos DAO cell the
+/// From data: the indexer's one rule (`DaoParser::phase`, which the bulk build,
+/// the live DAO writer, the activity builder and the cell page's data decode
+/// read), any data but 8 bytes refused. From the records: while a bulk build
+/// has not finalized, the `initializing` state (503: the records are not
+/// written yet; the page retries behind its "waiting to sync" banner); after
+/// it, a Nervos DAO cell the
 /// store records neither as a deposit nor as a request is a broken invariant (the
 /// indexer refuses the same, `DAO-typed input resolves to no lifecycle entry`),
 /// refused with the cell's out point, never answered "no phase", as is a record
@@ -935,7 +936,7 @@ pub(crate) fn dao_phase(
     tx_hash: &[u8],
     index: u32,
 ) -> Result<Option<DaoPhaseResponse>, ApiRouteError> {
-    use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
+    use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
     use ckbadger_indexer::parser::registry::ProtocolScript;
     if cell_type != Some(ProtocolScript::Dao.slug()) {
         return Ok(None);
@@ -945,20 +946,13 @@ pub(crate) fn dao_phase(
         deposit_block: block.to_string(),
     };
     match source {
-        DaoPhaseSource::Data(data) => match DaoParser::parse_dao_state(data) {
-            Some(DaoState::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
-            Some(DaoState::WithdrawRequest) => {
-                let block = DaoParser::parse_deposit_block_number(data).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "Nervos DAO cell {out_point}: 8 bytes of data read no deposit block"
-                    ))
-                })?;
-                Ok(Some(withdrawing(block)))
-            }
-            None => Err(ApiError::internal(format!(
+        DaoPhaseSource::Data(data) => match DaoParser::phase(data) {
+            Ok(DaoPhase::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
+            Ok(DaoPhase::Withdrawing { deposit_block }) => Ok(Some(withdrawing(deposit_block))),
+            Err(refused) => Err(ApiError::internal(format!(
                 "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero \
                  bytes, a withdrawing cell 8 bytes naming its deposit's block",
-                data.len()
+                refused.len
             ))),
         },
         DaoPhaseSource::Recorded {
@@ -1046,9 +1040,11 @@ pub struct TransactionOutputResponse {
     pub address: String,
     pub status: Option<String>,
     pub consumed_by_tx: Option<String>,
-    /// Change (TX-22): this output's lock is a lock of the transaction's own
-    /// inputs and it carries no type script. Decided once, in
-    /// [`settle_fee_payers_and_change`].
+    /// Change (TX-22, lane E7): plain CKB given back to a spender that comes
+    /// out of the transaction with no more CKB than it put in. The output
+    /// carries no type script, its lock is a lock of the transaction's own
+    /// inputs, and that lock's outputs hold no more capacity than its inputs.
+    /// Decided once, in [`settle_fee_payers_and_change`].
     pub is_change: bool,
     /// The lock's args decoded by its family's layout (TX-20); `null` for a
     /// lock family without a known layout, and for args that do not fit it.
@@ -1235,9 +1231,14 @@ pub struct FeePayerResponse {
 /// The one rule for TX-18's fee payer and TX-22's change, over a detail's own
 /// resolved inputs and outputs. A lock's net flow is its outputs' capacity
 /// minus its inputs'; the payers are the locks whose net flow is negative.
-/// An output is change when its lock is an input lock and it has no type
-/// script. The cellbase's null input spends no cell (no lock, no capacity);
-/// any other input without both is an error.
+/// Change is plain CKB given back to a spender that comes out of the
+/// transaction with no more CKB than it put in (lane E7): an output is change
+/// when it has no type script and its lock is an input lock whose net flow is
+/// not positive. A lock whose outputs hold more than its inputs also received
+/// CKB here, and nothing on chain says which of its cells (or which part of
+/// one) holds what it received: none of its outputs is change. So a payer's
+/// plain outputs are always change. The cellbase's null input spends no cell
+/// (no lock, no capacity); any other input without both is an error.
 fn settle_fee_payers_and_change(
     inputs: &[TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
@@ -1270,7 +1271,10 @@ fn settle_fee_payers_and_change(
             }
         }
     }
-    for (index, output) in outputs.iter_mut().enumerate() {
+    // Each output's lock hash, an input lock's for the flows; the marks wait
+    // for every output's capacity to be summed.
+    let mut output_locks = Vec::with_capacity(outputs.len());
+    for (index, output) in outputs.iter().enumerate() {
         let lock = output
             .lock
             .as_ref()
@@ -1278,14 +1282,19 @@ fn settle_fee_payers_and_change(
         let hash = super::transaction_structure::script_hash(lock)
             .map_err(|e| error(format!("output {index} lock hash: {e}")))?;
         let value = capacity(&output.capacity, &format!("output {index}"))?;
-        output.is_change = false;
         if let Some(flow) = flows.get_mut(&hash) {
             flow.1 = flow
                 .1
                 .checked_add(value)
                 .ok_or_else(|| error("output capacity overflow".into()))?;
-            output.is_change = output.r#type.is_none();
         }
+        output_locks.push(hash);
+    }
+    for (output, hash) in outputs.iter_mut().zip(&output_locks) {
+        output.is_change = output.r#type.is_none()
+            && flows
+                .get(hash)
+                .is_some_and(|(spent, returned, _)| returned <= spent);
     }
     let mut payers: Vec<(u128, String, String)> = flows
         .into_iter()
@@ -4384,5 +4393,37 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// Lane B7: the detail reads a Nervos DAO cell's phase from its data by
+    /// the indexer's one rule (`DaoParser::phase`): 8 zero bytes a deposit,
+    /// any other 8 bytes a withdrawing cell naming its deposit's block; data
+    /// of any other length is a 500 naming the cell's out point and length
+    /// (as it was before the one rule: this route already refused it).
+    #[test]
+    fn dao_phase_reads_the_data_by_the_one_rule_and_refuses_7_or_9_bytes() {
+        let dao = Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
+        let phase = |data: &[u8]| dao_phase(dao, DaoPhaseSource::Data(data), &[0x7a; 32], 2);
+        assert_eq!(phase(&[0u8; 8]).unwrap(), Some(DaoPhaseResponse::Deposit));
+        assert_eq!(
+            phase(&123u64.to_le_bytes()).unwrap(),
+            Some(DaoPhaseResponse::Withdrawing {
+                deposit_block: "123".to_string()
+            })
+        );
+        for len in [7usize, 9] {
+            let (status, error) = phase(&vec![0u8; len]).unwrap_err();
+            assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+            for named in [
+                format!("0x{}:2", hex::encode([0x7au8; 32])),
+                format!("{len} bytes of data"),
+            ] {
+                assert!(
+                    error.message.contains(&named),
+                    "{len} bytes: {named} in {}",
+                    error.message
+                );
+            }
+        }
     }
 }

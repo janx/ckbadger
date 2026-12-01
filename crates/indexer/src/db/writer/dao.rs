@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) use ckbadger_common::dao::calculate_dao_compensation_from_ar;
 
-use crate::parser::{DaoParser, ParsedDaoDeposit};
+use crate::parser::{DaoCellAt, DaoParser, DaoPhase, ParsedDaoDeposit};
 use crate::sync::dao_helpers::{DaoConsumedMap, DaoConsumedRow};
 use crate::sync::types::TxData;
 
@@ -163,7 +163,23 @@ impl LiveDaoBatch {
         F: Fn(&(Vec<u8>, i16)) -> Option<&'c PositionedCellInfo>,
     {
         let mut batch = Self::default();
-        for tx in txs.iter().filter(|tx| !tx.is_cellbase) {
+        for tx in txs {
+            if tx.is_cellbase {
+                // A cellbase makes no DAO transition. A DAO-typed output of one
+                // (a dev chain's genesis can issue it) is still read here by the
+                // one rule, where live sync first reads a cell, so its data of
+                // another length stops the batch as every other transaction's
+                // does: a pre-commit invariant, fail fast, naming the cell
+                // (READ-B7 B5). The phases read are not used.
+                dao_tx_outputs(network, tx).with_context(|| {
+                    format!(
+                        "reading a cellbase's DAO outputs: block={}, tx=0x{}",
+                        tx.block_number,
+                        hex::encode(tx.hash)
+                    )
+                })?;
+                continue;
+            }
             batch
                 .apply_tx(network, store, tx, block_ars, chain_times, &input_cell)
                 .with_context(|| {
@@ -412,7 +428,9 @@ impl LiveDaoBatch {
 
         // Outputs after inputs, as the chain applies them: a transaction can
         // never spend a cell it creates.
-        for deposit in DaoParser::parse_deposits_from_cells(network, &tx.hash, &tx.cells)? {
+        for deposit in
+            DaoParser::parse_deposits_from_cells(network, tx.block_number, &tx.hash, &tx.cells)?
+        {
             let output_index = i16::try_from(deposit.output_index).map_err(|_| {
                 anyhow!(
                     "DAO deposit output_index exceeds i16 range: output_index={}",
@@ -654,14 +672,25 @@ fn dao_tx_outputs(network: crate::parser::registry::Network, tx: &TxData) -> Res
             .as_deref()
             .zip(cell.type_hash_type)
             .is_some_and(|(hash, hash_type)| DaoParser::is_dao_code_hash(network, hash, hash_type));
-        if !is_dao || cell.data_size != 8 {
+        if !is_dao {
             withdraw_to_candidates.push((output_index, cell.lock_script_hash.clone()));
             requests.push(None);
             continue;
         }
-        let Some(deposit_block) = DaoParser::parse_deposit_block_number(&cell.data) else {
-            requests.push(None);
-            continue;
+        // The one rule (`DaoParser::phase_at`): a DAO output whose data is
+        // not 8 bytes is refused here, where live sync first reads it.
+        let at = DaoCellAt {
+            network,
+            block_number: tx.block_number,
+            tx_hash: &tx.hash,
+            output_index: idx,
+        };
+        let deposit_block = match DaoParser::phase_at(at, &cell.data)? {
+            DaoPhase::Deposit => {
+                requests.push(None);
+                continue;
+            }
+            DaoPhase::Withdrawing { deposit_block } => deposit_block,
         };
         let data_size = usize::try_from(cell.data_size).map_err(|_| {
             anyhow!(
@@ -1630,6 +1659,93 @@ mod tests {
             format!("{err:#}").contains("has no withdraw request at output 0"),
             "{err:#}"
         );
+    }
+
+    /// Lane B7: the live DAO writer, where live sync first reads a Nervos DAO
+    /// cell's phase, reads every DAO output by the one rule
+    /// (`DaoParser::phase_at`): 8 zero bytes are a deposit (its lifecycle
+    /// entry is created) and the request a deposit's spend creates is paired
+    /// as before; a DAO output whose data is not 8 bytes is refused with the
+    /// cell's network, block, out point and length. The writer's copies of
+    /// the rule (`dao_tx_outputs`, `parse_deposits_from_cells`) took such a
+    /// cell for no DAO cell at all: `LiveDaoBatch` resolved without it, and
+    /// the live batch stopped later, before its commit, at the
+    /// lifecycle-against-live-cells invariant
+    /// (`sync/batch.rs` `ensure_dao_lifecycle_matches_live_dao_cells`),
+    /// naming a block, not the cell (the live batch's own test:
+    /// `a_live_batch_stops_at_a_dao_output_of_7_bytes_naming_it_and_writes_nothing`).
+    /// A cellbase's DAO outputs are read too (READ-B7 B5).
+    #[test]
+    fn test_live_dao_batch_reads_outputs_by_the_one_rule_and_refuses_7_or_9_bytes() {
+        let fx = Fixture::new();
+        let deposit = tx(
+            0xd1,
+            101,
+            &[],
+            vec![
+                plain_cell(61_00000000, &LOCK),
+                deposit_cell(DEPOSIT_CAPACITY, &LOCK),
+            ],
+        );
+        let resolved = fx.resolve(&[deposit], &ars(&[(101, AR_DEPOSIT)])).unwrap();
+        let staged = resolved.staged_entries();
+        let entry = &staged[&keys::encode_outpoint(&[0xd1; 32], 1).to_vec()];
+        assert_eq!(entry.status, 0);
+        assert_eq!(entry.capacity, DEPOSIT_CAPACITY);
+        assert_eq!(entry.occupied_capacity, 102_00000000);
+        assert_eq!(entry.deposit_block_number, 101);
+
+        for len in [7usize, 9] {
+            let mut cell = deposit_cell(DEPOSIT_CAPACITY, &LOCK);
+            cell.data = vec![0u8; len];
+            cell.data_size = i32::try_from(len).unwrap();
+            let bad = tx(0xd1, 101, &[], vec![plain_cell(61_00000000, &LOCK), cell]);
+            let err = format!(
+                "{:#}",
+                fx.resolve(&[bad], &ars(&[(101, AR_DEPOSIT)]))
+                    .expect_err("a Nervos DAO output of other than 8 data bytes is refused")
+            );
+            for named in [
+                format!("0x{}:1", hex::encode([0xd1u8; 32])),
+                "mainnet".to_string(),
+                "block 101".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
+
+        // A cellbase makes no DAO transition, and its DAO output is read by
+        // the rule all the same (READ-B7 B5): 8 zero bytes leave no entry, 7
+        // bytes are refused, naming the cell.
+        let mut cellbase = tx(
+            0xc1,
+            101,
+            &[],
+            vec![
+                plain_cell(61_00000000, &LOCK),
+                deposit_cell(DEPOSIT_CAPACITY, &LOCK),
+            ],
+        );
+        cellbase.is_cellbase = true;
+        let resolved = fx
+            .resolve(std::slice::from_ref(&cellbase), &ars(&[(101, AR_DEPOSIT)]))
+            .unwrap();
+        assert!(resolved.staged_entries().is_empty());
+        cellbase.cells[1].data = vec![0u8; 7];
+        cellbase.cells[1].data_size = 7;
+        let err = format!(
+            "{:#}",
+            fx.resolve(&[cellbase], &ars(&[(101, AR_DEPOSIT)]))
+                .expect_err("a cellbase's Nervos DAO output of 7 data bytes is refused")
+        );
+        for named in [
+            format!("0x{}:1", hex::encode([0xc1u8; 32])),
+            "block 101".to_string(),
+            "7 bytes".to_string(),
+        ] {
+            assert!(err.contains(&named), "{named} in {err}");
+        }
     }
 
     #[test]
