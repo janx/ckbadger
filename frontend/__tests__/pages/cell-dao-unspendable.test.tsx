@@ -5,10 +5,12 @@
 // (BRIEF-X7-STAGE2, decision 6): the kind line; one paragraph for every reader; in the developer
 // tier one sentence on why the chain accepted it, with the transaction's own indices.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CellDetailPage from '@/app/cell/[outpoint]/client-page';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { api, type Cell } from '@/lib/api';
+import { RUSD_DISPLAY } from '@/__tests__/utils/compatible-token-cell';
 import unspendable from '@/__tests__/fixtures/cell-inventory/dao-unspendable.json';
 
 let outpoint = `${unspendable.txHash}-${unspendable.outputIndex}`;
@@ -105,11 +107,14 @@ describe('the cell page of a Nervos DAO-typed cell outside the DAO lifecycle', (
     expect(screen.queryByText(/interest/i)).toBeNull();
   });
 
+  // re-pinned on purpose (lane X7 fix round, BRIEF-X7-FIX Y6, the lead's ruled words): "no Nervos
+  // DAO total counts it" was wider than true: the knowledge composition's `dao` row and the Nervos
+  // DAO script family's cell count go by type script and count the cell; no DEPOSIT total does
   it('says in one paragraph, for every reader, what it holds and why its CKB cannot move', async () => {
     view();
     const paragraph = await screen.findByTestId('cell-dao-unspendable');
     expect(text(paragraph)).toBe(
-      "This cell carries the Nervos DAO type script, but its data is 7 bytes. A deposit holds 8 zero bytes; a withdrawing cell holds the 8 bytes of its deposit's block number. This cell is neither: it earns no compensation, no Nervos DAO total counts it, and the Nervos DAO script will not spend it, so its 200 CKB cannot move again."
+      "This cell carries the Nervos DAO type script, but its data is 7 bytes. A deposit holds 8 zero bytes; a withdrawing cell holds the 8 bytes of its deposit's block number. This cell is neither: it earns no compensation, no Nervos DAO deposit total counts it, and the Nervos DAO script will not spend it, so its 200 CKB cannot move again."
     );
     // a page's tier 1, not the developer tier
     expect(paragraph.closest('[data-tier="2"]')).toBeNull();
@@ -131,5 +136,115 @@ describe('the cell page of a Nervos DAO-typed cell outside the DAO lifecycle', (
     view();
     const sentence = await screen.findByTestId('cell-dao-unspendable-why');
     expect(text(sentence)).toMatch(/so output 1 and output 33 share a mark\.$/);
+  });
+
+  // Lane X7 fix round (BRIEF-X7-FIX item 2, READ-X7 Y7): the developers' tier said, in main's
+  // words, that the cell exists "until a transaction spends it"; no transaction can spend it, so
+  // the sentence ends at the block it was created in (its link as before)
+  it('says in the developer tier that it exists from its block, and no spend to come', async () => {
+    view();
+    const sentence = (await screen.findByText(
+      /The out point is the cell's only name/
+    )) as HTMLElement;
+    expect(text(sentence)).toBe(
+      "The out point is the cell's only name: transaction hash and output index. No other cell has it, and this one exists from block #53."
+    );
+    expect(within(sentence).getByRole('link', { name: '#53' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/53'
+    );
+    expect(sentence.closest('[data-tier="2"]')).not.toBeNull();
+  });
+});
+
+// Lane X7 fix round (BRIEF-X7-FIX Y8): an answer that contradicts itself about a Nervos DAO-typed
+// cell outside the DAO lifecycle is a broken read. The page read it through a catch that drew
+// nothing (`readUnspendable`), on the ground that the kind line states the refusal; where the kind
+// line does not read the cell as a Nervos DAO cell (a cell with a display, whose line names its
+// item), the refusal was said nowhere. The page fails by name, as it does on a DAO cell's broken
+// compensation (F-9): the refusal said once, by the page, naming the cell, and no paragraph drawn.
+describe('an answer that contradicts itself about a Nervos DAO-typed cell outside the lifecycle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    outpoint = `${unspendable.txHash}-${unspendable.outputIndex}`;
+  });
+
+  /** The page under a page-level boundary that states what it caught, and what it stated. */
+  async function failure(answer: Cell): Promise<string> {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.mocked(api.getCell).mockResolvedValue(answer);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <ErrorBoundary
+            fallbackRender={(error) => <p data-testid="page-failure">{error.message}</p>}
+          >
+            <CellDetailPage />
+          </ErrorBoundary>
+        </QueryClientProvider>
+      );
+      const said = (await screen.findByTestId('page-failure', {}, { timeout: 3000 })).textContent!;
+      // said once, by the page: not again in the kind line's place, and no paragraph drawn
+      expect(document.body.textContent!.split(said)).toHaveLength(2);
+      expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+      expect(screen.queryByTestId('cell-dao-unspendable')).toBeNull();
+      return said;
+    } finally {
+      quiet.mockRestore();
+    }
+  }
+  const at = `Cell ${unspendable.txHash}:${unspendable.outputIndex}`;
+
+  it('fails by name where the cell read as outside the lifecycle holds 8 bytes', async () => {
+    const eight = {
+      ...cell,
+      data: `0x${'00'.repeat(8)}`,
+      dataSize: 8,
+      commonKnowledgeSize: '10200000000',
+      commonKnowledgeSizeBreakdown: {
+        capacityFieldBytes: 8,
+        lockScriptBytes: 53,
+        typeScriptBytes: 33,
+        dataBytes: 8,
+        totalBytes: 102,
+      },
+    } as unknown as Cell;
+    expect(await failure(eight)).toBe(
+      `${at}: the API reads its Nervos DAO data as neither a deposit's nor a withdrawing cell's, yet it holds 8 bytes`
+    );
+  });
+
+  it('fails by name where a lifecycle is stated beside it', async () => {
+    const withLifecycle = {
+      ...cell,
+      daoInfo: {
+        isDaoCell: true,
+        daoStatus: 'deposited',
+        depositBlockNumber: 53,
+        depositTimestamp: '2026-12-01T16:19:53.410+00:00',
+        compensation: '0',
+        compensationCkb: '0',
+        compensationState: 'accruing',
+        compensationAtBlock: 111,
+      },
+    } as unknown as Cell;
+    expect(await failure(withLifecycle)).toBe(
+      `${at}: the API reads it as in no Nervos DAO lifecycle, yet states its lifecycle (deposited)`
+    );
+  });
+
+  // the case the catch hid whole: the kind line names the display's item and never reads the cell
+  // as a Nervos DAO cell, so nothing on the page said the answer contradicts itself
+  it('fails by name where the decode stands on a cell of another type, with a display', async () => {
+    const token = {
+      ...cell,
+      protocolScript: { lock: null, type: 'stable-asset' },
+      typeCellType: 'xudt_compatible',
+      display: RUSD_DISPLAY,
+    } as unknown as Cell;
+    expect(await failure(token)).toBe(
+      `${at}: the API decodes its data as a Nervos DAO cell's, yet its type script is stable-asset`
+    );
   });
 });

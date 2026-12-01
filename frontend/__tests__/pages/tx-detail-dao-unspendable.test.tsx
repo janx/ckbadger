@@ -7,11 +7,12 @@
 // The page says what the cell is on its tile (the cell page's kind line, short); the summary says
 // the request, and does not call the cell a deposit; What moved draws the request and the fee.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import TransactionDetailPage from '@/app/tx/[hash]/client-page';
 import { api, type TransactionDetailWithActivity } from '@/lib/api';
 import case02 from '@/__tests__/fixtures/tx-dao-unspendable-case02.json';
+import transfer from '@/__tests__/fixtures/tx-plain-transfer.json';
 
 let mockTxHash = '';
 
@@ -72,13 +73,59 @@ const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
 const SHORT_FORM = 'Nervos DAO type · neither deposit nor request · can never be spent';
 
 describe('a withdrawal request beside a Nervos DAO-typed cell outside the DAO lifecycle', () => {
-  it('says the request in its summary, and calls the cell no deposit', async () => {
+  // Re-pinned on purpose (lane X7 fix round, BRIEF-X7-FIX item 3, the lead's words): the summary
+  // was silent about the 200 CKB the same transaction locks for ever; its sentence goes on to say
+  // it, its full stop moved after it, the amount in the summary's own form (exact in its title)
+  it('says the request in its summary, and the cell it creates that can never be spent', async () => {
     render(<TransactionDetailPage />);
-    const summary = text(await screen.findByTestId('tx-summary'));
-    expect(summary).toBe(
-      'ckb1…4cp2rpz9 asked to withdraw a Nervos DAO deposit of 1,001 CKB, made at #12.'
+    const summary = await screen.findByTestId('tx-summary');
+    expect(text(summary)).toBe(
+      'ckb1…4cp2rpz9 asked to withdraw a Nervos DAO deposit of 1,001 CKB, made at #12; also creates a Nervos DAO-typed cell of 200 CKB that can never be spent.'
     );
-    expect(summary).not.toMatch(/went into|deposits? held/);
+    expect(text(summary)).not.toMatch(/went into|deposits? held/);
+    // the summary's amounts are one form: the request's and the cell's alike
+    const amounts = [...summary.querySelectorAll('[data-ckb-amount]')];
+    expect(amounts.map((a) => [a.textContent, a.getAttribute('data-form')])).toEqual([
+      ['1,001 CKB', 'summary'],
+      ['200 CKB', 'summary'],
+    ]);
+  });
+
+  // Lane X7 fix round (BRIEF-X7-FIX item 1, READ-X7's verdict item): hovering the Nervos DAO plate
+  // of the request's flow lit every output whose class is the Nervos DAO's, output 32 among them,
+  // whose own tile says it is neither a deposit nor a request. It lights the outputs whose phase,
+  // as the API states it, is the flow's: the withdrawing cell alone.
+  it('lights the request cell from the request’s plate, and not the cell that can never be spent', async () => {
+    render(<TransactionDetailPage />);
+    const moved = await screen.findByTestId('tx-what-moved');
+    const plate = moved.querySelector('[data-flow="dao-request"] [data-flow-plate]')!;
+    expect(plate).toHaveTextContent(/^Nervos DAO$/);
+    const lit = () =>
+      [0, 1, 31, 32].map((i) => [
+        i,
+        screen.getByTestId(`tx-io-output-${i}`).getAttribute('data-highlighted'),
+      ]);
+    expect(lit()).toEqual([
+      [0, 'false'],
+      [1, 'false'],
+      [31, 'false'],
+      [32, 'false'],
+    ]);
+    fireEvent.mouseEnter(plate.parentElement!);
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-output-0')).toHaveAttribute('data-highlighted', 'true')
+    );
+    expect(lit()).toEqual([
+      [0, 'true'],
+      [1, 'false'],
+      [31, 'false'],
+      [32, 'false'],
+    ]);
+    expect(screen.getByTestId('tx-io-input-0')).toHaveAttribute('data-highlighted', 'false');
+    fireEvent.mouseLeave(plate.parentElement!);
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-output-0')).toHaveAttribute('data-highlighted', 'false')
+    );
   });
 
   it('says on the cell’s tile what the cell is, and on the request’s what it is', async () => {
@@ -107,5 +154,75 @@ describe('a withdrawal request beside a Nervos DAO-typed cell outside the DAO li
     const request = moved.querySelector('[data-flow="dao-request"] [data-flow-end="request"]')!;
     expect(request).toHaveTextContent('1,001 CKB');
     expect(screen.queryByText(/Cannot read|states no phase|cannot spend/)).toBeNull();
+  });
+});
+
+/** Serves `answer` as the page's transaction. */
+function serve(answer: unknown) {
+  const tx = answer as TransactionDetailWithActivity;
+  mockTxHash = tx.hash;
+  vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
+}
+
+// Lane X7 fix round (BRIEF-X7-FIX item 3): the clause in its other forms. Neither transaction is
+// one the chain admits: it admits a Nervos DAO-typed cell of another data length only at the
+// output 32 places from a withdrawal request's (lane X7 stage 1: the recorded dev chain's controls
+// 06 to 10 were refused), so these are case 02 and main's plain transfer with outputs re-typed as
+// such cells. They hold the words, the count and the exact sum; nothing of the chain.
+describe('the summary’s clause in its other forms', () => {
+  const daoType = case02.outputs[32].type;
+  const daoGroup = case02.scriptGroups.find((g) => g.kind === 'type')!;
+  /** An output re-typed as a Nervos DAO-typed cell of 0 data bytes (94 bytes occupied). */
+  const outsideTheLifecycle = <T extends object>(output: T, capacity: string) => ({
+    ...output,
+    capacity,
+    commonKnowledgeSize: '94',
+    cellType: 'nervos-dao',
+    type: daoType,
+    daoPhase: { phase: 'unspendable', dataLength: 0 },
+  });
+  const MOVED = BigInt(3300000000);
+
+  it('counts several such cells and adds what they hold, exactly', async () => {
+    // case 02 with output 31 a second such cell: 33 CKB moved into it from the change at output 1,
+    // so it holds the 94 bytes it occupies (61 + 33 CKB); the one lock holds every output
+    serve({
+      ...case02,
+      outputs: case02.outputs.map((o, i) =>
+        i === 1
+          ? { ...o, capacity: (BigInt(o.capacity) - MOVED).toString() }
+          : i === 31
+            ? outsideTheLifecycle(o, (BigInt(o.capacity) + MOVED).toString())
+            : o
+      ),
+      scriptGroups: case02.scriptGroups.map((g) =>
+        g === daoGroup ? { ...g, outputIndices: [0, 31, 32] } : g
+      ),
+    });
+    render(<TransactionDetailPage />);
+    expect(text(await screen.findByTestId('tx-summary'))).toBe(
+      'ckb1…4cp2rpz9 asked to withdraw a Nervos DAO deposit of 1,001 CKB, made at #12; also creates 2 Nervos DAO-typed cells holding 294 CKB that can never be spent.'
+    );
+  });
+
+  it('goes on from a transfer’s sentence, the receiver and the mark one unit', async () => {
+    // main's plain transfer (0xe9826100…ae2e) with its one output re-typed: the summary's sentence
+    // is the transfer's ("… moved from A to B."), its full stop moved after the clause
+    serve({
+      ...transfer,
+      outputs: transfer.outputs.map((o) => outsideTheLifecycle(o, o.capacity)),
+      scriptGroups: [
+        ...transfer.scriptGroups,
+        { ...daoGroup, inputIndices: [], outputIndices: [0], witnessIndex: null, cycles: null },
+      ],
+    });
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    expect(text(summary)).toBe(
+      '578.98 CKB moved from ckb1…sg2jzelt to ckb1…9qm83gxr; also creates a Nervos DAO-typed cell of 578.98 CKB that can never be spent.'
+    );
+    // the one receiver and the sentence's mark stay one unit a line never breaks inside (main's
+    // rule for the full stop); the clause flows after it
+    expect(text(summary.querySelector('[data-nobreak]')!)).toBe('to ckb1…9qm83gxr;');
   });
 });
