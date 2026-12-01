@@ -539,10 +539,23 @@ async fn test_search_exact_script_hash_uses_reference_version_resolution() {
     let reference_hash = vec![0x93; 32];
 
     let mut batch = StoreBatch::new(store.as_ref());
+    // Re-pinned (lane I6B): the version is of a family, as every named version
+    // is (a version's name is its family's, `utils::version_words`; the row
+    // held a name with no family, a state no writer makes).
+    batch.put_script_family(
+        "searchable",
+        &ScriptFamilyInfo {
+            family_id: "searchable".into(),
+            name: "SearchableScript".into(),
+            versions_count: 1,
+            ..Default::default()
+        },
+    );
     batch.put_script_version(
         &reference_hash,
         &ScriptVersionInfo {
             version_hash: reference_hash.clone(),
+            family_id: Some("searchable".to_string()),
             name: Some("SearchableScript".to_string()),
             lock_cells_count: 1,
             lock_live_cells_count: 1,

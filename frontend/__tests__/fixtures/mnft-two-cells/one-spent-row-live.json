@@ -234,7 +234,7 @@
             "codeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
             "hashType": "data1"
           },
-          "typeName": "M-NFT",
+          "typeName": "m-NFT",
           "typeNameBy": "data1"
         },
         "dataHex": "0x005a5a5a5a5a5a5a5a0000",
@@ -455,7 +455,7 @@
           "codeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
           "hashType": "data1"
         },
-        "typeName": "M-NFT",
+        "typeName": "m-NFT",
         "typeNameBy": "data1"
       },
       {

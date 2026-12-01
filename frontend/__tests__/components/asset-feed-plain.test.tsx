@@ -57,7 +57,7 @@ const batch: GlobalActivity = activityRead({
       typeHashType: 'type',
       typeArgs: '0x1234',
       scriptHash: '0x' + '0b'.repeat(32),
-      scriptName: 'M-NFT',
+      scriptName: 'm-NFT',
     },
   ],
   recognizedTypes: [ITEM_TYPE.spore],

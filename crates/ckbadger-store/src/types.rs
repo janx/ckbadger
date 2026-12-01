@@ -1946,6 +1946,67 @@ pub struct ScriptFamilyInfo {
     pub retired_type_id: Option<RetiredTypeId>,
 }
 
+impl ScriptFamilyInfo {
+    /// The row a rollback writes back for a family row (lane I6B; READ-I6B R4): this row (a
+    /// journaled previous value) with the registry's fields of `now`, the row as it stands
+    /// before the rollback. Who writes each field:
+    /// - `name`, `description`, `website`, `category`, `retired_type_id`: label import alone,
+    ///   outside the block journal (`OUTSIDE_JOURNAL`); the rollup carries them as it found
+    ///   them. Taken from `now`: a journaled previous value of them may be words the import has
+    ///   since replaced, and no block would write them again.
+    /// - `deprecated`, `versions_count` and the usage counts and sums: the block writer's
+    ///   script rollup, journaled, which recomputes every family's at each block it runs (from
+    ///   the version rows and the script references' usage); label import also writes
+    ///   `versions_count`, outside the journal, at a start where version rows changed. Taken
+    ///   from this row: the values at the end of the fork point, which the next block's rollup
+    ///   recomputes in any case.
+    /// - `family_id`: the key, equal on both sides.
+    ///
+    /// The struct is destructured below with no `..`: a field added to the row does not
+    /// compile here until it is placed on one side.
+    pub fn with_registry_fields_of(self, now: &ScriptFamilyInfo) -> anyhow::Result<Self> {
+        let ScriptFamilyInfo {
+            family_id,
+            // label import's: taken from `now`
+            name: _,
+            description: _,
+            website: _,
+            category: _,
+            retired_type_id: _,
+            // the rollup's (`versions_count` label import's too): from the journaled row
+            deprecated,
+            versions_count,
+            live_cells_count,
+            cells_count,
+            lock_cells_count,
+            type_cells_count,
+            owned_capacity_sum,
+            owned_knowledge_sum,
+        } = self;
+        anyhow::ensure!(
+            family_id == now.family_id,
+            "script family row {family_id:?} restored over the row of family {:?}",
+            now.family_id
+        );
+        Ok(ScriptFamilyInfo {
+            family_id,
+            name: now.name.clone(),
+            description: now.description.clone(),
+            website: now.website.clone(),
+            category: now.category.clone(),
+            retired_type_id: now.retired_type_id.clone(),
+            deprecated,
+            versions_count,
+            live_cells_count,
+            cells_count,
+            lock_cells_count,
+            type_cells_count,
+            owned_capacity_sum,
+            owned_knowledge_sum,
+        })
+    }
+}
+
 /// A Type ID reference the registry declares retired, as a script of its own (registry 14): its
 /// code cell was consumed with no successor at `retired_at_block`, so from that block on it runs
 /// nothing and has the declaring family ([`crate::ScriptFamilyMembershipIndex`]). It registers

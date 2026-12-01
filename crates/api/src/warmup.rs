@@ -756,7 +756,7 @@ fn refresh_named_script_cache_sync(state: &AppState) -> anyhow::Result<()> {
         .filter(|(_, family)| crate::routes::scripts::is_listed_family(family))
         .map(|(family_id, family)| CachedScriptEntry {
             family_id: family_id.clone(),
-            name: family.name.clone(),
+            name: crate::utils::family_name(family).to_string(),
             live_cells_count: family.live_cells_count,
             declared_reference: family
                 .retired_type_id

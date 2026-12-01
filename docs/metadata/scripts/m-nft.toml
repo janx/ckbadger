@@ -6,7 +6,7 @@
 # deployment's own reference (by type, or a canonical data-hash reference) is not one of them and
 # stays. The evidence is the comment beside each value.
 
-name = "M-NFT"
+name = "m-NFT"
 
 [mainnet]
 [[mainnet.versions]]
