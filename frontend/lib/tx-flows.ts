@@ -290,6 +290,21 @@ export interface TxCells {
 }
 
 /**
+ * A Nervos DAO cell's phase in a refusal's words: a deposit, a withdrawing cell with its deposit's
+ * block, or a cell outside the DAO lifecycle with its data's length (lane X7).
+ */
+function phaseWords(phase: DaoPhase): string {
+  switch (phase.phase) {
+    case 'deposit':
+      return 'deposit';
+    case 'withdrawing':
+      return `withdrawing the deposit of block ${phase.depositBlock}`;
+    case 'unspendable':
+      return `unspendable (${phase.dataLength} ${phase.dataLength === 1 ? 'byte' : 'bytes'})`;
+  }
+}
+
+/**
  * One withdrawal request as the Nervos DAO pairs it (lane J6, second fix round): the deposit cell
  * spent at input `index` and the request cell created at output `index`, of the same capacity.
  */
@@ -314,7 +329,9 @@ export interface RequestPair {
  * that states no phase; a withdrawing output whose input at its index is no Nervos DAO deposit cell
  * of its capacity; a deposit input whose output at its index is no withdrawing cell (the DAO spends a
  * deposit into its request alone); a cell no participant holds; and pairs that are not the activity's
- * request actions (each names its cell's owner, capacity and deposit block).
+ * request actions (each names its cell's owner, capacity and deposit block). A Nervos DAO cell
+ * outside the DAO lifecycle (lane X7: its data not 8 bytes) is no request and no deposit: as an
+ * output it is passed over, as an input it is refused (the DAO script will not spend one).
  */
 export function nervosDaoRequestPairs(
   hash: string,
@@ -325,11 +342,17 @@ export function nervosDaoRequestPairs(
   const where = (side: 'input' | 'output', i: number, cell: TxCell | undefined) =>
     cell === undefined
       ? `no ${side} ${i}`
-      : `${side} ${i} (${cell.cellType ?? 'no class'}, ${cell.daoPhase ? (cell.daoPhase.phase === 'deposit' ? 'deposit' : `withdrawing the deposit of block ${cell.daoPhase.depositBlock}`) : 'no phase'}, ${cell.capacity ?? 'no capacity'} shannons, ${cell.address ?? 'no address'})`;
+      : `${side} ${i} (${cell.cellType ?? 'no class'}, ${cell.daoPhase ? phaseWords(cell.daoPhase) : 'no phase'}, ${cell.capacity ?? 'no capacity'} shannons, ${cell.address ?? 'no address'})`;
   const phaseOf = (side: 'input' | 'output', i: number, cell: TxCell | undefined) => {
     if (cell?.cellType !== 'nervos-dao') return null;
     if (!cell.daoPhase)
       throw new Error(`${hash}: ${where(side, i, cell)} is a Nervos DAO cell that states no phase`);
+    // a Nervos DAO cell outside the DAO lifecycle (lane X7): the DAO script will not spend it, so
+    // no transaction the chain holds consumes one
+    if (side === 'input' && cell.daoPhase.phase === 'unspendable')
+      throw new Error(
+        `${hash}: ${where(side, i, cell)} is a Nervos DAO cell the chain cannot spend`
+      );
     return cell.daoPhase.phase;
   };
   const holderOf = (side: 'input' | 'output', i: number, cell: TxCell) => {
@@ -339,7 +362,16 @@ export function nervosDaoRequestPairs(
   };
   const pairs: RequestPair[] = [];
   cells.outputs.forEach((output, i) => {
-    if (phaseOf('output', i, output) !== 'withdrawing') return;
+    switch (phaseOf('output', i, output)) {
+      // no Nervos DAO cell; a new deposit (its own action, `nervosDaoDeposits`); a Nervos DAO cell
+      // outside the DAO lifecycle (lane X7): no request, no deposit, nothing the DAO pairs
+      case null:
+      case 'deposit':
+      case 'unspendable':
+        return;
+      case 'withdrawing':
+        break;
+    }
     const input = cells.inputs[i];
     if (
       phaseOf('input', i, input) !== 'deposit' ||
