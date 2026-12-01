@@ -129,6 +129,34 @@ describe('CodeCellBoard', () => {
     render(<CodeCellBoard cell={{ ...cell, codeCellOf: [] }} />);
     expectPrompt(screen.getByRole('heading', { name: 'Code' }), 'Code');
   });
+  // lane C6's second fix round: the probe's new pages (the genesis code cell) found the scripts a
+  // binary is named by joined by a raw " / ", a line free to open with it: a run of names, each
+  // mark held to the name before it
+  it('draws the scripts that name it as a run, each slash held to the name before it', () => {
+    const script = (name: string) => ({ name, codeHash: reference, hashType: 'type' });
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          codeCellOf: [script('Default Lock'), script('Omnilock'), script('JoyID')],
+          cellOutputMolecule: {
+            bytes: '0x',
+            fields: [],
+            lockScriptHash: `0x${'66'.repeat(32)}`,
+            typeScriptHash: reference,
+          },
+        }}
+      />
+    );
+    const byType = screen.getByTestId('code-by-type-hash');
+    expect(byType.textContent!.replace(/\u00a0/g, ' ')).toMatch(
+      / live Default Lock \/ Omnilock \/ JoyID cells name it this way/
+    );
+    const held = [...byType.querySelectorAll('[data-separator]')]
+      .map((el) => el.textContent!.trim())
+      .filter((t) => t.endsWith('/'));
+    expect(held).toHaveLength(2);
+  });
   it('identifies this binary by canonical Type ID version ordinal and keeps reactivation at its original ordinal', () => {
     render(<CodeCellBoard cell={cell} />);
     expect(screen.getByText(fullText(/Version 2 · these bytes/))).toBeInTheDocument();

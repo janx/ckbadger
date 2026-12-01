@@ -1,4 +1,5 @@
-'use client';
+import { Fragment } from 'react';
+('use client');
 import Link from '@/components/ui/link';
 import type { Cell, CellElfAnalysis } from '@/lib/api';
 import { BlockLink } from '@/components/ui/block-link';
@@ -40,7 +41,25 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
   );
   const typeUsers = byType.reduce((n, reference) => n + liveUsers(reference), 0);
   const dataUsers = byData.reduce((n, reference) => n + liveUsers(reference), 0);
-  const who = names.length ? `${names.join(' / ')} ` : '';
+  // the scripts that name it, a run of names, each slash held to the name before it (lane C6's
+  // second fix round: the probe's genesis code cell drew them joined by a raw " / ")
+  const who =
+    names.length === 0 ? null : (
+      <>
+        <Facts>
+          {names.map((name, i) => (
+            <Fragment key={i}>
+              {i > 0 && (
+                <>
+                  <Separator mark="/" />{' '}
+                </>
+              )}
+              {name}
+            </Fragment>
+          ))}
+        </Facts>{' '}
+      </>
+    );
   return (
     <section aria-labelledby="code-cell-heading" className="min-w-0 space-y-3">
       {/* Rubbing × Song print, phase 5 (A8): the code, run on the script name(s) it is; a binary

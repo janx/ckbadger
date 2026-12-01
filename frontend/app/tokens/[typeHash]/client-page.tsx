@@ -41,7 +41,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
 import { percentOf } from '@/lib/format-unit';
-import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact, unitText } from '@/components/ui/units';
 /** The supply-event route always reports its total; a page without one is a contract break. */
 function supplyEventsTotal(page: { total?: number }): number {
   if (page.total === undefined) throw new Error('supply events page has no total');
@@ -279,7 +279,9 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
                   <AppLink look="inline" href={`/tx/${latest.data.data[0].txHash}`}>
                     <Utc8Date timestamp={latest.data.data[0].timestamp} />
                   </AppLink>
-                  : {activityHeadline(latest.data.data[0])}.
+                  {/* the headline's facts drawn by the helper, each dot held (lane C6's second fix
+                      round: the probe's ccBTC page drew "UTXOSwap · …" raw) */}
+                  : {unitText(activityHeadline(latest.data.data[0]))}.
                 </p>
               ) : (
                 <p className="text-text">No recorded token movements.</p>
