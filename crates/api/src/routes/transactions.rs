@@ -1040,9 +1040,11 @@ pub struct TransactionOutputResponse {
     pub address: String,
     pub status: Option<String>,
     pub consumed_by_tx: Option<String>,
-    /// Change (TX-22): this output's lock is a lock of the transaction's own
-    /// inputs and it carries no type script. Decided once, in
-    /// [`settle_fee_payers_and_change`].
+    /// Change (TX-22, lane E7): plain CKB given back to a spender that comes
+    /// out of the transaction with no more CKB than it put in. The output
+    /// carries no type script, its lock is a lock of the transaction's own
+    /// inputs, and that lock's outputs hold no more capacity than its inputs.
+    /// Decided once, in [`settle_fee_payers_and_change`].
     pub is_change: bool,
     /// The lock's args decoded by its family's layout (TX-20); `null` for a
     /// lock family without a known layout, and for args that do not fit it.
@@ -1229,9 +1231,14 @@ pub struct FeePayerResponse {
 /// The one rule for TX-18's fee payer and TX-22's change, over a detail's own
 /// resolved inputs and outputs. A lock's net flow is its outputs' capacity
 /// minus its inputs'; the payers are the locks whose net flow is negative.
-/// An output is change when its lock is an input lock and it has no type
-/// script. The cellbase's null input spends no cell (no lock, no capacity);
-/// any other input without both is an error.
+/// Change is plain CKB given back to a spender that comes out of the
+/// transaction with no more CKB than it put in (lane E7): an output is change
+/// when it has no type script and its lock is an input lock whose net flow is
+/// not positive. A lock whose outputs hold more than its inputs also received
+/// CKB here, and nothing on chain says which of its cells (or which part of
+/// one) holds what it received: none of its outputs is change. So a payer's
+/// plain outputs are always change. The cellbase's null input spends no cell
+/// (no lock, no capacity); any other input without both is an error.
 fn settle_fee_payers_and_change(
     inputs: &[TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
@@ -1264,7 +1271,10 @@ fn settle_fee_payers_and_change(
             }
         }
     }
-    for (index, output) in outputs.iter_mut().enumerate() {
+    // Each output's lock hash, an input lock's for the flows; the marks wait
+    // for every output's capacity to be summed.
+    let mut output_locks = Vec::with_capacity(outputs.len());
+    for (index, output) in outputs.iter().enumerate() {
         let lock = output
             .lock
             .as_ref()
@@ -1272,14 +1282,19 @@ fn settle_fee_payers_and_change(
         let hash = super::transaction_structure::script_hash(lock)
             .map_err(|e| error(format!("output {index} lock hash: {e}")))?;
         let value = capacity(&output.capacity, &format!("output {index}"))?;
-        output.is_change = false;
         if let Some(flow) = flows.get_mut(&hash) {
             flow.1 = flow
                 .1
                 .checked_add(value)
                 .ok_or_else(|| error("output capacity overflow".into()))?;
-            output.is_change = output.r#type.is_none();
         }
+        output_locks.push(hash);
+    }
+    for (output, hash) in outputs.iter_mut().zip(&output_locks) {
+        output.is_change = output.r#type.is_none()
+            && flows
+                .get(hash)
+                .is_some_and(|(spent, returned, _)| returned <= spent);
     }
     let mut payers: Vec<(u128, String, String)> = flows
         .into_iter()

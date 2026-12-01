@@ -67,7 +67,7 @@ const GET_TRANSACTIONS_MAX_PAGES: usize = 10_000;
 /// Findings listed in full; the rest are counted.
 const MAX_LISTED_FINDINGS: usize = 200;
 
-fn dao_type_script() -> Script {
+pub(super) fn dao_type_script() -> Script {
     Script {
         code_hash: DAO_TYPE_CODE_HASH.to_string(),
         hash_type: "type".to_string(),
@@ -313,7 +313,7 @@ impl NodeDaoObservation {
 
 /// Walk the node's live DAO cells, then replay every DAO consumption since
 /// `replay_from`. `Ok(Err(reason))` is an inconclusive source.
-async fn observe_node_dao_cells(
+pub(super) async fn observe_node_dao_cells(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
     network: Network,
@@ -500,14 +500,14 @@ async fn observe_node_dao_cells(
     }))
 }
 
-fn parse_hex_quantity(raw: &str, field: &str) -> anyhow::Result<u64> {
+pub(super) fn parse_hex_quantity(raw: &str, field: &str) -> anyhow::Result<u64> {
     let digits = raw
         .strip_prefix("0x")
         .ok_or_else(|| anyhow!("{field} '{raw}' is not 0x-prefixed hex"))?;
     u64::from_str_radix(digits, 16).map_err(|e| anyhow!("{field} '{raw}': {e}"))
 }
 
-async fn fetch_transaction(
+pub(super) async fn fetch_transaction(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
     cache: &mut HashMap<String, TransactionWithStatus>,

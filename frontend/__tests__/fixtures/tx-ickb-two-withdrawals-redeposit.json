@@ -282,7 +282,7 @@
       "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqq8ujg3nxxt2vch704l3uap2kgemrqtusjuvfnzrw",
       "status": "consumed",
       "consumedByTx": "0x814c44c45e33a496dc30f18131e01bf4b72282be58abd7f0fefff9a95b5c0dbc",
-      "isChange": true,
+      "isChange": false,
       "lockArgsDecoded": {
         "lock": "joyid",
         "pubkeyHash": "0xf924466632d4cc5fcfafe3ce85564676302f9097",
