@@ -9,9 +9,9 @@
   },
   "license": "MIT",
   "scripts": {
-    "dev": "pnpm --filter frontend dev",
-    "build": "pnpm --filter frontend build",
-    "lint": "pnpm --filter frontend lint",
+    "dev": "pnpm --filter ckbadger-frontend dev",
+    "build": "pnpm --filter ckbadger-frontend build",
+    "lint": "pnpm --filter ckbadger-frontend lint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "lefthook install",
