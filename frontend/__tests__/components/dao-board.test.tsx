@@ -864,6 +864,14 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     expect(facts).toHaveLength(3);
     for (const f of facts) expect(f).not.toMatch(/^·/);
     expect(facts.slice(0, 2).every((f) => f.endsWith('·'))).toBe(true);
+    // lane C6's fourth fix round (M2): the parenthetical's last fact, "unclaimed … in … live
+    // cells)", is long and its amount is not counted: the line says so (`LongFact`); it flows as
+    // words, the outer mark held to its last word (at 360 it stood a box of two lines)
+    const unclaimed = [...line.querySelectorAll('[data-facts] [data-facts] > [data-fact]')].at(-1)!;
+    expect(unclaimed.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'unclaimed 2 in 22,379 live cells) ·'
+    );
+    expect(unclaimed).not.toHaveClass('inline-block');
     expect(line).toHaveClass('text-small', 'text-text');
     const svg = within(issuance()).getByRole('img', { name: /split three ways/ });
     expect(svg.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

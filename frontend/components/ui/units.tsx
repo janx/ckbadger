@@ -537,7 +537,8 @@ function endOf(node: ReactNode): End {
   }
   if (!isValidElement(node)) return 'bare';
   if (node.type === LabelledFact) return 'box';
-  if (node.type === ProseFact) return endOf((node.props as { children?: ReactNode }).children);
+  if (node.type === ProseFact || node.type === LongFact)
+    return endOf((node.props as { children?: ReactNode }).children);
   // a nested run takes the mark into its last item, which keeps its own room (`Facts`' `close`)
   if (node.type === Facts) return 'box';
   return 'bare';
@@ -622,6 +623,9 @@ function wordsOf(node: unknown): Words {
   if (node.type === HeldMark)
     return { chars: 1 + wordsOf(props.mark).chars, unknown: wordsOf(props.mark).unknown };
   if (node.type === LabelledFact) return wordsOf([props.label, ' ', props.value]);
+  // a count the helper draws itself: its number and its noun, as it draws them
+  if (node.type === NoteCount)
+    return wordsOf(noteCountWords(node.props as NoteCountProps).join(' '));
   if (props.children === undefined) return { chars: 0, unknown: true };
   return wordsOf(props.children);
 }
@@ -699,6 +703,7 @@ function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
  */
 function drawItem(item: Item, close: ReactNode, emit: Emit, inFlow = false): ReactNode {
   if (isProse(item)) return drawProse((item.props as { children: ReactNode }).children, close);
+  if (isLong(item)) return drawLong((item.props as { children: ReactNode }).children, close);
   if (typeof item === 'string') return drawParts(readParts(item), close, emit);
   if (isPair(item)) return drawPair(item, close, emit);
   return close === undefined ? (item as ReactNode) : closedBy(item as ReactNode, close, inFlow);
@@ -718,6 +723,44 @@ export function ProseFact({ children }: { children: ReactNode }) {
 /** Whether an item of a run is prose (`ProseFact`). */
 function isProse(item: unknown): item is ReactElement {
   return isValidElement(item) && item.type === ProseFact;
+}
+
+/**
+ * A fact the call site says is long (lane C6's fourth fix round, M2): about 40 characters or more
+ * (`FLOW_CHARS`) where the helper cannot count them, its words drawn by elements it is not given
+ * as children (an amount drawn from a figure, a block link). It flows as a counted long fact does:
+ * no box, no room, its strings read as a run's strings are, its closing mark held to its last word
+ * (or after its last element, `closedBy`). For what the helper can count it is never needed.
+ */
+export function LongFact({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}
+
+/** Whether an item of a run is a long fact its call site names (`LongFact`). */
+function isLong(item: unknown): item is ReactElement {
+  return isValidElement(item) && item.type === LongFact;
+}
+
+/** A long fact drawn as a flowing item's pieces are (`Facts`): its last piece holds the mark. */
+function drawLong(words: ReactNode, close: ReactNode): ReactNode {
+  const parts = proseParts(words);
+  // one fact: a mark inside it would be no run's, drawn by nothing
+  if (parts.some(({ node }) => isValidElement(node) && node.type === Separator))
+    throw new Error('A LongFact is one fact: its separators belong to the run around it');
+  const end = parts.length - 1;
+  return parts.map(({ node, key }, k) => (
+    <Fragment key={key}>
+      {k < end
+        ? typeof node === 'string'
+          ? unitText(node)
+          : node
+        : typeof node === 'string'
+          ? drawParts(readParts(node), close)
+          : close === undefined
+            ? node
+            : closedBy(node, close, true)}
+    </Fragment>
+  ));
 }
 
 /** Prose drawn as text, its closing mark held to its last word (`ProseFact`). */
@@ -1097,7 +1140,7 @@ function itemForms(
   one = items.length === 1
 ) {
   return items.map(({ nodes, closed, prose }) => {
-    const flow = flows(nodes, closed);
+    const flow = (nodes.length === 1 && isLong(nodes[0])) || flows(nodes, closed);
     const last = nodes[nodes.length - 1];
     const bare = closed && !isPair(last as Item) && endOf(last as ReactNode) === 'bare';
     const unboxed = one || prose || flow;
@@ -1225,21 +1268,19 @@ export function factGhost(reading: Reading, lead?: string): ReactNode {
  * whatever the line's ink; the two one unit a line never breaks inside (`NoBreak`, as `countNoun`
  * asks of a count whose number is set apart). The noun agrees with the count (`countNoun`).
  */
-export function NoteCount({
-  count,
-  singular,
-  plural,
-}: {
-  count: number | bigint;
-  singular: string;
-  plural?: string;
-}) {
+type NoteCountProps = { count: number | bigint; singular: string; plural?: string };
+export function NoteCount(props: NoteCountProps) {
+  const [number, noun] = noteCountWords(props);
   return (
     <NoBreak data-note-count="">
-      <span className="text-text">{groupCount(count)}</span>{' '}
-      <span className="text-text-dim">{countNoun(count, singular, plural)}</span>
+      <span className="text-text">{number}</span> <span className="text-text-dim">{noun}</span>
     </NoBreak>
   );
+}
+
+/** A count's two words, its number and its noun: what `NoteCount` draws and a run counts. */
+function noteCountWords({ count, singular, plural }: NoteCountProps): [string, string] {
+  return [groupCount(count), countNoun(count, singular, plural)];
 }
 
 /** `unitText` for a node a component is given: a string is read, anything else stays as it is. */

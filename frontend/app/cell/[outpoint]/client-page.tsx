@@ -39,7 +39,7 @@ import { TitleId } from '@/components/ui/title-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
 import { cellLockFacts, lockWords, type LockWords } from '@/components/ui/lock-kind';
-import { Facts, Separator, unitText } from '@/components/ui/units';
+import { Facts, LongFact, Separator, unitText } from '@/components/ui/units';
 
 /** What `outpointParts` accepts, as the not-an-id page states it. */
 const OUTPOINT_RULE =
@@ -539,20 +539,25 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
             <p className="text-text text-small max-w-measure">
               <Facts>
                 deposit block <BlockLink look="inline" number={cell.daoInfo.depositBlockNumber} />
-                <Separator /> {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}
-                compensation{' '}
-                {/* the summary form, exact in its title: the cell's one exact amount is its
-                  capacity (ruling 4; polish lane L, 6.1) */}
-                <CkbAmount
-                  form="summary"
-                  shannons={parseShannons(
-                    cell.daoInfo.compensation,
-                    `DAO cell ${cell.txHash}:${cell.outputIndex} compensation`
-                  )}
-                  signed={false}
-                  tone="plain"
-                />
-                <DaoCompensationAt cell={cell} dao={cell.daoInfo} />
+                <Separator />{' '}
+                {/* long (lane C6's fourth fix round, M2): "compensation", its amount and the
+                    block it was read at, the amount and the block uncounted by the run */}
+                <LongFact>
+                  {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}
+                  compensation{' '}
+                  {/* the summary form, exact in its title: the cell's one exact amount is its
+                    capacity (ruling 4; polish lane L, 6.1) */}
+                  <CkbAmount
+                    form="summary"
+                    shannons={parseShannons(
+                      cell.daoInfo.compensation,
+                      `DAO cell ${cell.txHash}:${cell.outputIndex} compensation`
+                    )}
+                    signed={false}
+                    tone="plain"
+                  />
+                  <DaoCompensationAt cell={cell} dao={cell.daoInfo} />
+                </LongFact>
               </Facts>
             </p>
           </DetailSection>

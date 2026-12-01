@@ -259,16 +259,19 @@ The 640–767 band has one content width to design for. Below 640 the container 
   `components/ui/units.tsx`), the mark and the space before it are held to the last character
   before them (inside a unit, after a count's noun). After a page's element (a link, a button, an
   amount), which the helper never draws into, the mark is a box of no width after the element,
-  its words shown into 2ch of room the item's box keeps on its right, or, where the item flows as
-  words, over the run's next space, widened by 2ch for it; a run nested at an item's end and a
-  label held to its value (`labelled`) take the mark into their own last box, after their last
-  word. What follows from it: a separated run breaks BETWEEN its items. A fact shorter than 40
-  characters with its dot (what the line of a 360 px page holds at 14 px: 328 px at 0.6 em a
-  glyph) is one box, whole wherever it fits its line; a longer one flows as words do, its dot held
-  to its last character (the lead's amendment of board 18: a box wider than its line moved to a line of
-  its own and left a short line before it); a fact whose words the helper cannot count (an amount,
-  an id drawn from its value) stays a box unless what it can count is already that long; prose
-  (`ProseFact`) always flows. A label and its value given as one (`labelled`, a pair) are held by
+  its words shown into 2ch of room the item's box keeps on its right; where the item flows as
+  words, a short element and its mark are a box of their own with that room, and a long one (its
+  words given as children the helper counts, 40 or more) keeps its mark by a no-break space after
+  it; a run nested at an item's end and a label held to its value (`labelled`) take the mark into
+  their own last box, after their last word. What follows from it: a separated run breaks BETWEEN
+  its items. A fact shorter than 40 characters with its dot (what the line of a 360 px page holds
+  at 14 px: 328 px at 0.6 em a glyph) is one box, whole wherever it fits its line; a longer one
+  flows as words do, its dot held to its last character (the lead's amendment of board 18: a box
+  wider than its line moved to a line of its own and left a short line before it). The helper
+  counts strings, the strings an element is given as its children, and the counts it draws itself
+  (`NoteCount`); a fact whose words it cannot count (an amount, a block link, an id drawn from
+  its value) stays a box unless what it can count is already that long, or its call site says it
+  is long (`LongFact`); prose (`ProseFact`) always flows. A label and its value given as one (`labelled`, a pair) are held by
   a box of their own; no hold is guessed from a string's figures. An item a condition leaves out
   is dropped with its mark; an empty value keeps its dot. The helper takes items: a string of
   facts joined by " · " (`unitText`), a run written as JSX with `<Separator />` between its items

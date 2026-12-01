@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { Fragment, type ReactNode } from 'react';
 import {
@@ -8,6 +8,8 @@ import {
   factList,
   HeldMark,
   labelled,
+  LongFact,
+  NoteCount,
   readingShape,
   Separator,
   unitText,
@@ -1074,6 +1076,72 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
       </p>
     ).container.querySelector('[data-fact]')!;
     expect(box).toHaveClass('inline-block', 'pr-[2ch]');
+  });
+
+  // a count the helper draws itself (`NoteCount`: its number and its noun) is counted as it is
+  // drawn: the script page's census, "848,311 live cells use Default Lock as their lock" (49
+  // characters), stood a box narrower than its words by its room and wrapped a word early
+  it('counts a count it draws itself by the words it draws (M2)', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <NoteCount count={848311} singular="live cell" /> use Default Lock as their lock
+          <Separator /> <NoteCount count={3} singular="cell" /> in it
+          <Separator /> the last
+        </Facts>
+      </p>
+    );
+    const [census, short] = [...container.querySelectorAll('[data-fact]')];
+    expect(census.textContent).toMatch(/^848,311 live cells use Default Lock as their lock/);
+    expect(census).not.toHaveClass('inline-block');
+    // a short one is a box, its mark held to its last word
+    expect(short).toHaveClass('inline-block');
+    expect(short.textContent).toBe('3 cells in it ·');
+  });
+
+  // an item whose words the helper cannot count (an amount drawn from a figure it is given, a
+  // block link) and the call site knows is long (`LongFact`): it flows as a counted long fact
+  // does, no box, no room, its mark held to its last word (/dao's miners line at 360: "unclaimed
+  // 849,338,876 in 22,315 live cells) ·", 46 characters, stood a box of two lines after a short one)
+  it('flows an item the call site says is long, its mark held to its last word (M2)', () => {
+    function Drawn({ value }: { value: string }) {
+      return <span>{value}</span>;
+    }
+    const { container } = render(
+      <p>
+        <Facts>
+          <span>(claimed</span> <Drawn value="767,878,014" />
+          <Separator />
+          <LongFact>
+            unclaimed <Drawn value="849,338,876" /> in 22,315 live cells)
+          </LongFact>
+          <Separator /> burnt
+        </Facts>
+      </p>
+    );
+    const [claimed, unclaimed] = [...container.querySelectorAll('[data-fact]')];
+    expect(claimed).toHaveClass('inline-block');
+    expect(unclaimed).not.toHaveClass('inline-block');
+    expect(unclaimed.className).not.toMatch(/pr-\[2ch\]/);
+    const marks = [...unclaimed.querySelectorAll('[data-separator]')];
+    expect(marks).toHaveLength(1);
+    expect(marks[0].textContent!.endsWith(') ·')).toBe(true);
+    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '(claimed 767,878,014 · unclaimed 849,338,876 in 22,315 live cells) · burnt'
+    );
+    // one fact: a mark inside it is refused, by name
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(
+        <Facts>
+          <LongFact>
+            a <Separator /> b
+          </LongFact>
+          <Separator /> c
+        </Facts>
+      )
+    ).toThrow(/A LongFact is one fact/);
+    quiet.mockRestore();
   });
 
   it('keeps a readout’s room the reading’s: its ghost’s items flow or box as the reading’s (M2)', () => {

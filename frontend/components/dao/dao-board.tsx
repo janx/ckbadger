@@ -47,7 +47,15 @@ import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
-import { Facts, factList, NoteCount, Separator, unitNode, ProseFact } from '@/components/ui/units';
+import {
+  Facts,
+  factList,
+  LongFact,
+  NoteCount,
+  Separator,
+  unitNode,
+  ProseFact,
+} from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -564,9 +572,13 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
               <span className="text-text-dim">(claimed</span>{' '}
               <Amount form="summary" value={claimed.toString()} />
               <Separator mark={<span className="text-text-dim">·</span>} />
-              <span className="text-text-dim">unclaimed</span>{' '}
-              <Amount form="summary" value={unclaimed.toString()} />{' '}
-              <span className="text-text-dim">in {liveCells})</span>
+              {/* long (lane C6's fourth fix round, M2): its amount and its count of cells, the
+                  amount uncounted by the run ("unclaimed 849,338,876 in 22,315 live cells)") */}
+              <LongFact>
+                <span className="text-text-dim">unclaimed</span>{' '}
+                <Amount form="summary" value={unclaimed.toString()} />{' '}
+                <span className="text-text-dim">in {liveCells})</span>
+              </LongFact>
             </Facts>
             <Separator mark={<span className="text-text-dim">·</span>} />
             <span className="text-text-dim">burnt</span>{' '}

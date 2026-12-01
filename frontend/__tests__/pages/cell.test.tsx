@@ -460,6 +460,11 @@ describe('CellDetailPage', () => {
     expect(line).toHaveTextContent(
       /^deposit block #123 · unclaimed compensation 12,345 CKB, at block #21,016,902$/
     );
+    // lane C6's fourth fix round (M2): the compensation's fact is long and its amount and block are
+    // not counted: the line says so (`LongFact`), so it flows as words after the deposit block
+    const compensation = [...line.querySelectorAll('[data-fact]')].at(-1)!;
+    expect(compensation.textContent).toMatch(/^unclaimed compensation/);
+    expect(compensation).not.toHaveClass('inline-block');
     expect(within(line).getByRole('link', { name: '#21,016,902' })).toHaveAttribute(
       'href',
       '/mainnet/blocks/21016902'

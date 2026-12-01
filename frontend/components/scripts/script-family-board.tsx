@@ -48,6 +48,7 @@ import {
 import { axisTicks, formatChartHover } from '@/components/charts/chart-model';
 import {
   Facts,
+  LongFact,
   factList,
   labelled,
   NoteCount,
@@ -826,9 +827,14 @@ export function ScriptHistoryNotes({
       {peak && (
         <NoteSentence inline={inline} testId="script-history-peak">
           <Facts>
-            CKB held peaked at{' '}
-            <CkbAmount form="summary" shannons={BigInt(peak.value)} signed={false} tone="plain" />{' '}
-            on {unitNode(peak.date)}
+            {/* long by its words (lane C6's fourth fix round, M2): "CKB held peaked at", " CKB
+                on" and a date are 37 characters before the amount and its mark, which the run
+                cannot count (`LongFact`) */}
+            <LongFact>
+              CKB held peaked at{' '}
+              <CkbAmount form="summary" shannons={BigInt(peak.value)} signed={false} tone="plain" />{' '}
+              on {unitNode(peak.date)}
+            </LongFact>
             {capacity > BigInt(0) && (
               <>
                 <Separator /> occupied is now{' '}
@@ -1108,20 +1114,25 @@ export function ScriptCellsSummary({ family }: { family: ScriptFamilyDetail }) {
         <NoteCount count={family.liveCellsCount} singular="live cell" /> use{' '}
         <span className="text-text">{family.name}</span> {role}
         <Separator />{' '}
-        <CkbAmount
-          form="summary"
-          shannons={BigInt(family.ownedCapacitySum)}
-          signed={false}
-          tone="plain"
-        />
-        ,{' '}
-        <CkbAmount
-          form="summary"
-          shannons={BigInt(family.ownedKnowledgeSum)}
-          signed={false}
-          tone="plain"
-        />{' '}
-        of it occupied
+        {/* long (lane C6's fourth fix round, M2): two amounts the run cannot count, a family's
+            held CKB and its occupied part, with their words ("47,098,471,771 CKB, 63,084,863
+            CKB of it occupied", 47 characters, wider than a phone's line) */}
+        <LongFact>
+          <CkbAmount
+            form="summary"
+            shannons={BigInt(family.ownedCapacitySum)}
+            signed={false}
+            tone="plain"
+          />
+          ,{' '}
+          <CkbAmount
+            form="summary"
+            shannons={BigInt(family.ownedKnowledgeSum)}
+            signed={false}
+            tone="plain"
+          />{' '}
+          of it occupied
+        </LongFact>
       </Facts>
     </span>
   );

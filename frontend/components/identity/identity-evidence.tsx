@@ -130,23 +130,28 @@ function Items({ items }: { items: ReactNode[] }) {
 
 /** A key the witness stores, with the algorithm that verifies it as a tag (owner, manager). */
 function WitnessKey({ k, note }: { k: { algorithm: number; argsHex: string }; note?: ReactNode }) {
-  // the key and its note: a separated run, the dot quiet (the note given as its words)
+  // the key and its note: a separated run, the dot quiet (the note given as its words); the key's
+  // hex is the run's own words, breaking anywhere, so the mark after it is held to its last
+  // characters (lane C6's fourth fix round: a page's span of the hex left the mark to open a line
+  // where the hex filled its last line to the end)
   return (
-    <Facts>
-      <span
-        data-role="algorithm"
-        className="text-meta text-text-dim border-base-border whitespace-nowrap border px-[5px] leading-4"
-      >
-        algorithm {k.algorithm}
-      </span>{' '}
-      <span className="[overflow-wrap:anywhere]">{k.argsHex}</span>
-      {note && (
-        <>
-          <Separator mark={<Dim>·</Dim>} />
-          {note}
-        </>
-      )}
-    </Facts>
+    <span className="[overflow-wrap:anywhere]">
+      <Facts>
+        <span
+          data-role="algorithm"
+          className="text-meta text-text-dim border-base-border whitespace-nowrap border px-[5px] leading-4"
+        >
+          algorithm {k.algorithm}
+        </span>{' '}
+        {k.argsHex}
+        {note && (
+          <>
+            <Separator mark={<Dim>·</Dim>} />
+            {note}
+          </>
+        )}
+      </Facts>
+    </span>
   );
 }
 
