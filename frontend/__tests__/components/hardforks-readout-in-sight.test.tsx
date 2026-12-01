@@ -5,6 +5,9 @@ import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import * as timeline from '@/components/hardforks/vm-lane-timeline';
 import * as statusLineFit from '@/lib/status-line-fit';
 import { readingShape } from '@/components/ui/units';
+import postcss, { type AtRule, type Node as CssNode } from 'postcss';
+import tailwindcss from 'tailwindcss';
+import tailwindConfig from '@/tailwind.config';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 import type { HardforkHashTypeLaneF2 } from '@/lib/api';
 
@@ -119,7 +122,12 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
     it(`stands at the window’s foot over the plot, above the status line and the safe area: the same row (${width} px)`, () => {
       const { svg, row, frame } = mount(width);
       expect(frame, 'the row stands in a frame that sticks').not.toBeNull();
-      expect(frame).toHaveClass('sticky', 'z-30', 'mt-3');
+      // re-pinned (fix round, READ-HF7 H1b): every class that stands the row at the foot holds only
+      // where the browser clips (`@supports (overflow: clip)`); elsewhere the row is main's, in its
+      // place (the stylesheet's rules: the test below)
+      const AT = 'supports-[overflow:clip]:';
+      expect(frame).toHaveClass(`${AT}sticky`, `${AT}z-30`, 'mt-3');
+      expect(frame).not.toHaveClass('sticky');
       // its foot over the status line (26 px), the phone's safe area and 8 px of room under its
       // words, lifted by what its tallest reading's room asks more than what it reads now
       // (`--readout-lift`, set where it is measured)
@@ -127,17 +135,17 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
       expect(frame!.style.getPropertyValue('--readout-foot')).toBe(
         `calc(${STATUS_LINE_HEIGHT_PX}px + env(safe-area-inset-bottom, 0px) + 8px)`
       );
-      expect(frame).toHaveClass('bottom-[calc(var(--readout-foot)+var(--readout-lift,0px))]');
+      expect(frame).toHaveClass(`${AT}bottom-[calc(var(--readout-foot)+var(--readout-lift,0px))]`);
       // the ground at the window's foot, from the palette, over the plot; and under its words, down
       // past the status line, the same ground (what the plot's span does not clip away)
       expect(frame).toHaveClass(
-        'bg-[var(--c-sky-bottom)]',
-        "after:content-['']",
-        'after:absolute',
-        'after:inset-x-0',
-        'after:top-full',
-        'after:h-screen',
-        'after:bg-[var(--c-sky-bottom)]'
+        `${AT}bg-[var(--c-sky-bottom)]`,
+        `${AT}after:content-['']`,
+        `${AT}after:absolute`,
+        `${AT}after:inset-x-0`,
+        `${AT}after:top-full`,
+        `${AT}after:h-screen`,
+        `${AT}after:bg-[var(--c-sky-bottom)]`
       );
       expect(frame!.className).not.toMatch(/#[0-9a-f]{3,8}\b/i);
       // what it sticks over: the plot, from the svg's top to the row (not the key above it), which
@@ -262,6 +270,72 @@ describe('the script version readout in sight (board 15, ask 5)', () => {
     fireEvent.pointerMove(hit, { clientX: 190, clientY: 603 });
     expect(words(row)).toMatch(/^Unregistered A · version /);
   });
+
+  // Fix round (READ-HF7 H1b): a browser that does not know `overflow: clip` (Safari before 16) does
+  // not clip the span, and the row's ground (a window high under it) covered everything under the
+  // row in its place: the evidence, today's use, the caption, the cards. The row stands at the foot
+  // only where the clip holds: every rule of the frame but its margin is inside
+  // `@supports (overflow: clip)`, read from the stylesheet the build makes of its classes
+  it('stands at the foot only where the browser clips: every rule of the frame but its margin is under @supports (overflow: clip) (H1b)', async () => {
+    const { frame } = mount(1200);
+    const result = await postcss([
+      tailwindcss({ ...tailwindConfig, content: [{ raw: frame!.className, extension: 'html' }] }),
+    ]).process('@tailwind utilities;', { from: undefined });
+    const rules: { selector: string; decls: string[]; clipped: boolean }[] = [];
+    result.root.walkRules((rule) => {
+      let clipped = false;
+      for (let up = rule.parent as CssNode | undefined; up; up = up.parent as CssNode | undefined)
+        if (up.type === 'atrule' && (up as AtRule).name === 'supports')
+          clipped ||= /^\(overflow:\s*clip\)$/.test((up as AtRule).params);
+      const decls: string[] = [];
+      rule.walkDecls((decl) => {
+        decls.push(`${decl.prop}: ${decl.value}`);
+      });
+      rules.push({ selector: rule.selector, decls, clipped });
+    });
+    // outside the condition: the margin alone (main's place in the flow)
+    expect(rules.filter((r) => !r.clipped).flatMap((r) => r.decls)).toEqual([
+      'margin-top: 0.75rem',
+    ]);
+    const inside = rules.filter((r) => r.clipped);
+    const has = (decl: RegExp, after = false) =>
+      inside.some(
+        (r) => r.selector.endsWith('::after') === after && r.decls.some((d) => decl.test(d))
+      );
+    expect(has(/^position: sticky$/)).toBe(true);
+    expect(has(/^z-index: 30$/)).toBe(true);
+    expect(has(/^bottom: calc\(var\(--readout-foot\) \+ var\(--readout-lift,\s?0px\)\)$/)).toBe(
+      true
+    );
+    expect(has(/^background-color: var\(--c-sky-bottom\)$/)).toBe(true);
+    for (const decl of [
+      /^--tw-content: ''$/,
+      /^content: var\(--tw-content\)$/,
+      /^position: absolute$/,
+      /^top: 100%$/,
+      /^height: 100vh$/,
+      /^background-color: var\(--c-sky-bottom\)$/,
+    ])
+      expect(has(decl, true), String(decl)).toBe(true);
+  });
+
+  // Fix round (READ-HF7 H2): the lift reads the frame's words and its measured room; both are drawn
+  // whatever the data (the timeline's frame, ReadoutRow's words and its layer for `measure`), so
+  // nothing at render time refuses their absence: this test holds the structure instead
+  for (const width of [1200, 358])
+    it(`holds in its frame one row's words and one measured room, whatever it reads (${width} px)`, () => {
+      const { svg, frame } = mount(width);
+      const one = () => {
+        expect(frame!.querySelectorAll('[data-readout-words]')).toHaveLength(1);
+        expect(frame!.querySelectorAll('[data-readout-measure]')).toHaveLength(1);
+      };
+      one();
+      const dot = svg.querySelector('[data-lane-dot]')!;
+      fireEvent.focus(dot);
+      one();
+      fireEvent.click(dot);
+      one();
+    });
 
   it('lifts the row by its tallest reading’s room less what it reads now, and refuses a reading taller than that room', () => {
     expect(readoutLift).toBeTypeOf('function');

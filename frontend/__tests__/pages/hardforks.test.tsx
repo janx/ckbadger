@@ -761,6 +761,32 @@ describe('HardforksPage', () => {
       );
     });
 
+    // Fix round (READ-HF7 H2): a status the page does not know (an API newer than the page; the
+    // reader measured "scheduled") threw in the card's render and took the whole page to the error
+    // page. It is refused where the answer is read into the page's own reading of an edition, and
+    // only that edition's card says so; the other card, the figure and the consensus stand.
+    it('says on its own card that an edition’s status cannot be read, the rest of the page standing (H2)', async () => {
+      const { default: HardforksPage } = await import('@/app/hardforks/page');
+      getHardforksMock.mockResolvedValue({
+        ...mockTimeline,
+        events: [{ ...meepoEvent, status: 'scheduled' as unknown as 'upcoming' }, miranaEvent],
+      });
+      render(<HardforksPage />);
+      const meepo = await screen.findByRole('article', {
+        name: 'CKB Edition Meepo status scheduled is not one this page knows',
+      });
+      expect(meepo.textContent).not.toMatch(/Added CKB-VM|referenc|reached/);
+      expect(
+        screen.getByRole('article', { name: 'CKB Edition Mirana activated' })
+      ).toBeInTheDocument();
+      expect(story(screen.getByRole('article', { name: 'CKB Edition Mirana activated' }))).toBe(
+        'Added CKB-VM version 1 and the hash type data1 to pin it. Cells have referenced 17 known script versions with data1.'
+      );
+      expect(screen.getByRole('img', { name: /Which VM each hash type runs/ })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'consensus' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('dates a data1 script deployed before Mirana once the index is past it', async () => {
       const { default: HardforksPage } = await import('@/app/hardforks/page');
       getHardforksMock.mockResolvedValue({
