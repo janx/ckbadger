@@ -68,8 +68,9 @@ export interface HeldDay {
  * to B" of a series that peaked at 40 × B and fell 97 %), a verb a turn — "rose from … to … on …,
  * then fell to …" — in the summary form (cut, each figure's exact value in its title), its dates
  * whole. A turn is said only where its figure prints apart from the turns said beside it (lane A7:
- * it said "fell from 2,679 CKB on 2021-05-06 to 2,679 CKB on 2021-05-14" of a dip under 0.0001 CKB).
- * The reading ink on the prose measure.
+ * it said "fell from 2,679 CKB on 2021-05-06 to 2,679 CKB on 2021-05-14" of a dip under 0.0001 CKB),
+ * and the day its last value began only where that day's change prints apart (lane A7b: the
+ * shape's `since`). The reading ink on the prose measure.
  */
 export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
   // the form every figure of the sentence is printed in (R5's prose: cut, its exact value its title)

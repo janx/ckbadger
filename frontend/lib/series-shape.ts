@@ -17,7 +17,8 @@
  * print decides which turns are SAID, never a verb: a verb is still the order of two exact values,
  * and as a print that cuts is monotonic (a larger value never prints smaller), two turns whose
  * figures print apart are in the order of their values. A series that moved but whose every day
- * prints as one figure has no move a figure can show: it is `alike`.
+ * prints as one figure has no move a figure can show: it is `alike`. So too the day its last value
+ * began is said only where that day's change prints apart (lane A7b, board 18, ask 3).
  */
 export interface ShapeDay {
   date: string;
@@ -32,7 +33,8 @@ export type SeriesShape =
   /**
    * The series moved: the turns its figures can say, in the order they came, the first day and the
    * last at the ends, each figure printed apart from the turn before it; `since`, the day its last
-   * value began where it has held it more than one day.
+   * value began where it has held it more than one day and that day's change prints apart (the
+   * figure printed for the day before differs from its own).
    */
   | { kind: 'moved'; turns: ShapeDay[]; since: string | null }
   /**
@@ -55,7 +57,16 @@ export function seriesShape(
   let start = days.length - 1;
   while (start > 0 && days[start - 1].value === last.value) start--;
   if (start === 0) return { kind: 'flat', value: last.value, since: first.date };
-  const since = start < days.length - 1 ? days[start].date : null;
+  // The day the last value began is said where that value has held more than one day and where
+  // that day's change prints apart: the figure printed for the day before and the figure printed
+  // for that day differ (lane A7b, board 18, ask 3). Where they print alike no figure shows the
+  // change, and a reader dates the last figure by it ("rose from 8,040 CKB on 2022-03-18 to 20,101
+  // CKB; unchanged since 2024-12-20" of a figure first printed on 2022-08-21, the change that day
+  // 0.00001423 CKB): no day is said, and none in its place.
+  const since =
+    start < days.length - 1 && printed(days[start - 1].value) !== printed(days[start].value)
+      ? days[start].date
+      : null;
   let peak = 0;
   let trough = 0;
   days.forEach((d, i) => {
