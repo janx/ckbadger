@@ -45,6 +45,7 @@ import { partyIdentity } from '@/lib/tx-detail-model';
  */
 export type WhatMovedHover =
   | { t: 'party'; party: ParticipantInfo }
+  | { t: 'complete'; party: ParticipantInfo | null }
   | { t: 'asset'; asset: FlowAsset };
 
 /** The ribbon form needs this much width; narrower, each flow is a list (RESPONSIVE_LAYOUT rule 4). */
@@ -89,7 +90,9 @@ function markOf(asset: FlowAsset): AssetClass {
       ? 'objects'
       : asset.kind === 'identity'
         ? 'identities'
-        : asset.kind === 'dao-deposit' || asset.kind === 'dao-request'
+        : asset.kind === 'dao-deposit' ||
+            asset.kind === 'dao-request' ||
+            asset.kind === 'dao-complete'
           ? 'dao'
           : 'ckb';
 }
@@ -102,6 +105,7 @@ function colorOf(asset: FlowAsset): string {
     // its mark and of compensation
     case 'dao-deposit':
     case 'dao-request':
+    case 'dao-complete':
       return CLASS_COLORS.dao;
     case 'token':
       return FLOW_COLORS.tokens;
@@ -121,7 +125,7 @@ function endColor(asset: FlowAsset, end: FlowEnd): string {
     ? FLOW_COLORS.fee
     : end.t === 'compensation'
       ? FLOW_COLORS.compensation
-      : isDaoCellEnd(end)
+      : isDaoCellEnd(end) || end.t === 'complete'
         ? CLASS_COLORS.dao
         : colorOf(asset);
 }
@@ -133,7 +137,7 @@ function isDaoCellEnd(end: FlowEnd): end is Extract<FlowEnd, { t: 'deposit' | 'r
 
 /** Whether an end is a terminal, which stands for no party: its bar is dashed. */
 function isTerminal(end: FlowEnd): boolean {
-  return end.t !== 'party' && !isDaoCellEnd(end);
+  return end.t !== 'party' && end.t !== 'complete' && !isDaoCellEnd(end);
 }
 
 /**
@@ -141,7 +145,7 @@ function isTerminal(end: FlowEnd): boolean {
  * J6); a terminal stands for none.
  */
 function partyOf(end: FlowEnd): ParticipantInfo {
-  if (end.t === 'party' || isDaoCellEnd(end)) return end.party;
+  if (end.t === 'party' || end.t === 'complete' || isDaoCellEnd(end)) return end.party;
   throw new Error(`a ${end.t} end stands for no party`);
 }
 
@@ -172,7 +176,7 @@ function ribbonLook(
  * terminal by its kind.
  */
 function endKey(end: FlowEnd, flow: TxFlow): string {
-  return end.t === 'party' || isDaoCellEnd(end)
+  return end.t === 'party' || end.t === 'complete' || isDaoCellEnd(end)
     ? `${end.t}:${partyIdentity(end.party, `What moved, the ${flow.key} flow`)}`
     : end.t;
 }
@@ -189,6 +193,7 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
     // its cells' type runs, no party
     case 'dao-deposit':
     case 'dao-request':
+    case 'dao-complete':
       return 'Nervos DAO';
     case 'token':
       return asset.item.symbol?.trim() || shortenHash(asset.item.typeScriptHash, size);
@@ -214,7 +219,10 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
  * below).
  */
 function assetHref(asset: FlowAsset, at: string): string | null {
-  return asset.kind === 'ckb' || asset.kind === 'dao-deposit' || asset.kind === 'dao-request'
+  return asset.kind === 'ckb' ||
+    asset.kind === 'dao-deposit' ||
+    asset.kind === 'dao-request' ||
+    asset.kind === 'dao-complete'
     ? null
     : itemDeltaHref(asset.item, at);
 }
@@ -225,7 +233,12 @@ function assetHref(asset: FlowAsset, at: string): string | null {
  * were the column form, a token's the exact form); an object or identity moves whole, so none.
  */
 function Amount({ asset, amount, size }: { asset: FlowAsset; amount: bigint; size: ShortSize }) {
-  if (asset.kind === 'ckb' || asset.kind === 'dao-deposit' || asset.kind === 'dao-request')
+  if (
+    asset.kind === 'ckb' ||
+    asset.kind === 'dao-deposit' ||
+    asset.kind === 'dao-request' ||
+    asset.kind === 'dao-complete'
+  )
     return <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />;
   if (asset.kind !== 'token') return null;
   const decimals = asset.item.decimals ?? null;
@@ -250,7 +263,7 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
     case 'miner':
       return { who: 'the miner', role: 'fee' };
     case 'compensation':
-      return { who: 'Nervos DAO', role: 'compensation' };
+      return { who: 'no holder before', role: 'compensation' };
     case 'minted':
       return { who: 'no holder before', role: 'minted' };
     case 'burnt':
@@ -260,6 +273,7 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
     case 'party':
     case 'deposit':
     case 'request':
+    case 'complete':
       throw new Error(`a ${end.t} end is a party's, not a terminal`);
   }
 }
@@ -315,7 +329,7 @@ function EndText({
   fold: PartiesFold;
 }) {
   const alignClass = align === 'right' ? 'text-right' : 'text-left';
-  if (end.t === 'party' || isDaoCellEnd(end)) {
+  if (end.t === 'party' || end.t === 'complete' || isDaoCellEnd(end)) {
     const lock = partyLock(end.party);
     return (
       <div className={cn('leading-row min-w-0', alignClass)}>
@@ -365,6 +379,12 @@ function EndText({
               {ASKED_TO_WITHDRAW}
             </div>
           </>
+        )}
+        {end.t === 'complete' && (
+          <div data-complete-words="" className="text-gold text-small">
+            Nervos DAO withdrawal
+            {end.cells === 1 ? null : <> · {unitNode(formatCount(end.cells, 'cell'))}</>}
+          </div>
         )}
         {/* its Nervos DAO steps, so a ribbon to it is not read as a payment (lane P1 follow-up), in
             the DAO's gold, as its compensation is; each on a line of its own with the step's own
@@ -570,6 +590,10 @@ function flowName(
         // the parties once, where the first of them is drawn
         if (!counted) parts.push(formatCount(parties, 'party', 'parties'));
         counted = true;
+      } else if (end.t === 'complete') {
+        parts.push(
+          `${end.cells === 1 ? 'a' : end.cells.toLocaleString('en-US')} Nervos DAO withdrawal ${end.cells === 1 ? 'cell' : 'cells'}`
+        );
       } else if (end.t === 'deposit') {
         // whose cell it is: the one giver's own ("it still holds"), one of the givers', another's
         const cells = end.cells === 1 ? 'a Nervos DAO cell' : `${end.cells} Nervos DAO cells`;
@@ -586,7 +610,20 @@ function flowName(
       throw new Error(`a ${assetName(asset, size)} flow with no end on its ${side} side`);
     return parts.join(' and ');
   };
-  const subject = asset.kind === 'dao-deposit' ? 'CKB' : assetName(asset, size);
+  const completed = flow.from.flatMap((end) => (end.t === 'complete' ? [end] : []));
+  if (completed.length > 0) {
+    const cellCount = completed.reduce((count, end) => count + end.cells, 0);
+    const sourceParts = [
+      `${formatCount(cellCount, 'Nervos DAO withdrawal cell', 'Nervos DAO withdrawal cells')} of ${formatCount(completed.length, 'holder')}`,
+    ];
+    if (flow.from.some((end) => end.t === 'compensation'))
+      sourceParts.push('no holder before (compensation)');
+    const ordinary = flow.from.filter((end) => end.t === 'party').length;
+    if (ordinary > 0) sourceParts.push(formatCount(ordinary, 'ordinary CKB giver'));
+    return `CKB from ${sourceParts.join(' and ')} to ${words(to, 'receiving')}`;
+  }
+  const subject =
+    asset.kind === 'dao-deposit' || asset.kind === 'dao-complete' ? 'CKB' : assetName(asset, size);
   return `${subject} from ${words(from, 'giving')} to ${words(to, 'receiving')}`;
 }
 
@@ -842,9 +879,23 @@ function RibbonStrip({
                 which === 'from' ? 'flex-row-reverse' : 'flex-row'
               )}
               style={{ top: s.tops[i], height: s.heights[i] }}
-              onMouseEnter={() => !terminal && onHover?.({ t: 'party', party: partyOf(end) })}
+              onMouseEnter={() =>
+                !terminal &&
+                onHover?.(
+                  end.t === 'complete'
+                    ? { t: 'complete', party: end.party }
+                    : { t: 'party', party: partyOf(end) }
+                )
+              }
               onMouseLeave={() => !terminal && onHover?.(null)}
-              onFocus={() => !terminal && onHover?.({ t: 'party', party: partyOf(end) })}
+              onFocus={() =>
+                !terminal &&
+                onHover?.(
+                  end.t === 'complete'
+                    ? { t: 'complete', party: end.party }
+                    : { t: 'party', party: partyOf(end) }
+                )
+              }
               onBlur={() => !terminal && onHover?.(null)}
             >
               <span
@@ -900,7 +951,13 @@ function RibbonStrip({
         </svg>
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
-          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
+          onMouseEnter={() =>
+            onHover?.(
+              flow.asset.kind === 'dao-complete'
+                ? { t: 'complete', party: null }
+                : { t: 'asset', asset: flow.asset }
+            )
+          }
           onMouseLeave={() => onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} at={at} />
@@ -940,7 +997,14 @@ function ListStrip({
             data-flow-end={end.t}
             className={cn('border-l-[3px] pl-2.5', isTerminal(end) && 'border-dashed')}
             style={{ borderColor: endColor(flow.asset, end) }}
-            onMouseEnter={() => !isTerminal(end) && onHover?.({ t: 'party', party: partyOf(end) })}
+            onMouseEnter={() =>
+              !isTerminal(end) &&
+              onHover?.(
+                end.t === 'complete'
+                  ? { t: 'complete', party: end.party }
+                  : { t: 'party', party: partyOf(end) }
+              )
+            }
             onMouseLeave={() => !isTerminal(end) && onHover?.(null)}
           >
             <EndText
@@ -986,7 +1050,13 @@ function ListStrip({
           <path d="M0 14l6 8 6-8z" fill={step.color} />
         </svg>
         <div
-          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
+          onMouseEnter={() =>
+            onHover?.(
+              flow.asset.kind === 'dao-complete'
+                ? { t: 'complete', party: null }
+                : { t: 'asset', asset: flow.asset }
+            )
+          }
           onMouseLeave={() => onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size={size} at={at} />
@@ -1154,6 +1224,11 @@ function stepsAt(
   flows: readonly TxFlow[]
 ): (flow: TxFlow, end: FlowEnd) => DaoStep[] | null {
   const where = `transaction ${hash}`;
+  const completedOwners = new Set(
+    flows.flatMap((flow) =>
+      flow.from.flatMap((end) => (end.t === 'complete' ? [partyIdentity(end.party, where)] : []))
+    )
+  );
   const rank = (flow: TxFlow, end: FlowEnd): number | null =>
     end.t === 'party' && flow.key === 'ckb'
       ? 0
@@ -1174,6 +1249,7 @@ function stepsAt(
   return (flow, end) => {
     const r = rank(flow, end);
     if (r === null || (end.t !== 'party' && !isDaoCellEnd(end))) return null;
+    if (completedOwners.has(partyIdentity(end.party, where))) return null;
     return home.get(partyIdentity(end.party, where)) === r ? daoStepsOf(activity, end.party) : null;
   };
 }
@@ -1194,11 +1270,13 @@ function partiesInNoFlow(
   const ends = new Set(
     flows.flatMap((flow) =>
       [...flow.from, ...flow.to].flatMap((end) =>
-        end.t === 'party' || isDaoCellEnd(end)
+        end.t === 'party' || end.t === 'complete' || isDaoCellEnd(end)
           ? [partyIdentity(end.party, where)]
           : end.t === 'more'
             ? end.ends.flatMap((e) =>
-                e.t === 'party' || isDaoCellEnd(e) ? [partyIdentity(e.party, where)] : []
+                e.t === 'party' || e.t === 'complete' || isDaoCellEnd(e)
+                  ? [partyIdentity(e.party, where)]
+                  : []
               )
             : []
       )

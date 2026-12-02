@@ -50,6 +50,21 @@ function requestCells(...pairs: [string, string, string, string?][]): TxCells {
     ),
   };
 }
+/** A constructed completed input: the consumed request cell is the source, never an output. */
+function completionCells(tail: string, capacity: string): TxCells {
+  return {
+    inputs: [
+      {
+        cellType: 'nervos-dao',
+        capacity,
+        address: party(tail, '0').address,
+        daoPhase: { phase: 'withdrawing', depositBlock: '100' },
+        previousOutput: { txHash: `0x${'ab'.repeat(32)}`, index: 0 },
+      },
+    ],
+    outputs: [],
+  };
+}
 /** JoyID's code hash, the lock these parties' addresses spell (`ckb1qrgqep…`). */
 const JOYID = '0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323';
 /** A lock the registry does not name (the party whose `lockKind` is null). */
@@ -163,11 +178,12 @@ describe('completed Nervos DAO shape A', () => {
     action: 'withdraw_complete',
     metadata: { lockHash: owner.lockHash, capacity, compensation },
   });
-  const consumed = (owner: WrittenParty, capacity: string): TxCell => ({
+  const consumed = (owner: WrittenParty, capacity: string, index: number): TxCell => ({
     cellType: 'nervos-dao',
     capacity,
     address: owner.address,
     daoPhase: { phase: 'withdrawing', depositBlock: '100' },
+    previousOutput: { txHash: `0x${'ab'.repeat(32)}`, index },
   });
   const show = (
     width: number,
@@ -188,7 +204,7 @@ describe('completed Nervos DAO shape A', () => {
         activity={a}
         fee={fee}
         compensation={requests.reduce((n, r) => n + BigInt(r.compensation), BigInt(0))}
-        cells={{ inputs: requests.map((r) => consumed(r.owner, r.capacity)), outputs: [] }}
+        cells={{ inputs: requests.map((r, i) => consumed(r.owner, r.capacity, i)), outputs: [] }}
         onHover={onHover}
       />
     );
@@ -212,7 +228,7 @@ describe('completed Nervos DAO shape A', () => {
         'compensation'
       );
       expect(frame.querySelector('[data-flow="dao-complete"]')).toHaveAccessibleName(
-        /Nervos DAO.*compensation/
+        /Nervos\sDAO.*compensation/
       );
       expect(frame.querySelectorAll('[data-dao-step]')).toHaveLength(0);
     }
@@ -239,6 +255,46 @@ describe('completed Nervos DAO shape A', () => {
       t: 'complete',
       party: expect.objectContaining({ lockHash: holder.lockHash }),
     });
+  });
+
+  it('keeps every completed cell and holder in the accessible name while eight sources fold', () => {
+    const holders = Array.from({ length: 8 }, (_, i) => party(`dao00${i}`, '-100'));
+    const recipient = party('receiver', '799');
+    show(
+      1000,
+      [...holders, recipient],
+      holders.map((owner) => ({ owner, capacity: '100', compensation: '0' })),
+      '1'
+    );
+    const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-complete"]')!;
+    expect(flow).toHaveAccessibleName(/8\sNervos\sDAO\swithdrawal\scells of 8\sholders/);
+    expect(
+      flow.querySelectorAll('[data-flow-side="from"] [data-flow-end="complete"]')
+    ).toHaveLength(5);
+    const folded = flow.querySelector('[data-flow-side="from"] [data-flow-end="more"]')!;
+    expect(folded).toHaveTextContent('3 more parties');
+    fireEvent.click(within(folded as HTMLElement).getByRole('button'));
+    expect(
+      flow.querySelectorAll('[data-flow-side="from"] [data-flow-end="complete"]')
+    ).toHaveLength(8);
+    expect(flow).toHaveAccessibleName(/8\sNervos\sDAO\swithdrawal\scells of 8\sholders/);
+  });
+
+  it('names two equal request inputs held by one owner as two cells and one holder', () => {
+    const holder = party('holder', '-200');
+    const recipient = party('receiver', '199');
+    show(
+      390,
+      [holder, recipient],
+      [
+        { owner: holder, capacity: '100', compensation: '0' },
+        { owner: holder, capacity: '100', compensation: '0' },
+      ],
+      '1'
+    );
+    const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-complete"]')!;
+    expect(flow).toHaveAccessibleName(/2\sNervos\sDAO\swithdrawal\scells of 1\sholder/);
+    expect(flow.querySelector('[data-flow-end="complete"]')).toHaveTextContent('2 cells');
   });
 });
 
@@ -432,7 +488,7 @@ describe('WhatMoved, the ribbon form', () => {
     expect(ckb.querySelector('[data-flow-side="to"]')).toHaveTextContent(row('bbbbbb'));
     const first = ckb.querySelector('[data-flow-side="from"] [data-flow-end]')!;
     expect(first).toHaveAttribute('data-flow-end', 'compensation');
-    expect(first).toHaveTextContent('Nervos DAO compensation175.3 CKB');
+    expect(first).toHaveTextContent('no holder before compensation175.3 CKB');
     expect(first.querySelector('.text-gold')).not.toBeNull();
     expect(ckb.querySelector('svg [data-ribbon="compensation"] path')).toHaveAttribute(
       'stroke',
@@ -767,16 +823,15 @@ describe('WhatMoved, a Nervos DAO step', () => {
         activity={claim}
         fee="1124"
         compensation={BigInt('17530634165')}
-        cells={NO_REQUEST_CELLS}
+        cells={completionCells('vwd5rt', '2605000000000')}
       />
     );
-    const unmoved = screen
-      .getByTestId('tx-what-moved')
-      .querySelector('[data-dao-steps-unmoved]') as HTMLElement;
-    expect(unmoved).toHaveTextContent(seededAddress('vwd5rt', JOYID).slice(-6));
-    expect(unmoved.querySelector('[data-dao-step]')).toHaveTextContent(
-      /^Nervos DAO withdrawal 26,050 CKB$/
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
+    expect(frame.querySelector('[data-flow-end="complete"]')).toHaveTextContent(
+      seededAddress('vwd5rt', JOYID).slice(-6)
     );
+    expect(frame.querySelector('[data-complete-words]')).toHaveTextContent('Nervos DAO withdrawal');
   });
 });
 
@@ -933,7 +988,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
       />
     );
     expect(screen.getByRole('group')).toHaveAccessibleName(
-      'CKB from Nervos DAO (compensation) and 1\u00a0party to 1\u00a0party and the miner (fee)'
+      'CKB from no holder before (compensation) and 1\u00a0party to 1\u00a0party and the miner (fee)'
     );
     unmount();
     render(
@@ -1192,11 +1247,12 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
         activity={claim}
         fee="1124"
         compensation={BigInt('17530634165')}
-        cells={NO_REQUEST_CELLS}
+        cells={completionCells('vwd5rt', '2605000000000')}
       />
     );
     const frame = screen.getByTestId('tx-what-moved');
-    expect(frame.querySelector('[data-dao-steps-unmoved]')).toHaveTextContent('no CKB moved for');
+    expect(frame.querySelector('[data-flow-end="complete"]')).toHaveTextContent(row('vwd5rt'));
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
     expect(frame.querySelector('[data-no-change]')).toBeNull();
   });
 
@@ -1259,15 +1315,15 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
         activity={request}
         fee="1124"
         compensation={BigInt('17530634165')}
-        cells={NO_REQUEST_CELLS}
+        cells={completionCells('vwd5rt', '2605000000000')}
       />
     );
     const frame = screen.getByTestId('tx-what-moved');
-    const dao = frame.querySelector<HTMLElement>('[data-dao-steps-unmoved]')!;
+    const dao = frame.querySelector<HTMLElement>('[data-flow-end="complete"]')!;
     expect(within(dao).getAllByRole('link')).toHaveLength(1);
     expect(dao.textContent).toContain(seededAddress('vwd5rt', JOYID).slice(-8));
     expect(dao.textContent).not.toContain(seededAddress('bytes1', JOYID).slice(-8));
-    expect(dao.querySelectorAll('[data-dao-step]')).toHaveLength(1);
+    expect(dao.querySelectorAll('[data-complete-words]')).toHaveLength(1);
     const bytes = frame.querySelector<HTMLElement>('[data-bytes-only]')!;
     expect(bytes.textContent).toContain(seededAddress('bytes1', JOYID).slice(-8));
     expect(dao.contains(bytes)).toBe(false);
@@ -1870,19 +1926,30 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
             capacity: '20000000000',
             address: holder.address,
             daoPhase: { phase: 'withdrawing', depositBlock: '6655898' },
+            previousOutput: { txHash: `0x${'ab'.repeat(32)}`, index: 1 },
           },
         ],
         outputs: requestCells(['fe57bb', 'fe57bb', '20000000000', '6661604']).outputs,
       }
     );
-    // the party stands three times: the request row's giver, its request end, the CKB flow's end
+    // Its request and completed source both stand, with the completion fact at the source.
     expect(
       screen
         .getByTestId('tx-what-moved')
-        .querySelectorAll('[data-flow-end="party"], [data-flow-end="request"]')
-    ).toHaveLength(3);
-    expect(steps().map((s) => s.textContent)).toEqual(['Nervos DAO withdrawal 200 CKB']);
-    expect(steps()[0].closest('[data-flow]')).toHaveAttribute('data-flow', 'ckb');
+        .querySelectorAll(
+          '[data-flow-end="party"], [data-flow-end="request"], [data-flow-end="complete"]'
+        )
+    ).toHaveLength(4);
+    expect(steps()).toHaveLength(0);
+    expect(
+      screen.getByTestId('tx-what-moved').querySelector('[data-complete-words]')
+    ).toHaveTextContent('Nervos DAO withdrawal');
+    expect(
+      screen
+        .getByTestId('tx-what-moved')
+        .querySelector('[data-flow-end="complete"]')!
+        .closest('[data-flow]')
+    ).toHaveAttribute('data-flow', 'dao-complete');
   });
 
   // Re-pinned on purpose (lane J6): the step is a completed withdrawal's, of a wholly occupied
@@ -1901,16 +1968,29 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
         ],
       }),
       '27708',
-      BigInt(0)
+      BigInt(0),
+      completionCells('c99e57', '10200000000')
     );
-    expect(steps()).toHaveLength(1);
-    expect(steps()[0]).toHaveTextContent(/^Nervos DAO withdrawal 102 CKB$/);
-    expect(steps()[0].closest('[data-flow-end]')).toHaveAttribute('data-flow-end', 'party');
-    expect(steps()[0].closest('[data-flow-side]')).toHaveAttribute('data-flow-side', 'from');
+    expect(steps()).toHaveLength(0);
+    expect(
+      screen.getByTestId('tx-what-moved').querySelector('[data-flow-end="complete"]')
+    ).toHaveTextContent(/102 CKB.*Nervos DAO withdrawal/);
+    expect(
+      screen
+        .getByTestId('tx-what-moved')
+        .querySelector('[data-flow-end="complete"]')!
+        .closest('[data-flow-side]')
+    ).toHaveAttribute('data-flow-side', 'from');
   });
 
   it('a live re-deposit beside two completed withdrawals: their step once, under the withdrawer (0x86d442e2…38e8)', () => {
-    const tx = twoWithdrawals as unknown as { hash: string; fee: string; activity: GlobalActivity };
+    const tx = twoWithdrawals as unknown as {
+      hash: string;
+      fee: string;
+      activity: GlobalActivity;
+      inputs: TxCell[];
+      outputs: TxCell[];
+    };
     stubChartWidth(1000);
     render(
       <WhatMoved
@@ -1918,13 +1998,16 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
         activity={tx.activity}
         fee={tx.fee}
         compensation={BigInt('290209648449') + BigInt('99893916956')}
-        cells={NO_REQUEST_CELLS}
+        cells={{ inputs: tx.inputs, outputs: tx.outputs }}
       />
     );
-    expect(steps().map((s) => s.textContent)).toEqual(['2 Nervos DAO withdrawals']);
-    expect(steps()[0].closest('[data-flow-end]')).toHaveTextContent(
-      tx.activity.participants[1].address!.slice(-8)
-    );
+    expect(steps()).toHaveLength(0);
+    expect(
+      screen.getByTestId('tx-what-moved').querySelector('[data-complete-words]')
+    ).toHaveTextContent('2 cells');
+    expect(
+      screen.getByTestId('tx-what-moved').querySelector('[data-flow-end="complete"]')
+    ).toHaveTextContent(tx.activity.participants[1].address!.slice(-8));
   });
 });
 

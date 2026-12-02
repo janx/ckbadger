@@ -35,6 +35,7 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoPhaseOf,
   daoStepOwners,
+  nervosDaoCompletionSources,
   nervosDaoDeposits,
   type TxCells,
   flowKey,
@@ -598,8 +599,16 @@ function TxSummary({
   const ckbFlow = flows.find((f) => f.key === 'ckb');
   const partiesOf = (ends: readonly FlowEnd[]) =>
     ends.flatMap((e) => (e.t === 'party' ? [e.party] : []));
+  const completedInCkb = ckbFlow?.from.some((end) => end.t === 'complete') ?? false;
+  const ordinaryBesideCompletion = completedInCkb ? partiesOf(ckbFlow!.from) : [];
+  const ordinaryAmount = completedInCkb
+    ? ckbFlow!.from.reduce(
+        (total, end) => total + (end.t === 'party' ? end.amount : BigInt(0)),
+        BigInt(0)
+      )
+    : BigInt(0);
   const moves: TxMovement[] =
-    items.some((m) => m.item !== null) && ckbFlow && ckbFlow.received > BigInt(0)
+    items.some((m) => m.item !== null) && ckbFlow && !completedInCkb && ckbFlow.received > BigInt(0)
       ? [...items, { item: null, from: partiesOf(ckbFlow.from), to: partiesOf(ckbFlow.to) }]
       : items;
   const flowOf = (item: ItemDelta | null) => {
@@ -666,6 +675,12 @@ function TxSummary({
           end={i === moves.length - 1 ? endOf('moves') : FULL_STOP}
         />
       ))}
+      {ordinaryBesideCompletion.length > 0 && (
+        <>
+          <CkbAmount form="summary" shannons={ordinaryAmount} signed={false} tone="plain" /> also
+          entered from <Parties parties={ordinaryBesideCompletion} />.{' '}
+        </>
+      )}
       {feeOnly && (
         <>
           {'Only the fee moved: '}
@@ -1409,11 +1424,19 @@ export default function TransactionDetailPage() {
       ...(tx.inputs ?? []).map((c, i) => ({ c, id: `in:${i}` })),
       ...(tx.outputs ?? []).map((c, i) => ({ c, id: `out:${i}` })),
     ];
+    if (h.t === 'complete') {
+      if (!activity) throw new Error(`${hash}: completed withdrawal hover has no activity`);
+      return nervosDaoCompletionSources(hash, activity, txCells(tx, hash))
+        .filter(({ party }) => h.party === null || party.lockHash === h.party.lockHash)
+        .map(({ index }) => `in:${index}`);
+    }
     if (h.t === 'party')
       return h.party.address === null
         ? []
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
+    if (a.kind === 'dao-complete')
+      throw new Error(`${hash}: completed withdrawal asset hover must use its consumed sources`);
     if (a.kind === 'dao-deposit' || a.kind === 'dao-request') {
       const phase = a.kind === 'dao-deposit' ? 'deposit' : 'withdrawing';
       return (tx.outputs ?? []).flatMap((c, i) =>
