@@ -19,6 +19,8 @@ import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
+import { DAO_UNSPENDABLE_KIND, daoUnspendable } from '@/lib/dao-unspendable';
+import { Dotted } from '@/components/ui/phone-row';
 
 /**
  * The line itself: the class mark, the statement, the item's page as the line's one bright link,
@@ -391,6 +393,28 @@ function KindSentence({ mark, children }: { mark: AssetClass; children: ReactNod
  * and the block that made it are the status strip's; its lock the facts'.
  */
 function CellKindLine({ cell, typeName }: { cell: Cell; typeName: string | null | undefined }) {
+  // A Nervos DAO-typed cell outside the DAO lifecycle (lane X7): the owner's words, the parts of the
+  // one separator-joined list, the DAO's class mark with the first so the mark never stands alone on
+  // a line. `cellInventoryItem` has read the answer (and refused one that contradicts itself).
+  if (daoUnspendable(cell)) {
+    const [first, ...rest] = DAO_UNSPENDABLE_KIND;
+    return (
+      <p
+        data-testid="cell-kind"
+        className="text-section text-text max-w-measure min-w-0 font-normal"
+      >
+        <Dotted
+          parts={[
+            <>
+              <ClassMark kind="dao" size={16} className="mr-2 align-[-1px]" />
+              {first}
+            </>,
+            ...rest,
+          ]}
+        />
+      </p>
+    );
+  }
   if (cell.codeCellOf?.length) {
     const version = cell.codeCell?.typeIdVersions.find(
       (item) => item.codeCellTxHash === cell.txHash && item.codeCellOutputIndex === cell.outputIndex

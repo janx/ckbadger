@@ -36,7 +36,7 @@ use ckbadger_store::keys::encode_outpoint;
 const DEPOSIT: u16 = 0x0101;
 const REQUEST: u16 = 0x0201;
 const COMPLETION: u16 = 0x0301;
-const NODE_VERSION: &str = "0.0.0 (lane d7)";
+pub(crate) const NODE_VERSION: &str = "0.0.0 (lane d7)";
 
 fn dao_type() -> Script {
     Script {
@@ -156,11 +156,11 @@ async fn write_live(
 /// none): a transaction with its block, a block's hash, the indexer's tip, the live Nervos DAO
 /// cells (`get_cells`) and the Nervos DAO cells created and consumed in a block range
 /// (`get_transactions`), each answer one page.
-struct ChainNode {
-    blocks: Vec<BlockResponseWithCycles>,
+pub(crate) struct ChainNode {
+    pub(crate) blocks: Vec<BlockResponseWithCycles>,
     /// Once set, the tip block's hash is another (the anchor left the chain): set by the API
     /// when it is first asked a cell page ([`Shape::anchor_leaves`]).
-    anchor_left: Option<Arc<AtomicBool>>,
+    pub(crate) anchor_left: Option<Arc<AtomicBool>>,
 }
 
 impl ChainNode {

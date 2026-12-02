@@ -40,6 +40,7 @@ import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
 import { cellLockFacts, lockWords, type LockWords } from '@/components/ui/lock-kind';
 import { Facts, LongFact, Separator, unitText } from '@/components/ui/units';
+import { daoMarkPartner, daoUnspendable } from '@/lib/dao-unspendable';
 
 /** What `outpointParts` accepts, as the not-an-id page states it. */
 const OUTPOINT_RULE =
@@ -444,6 +445,12 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
   // The seals by kind (C3): the cell's own stone, classed by the transaction page's one
   // classifier from the class fields the API serves for it; spent, in the dead ink.
   const seal = cellPageSeal(cell, kindOf);
+  // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle, by the one reading of the answer.
+  // An answer that contradicts itself about it is a broken read and fails the page here, naming the
+  // cell, as a DAO cell's broken compensation does (F-9; lane X7 fix round, READ-X7 Y8: a catch
+  // here drew nothing, and where the kind line names a display's item the refusal was said nowhere)
+  const unspendable = daoUnspendable(cell);
+  const partner = daoMarkPartner(cell.outputIndex);
   return (
     <>
       <DetailLayout
@@ -506,6 +513,11 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                   existed from block <BlockLink look="inline" number={cell.createdAtBlock} /> until
                   block <BlockLink look="inline" number={cell.consumedAtBlock} /> spent it.
                 </>
+              ) : unspendable ? (
+                // lane X7 fix round: no transaction can spend it, so no spend is awaited
+                <>
+                  exists from block <BlockLink look="inline" number={cell.createdAtBlock} />.
+                </>
               ) : (
                 <>
                   exists from block <BlockLink look="inline" number={cell.createdAtBlock} /> until a
@@ -513,6 +525,20 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                 </>
               )}
             </p>
+            {unspendable && (
+              // Lane X7: why the chain accepted a Nervos DAO-typed cell outside the DAO lifecycle,
+              // in one sentence, with the transaction's own indices where the page has them
+              <p
+                data-testid="cell-dao-unspendable-why"
+                className="text-text text-body max-w-measure"
+              >
+                The chain accepted it because the Nervos DAO script marks the outputs it has checked
+                with a 32-bit shift, so{' '}
+                {partner === null
+                  ? 'an output and the output 32 places from it share a mark.'
+                  : `output ${cell.outputIndex} and output ${partner} share a mark.`}
+              </p>
+            )}
             <CellMicroscope
               key={outpoint}
               cell={cell}
@@ -559,6 +585,29 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                   <DaoCompensationAt cell={cell} dao={cell.daoInfo} />
                 </LongFact>
               </Facts>
+            </p>
+          </DetailSection>
+        )}
+        {unspendable && (
+          // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle (no `daoInfo`), said for every
+          // reader in the owner's words (BRIEF-X7-STAGE2, decision 6); "compensation", never
+          // interest. A sentence that explains: the reading ink at the body step (R3, R4).
+          <DetailSection title="Nervos DAO">
+            <p data-testid="cell-dao-unspendable" className="text-text text-body max-w-measure">
+              This cell carries the Nervos DAO type script, but its data is{' '}
+              {unitText(formatCount(unspendable.dataLength, 'byte'))}. A deposit holds 8 zero bytes;
+              a withdrawing cell holds the 8 bytes of its deposit&apos;s block number. This cell is
+              neither: it earns no compensation, no Nervos DAO deposit total counts it, and the
+              Nervos DAO script will not spend it, so its{' '}
+              {/* the summary form, exact in its title: the cell's one exact amount is its capacity,
+                  the strip's (ruling 4; polish lane L, 6.1) */}
+              <CkbAmount
+                form="summary"
+                shannons={unspendable.capacity}
+                signed={false}
+                tone="plain"
+              />{' '}
+              cannot move again.
             </p>
           </DetailSection>
         )}

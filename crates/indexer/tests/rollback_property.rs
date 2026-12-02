@@ -106,7 +106,7 @@ fn normalize_undo_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
     }
 }
 
-type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
+pub(crate) type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 
 /// Every row of every domain CF, minus the volatile `sync_meta` keys.
 ///
@@ -121,7 +121,7 @@ type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 /// includes the journal, whose rows depend on where the batches are cut.
 /// A value is normalised only as a `sync_meta` row is: the wall-clock
 /// fields of a previous value ([`normalize_undo_entry`]).
-fn dump_domain(store: &CkbadgerStore) -> Dump {
+pub(crate) fn dump_domain(store: &CkbadgerStore) -> Dump {
     let mut dump = Dump::new();
     for &cf in DOMAIN_CFS {
         // The reorg event history (`reorg_events`, `reorg:<ms>:<uuid>`) is
@@ -161,7 +161,7 @@ fn render_key(cf: &str, key: &[u8]) -> String {
 
 /// Compare two dumps, listing every differing row (CF, key, both values)
 /// rather than the first.
-fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), String> {
+pub(crate) fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), String> {
     let mut diffs = Vec::new();
     for ((cf, key), value) in actual {
         match expected.get(&(*cf, key.clone())) {
@@ -205,33 +205,55 @@ fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), St
 
 pub(crate) struct Stores {
     pub(crate) domain: Arc<CkbadgerStore>,
-    _append: Arc<CkbadgerStore>,
-    indexer: Indexer,
+    pub(crate) _append: Arc<CkbadgerStore>,
+    pub(crate) indexer: Indexer,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
 /// A domain + append-only store pair with the genesis constants an indexer
 /// persists at startup, and no indexer: a fixture store, written directly.
-struct FixtureStores {
-    domain: Arc<CkbadgerStore>,
-    _append: Arc<CkbadgerStore>,
+pub(crate) struct FixtureStores {
+    pub(crate) domain: Arc<CkbadgerStore>,
+    pub(crate) _append: Arc<CkbadgerStore>,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
+/// The genesis constants an indexer persists before its first write
+/// (`entry.rs`): the genesis baseline and the consensus secondary epoch
+/// reward.
+#[derive(Debug, Clone)]
+pub(crate) struct GenesisConstants {
+    pub(crate) baseline: ckbadger_store::GenesisBaseline,
+    pub(crate) secondary_epoch_reward: u64,
+}
+
+impl GenesisConstants {
+    /// The synthetic chains' constants of this file.
+    fn fixture() -> Self {
+        Self {
+            baseline: ckbadger_store::GenesisBaseline {
+                total_issuance: GENESIS_C as i128,
+                burnt: 0,
+                virtual_occupied: 0,
+            },
+            secondary_epoch_reward: SECONDARY_EPOCH_REWARD,
+        }
+    }
+}
+
 fn open_fixture_stores() -> FixtureStores {
+    open_fixture_stores_with(&GenesisConstants::fixture())
+}
+
+/// [`open_fixture_stores`] with `genesis`'s constants (a recorded chain's).
+pub(crate) fn open_fixture_stores_with(genesis: &GenesisConstants) -> FixtureStores {
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
     let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
     let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+    domain.set_genesis_baseline(&genesis.baseline).unwrap();
     domain
-        .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
-            total_issuance: GENESIS_C as i128,
-            burnt: 0,
-            virtual_occupied: 0,
-        })
-        .unwrap();
-    domain
-        .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+        .set_secondary_epoch_reward(genesis.secondary_epoch_reward)
         .unwrap();
     FixtureStores {
         domain,
@@ -1857,7 +1879,7 @@ fn did_args_chain() -> Vec<BlockResponseWithCycles> {
 /// - the activity address rows of `stats_chain` (the bulk sync writes them
 ///   for the buckets open at its tip only, the live path keeps every
 ///   bucket's until the coverage floor leaves it).
-fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
+pub(crate) fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
     use ckbadger_store::keys::stats_prefix;
     dump_domain(store)
         .into_iter()
@@ -1898,8 +1920,30 @@ async fn three_ways_on(
     chain: &[BlockResponseWithCycles],
     tip: usize,
 ) -> Result<(FixtureStores, Stores, Stores), String> {
+    three_ways_on_with(
+        &GenesisConstants::fixture(),
+        network,
+        chain,
+        tip,
+        &single_block_plan(chain.len()),
+    )
+    .await
+}
+
+/// [`three_ways_on`] on stores holding `genesis`'s constants (a recorded
+/// chain's), the live path's "block per batch" runs following `plan` (a
+/// recorded chain's first batch holds block 0 and block 1: its genesis header
+/// states epoch length 0, as CKB writes one, and a store at tip 0 has no
+/// estimated APC).
+pub(crate) async fn three_ways_on_with(
+    genesis: &GenesisConstants,
+    network: &str,
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+    plan: &[RangeInclusive<usize>],
+) -> Result<(FixtureStores, Stores, Stores), String> {
     let mut stops = Vec::new();
-    let bulk = open_fixture_stores();
+    let bulk = open_fixture_stores_with(genesis);
     if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
         &bulk.domain,
         &bulk._append,
@@ -1908,34 +1952,33 @@ async fn three_ways_on(
     ) {
         stops.push(format!("the bulk sync stopped: {error:#}"));
     }
-    let per_block = open_stores_on(network);
-    for (number, block) in chain[..=tip].iter().enumerate() {
-        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
+    let per_block = open_stores_on_with(genesis, network);
+    for batch in plan_batches(chain, plan, 0, tip) {
+        let first =
+            u64::from_str_radix(batch[0].block.header.number.trim_start_matches("0x"), 16).unwrap();
+        if let Err(error) = write_live_batch(&per_block.indexer, batch).await {
             stops.push(format!(
-                "the live path (a block per batch) stopped at block {number}: {error:#}"
+                "the live path (a block per batch) stopped at block {first}: {error:#}"
             ));
             break;
         }
     }
-    let one_batch = open_stores_on(network);
+    let one_batch = open_stores_on_with(genesis, network);
     if let Err(error) = write_live_batch(&one_batch.indexer, chain[..=tip].to_vec()).await {
         stops.push(format!(
             "the live path (the chain in one batch) stopped: {error:#}"
         ));
     }
     if stops.is_empty() {
-        let ahead = open_stores_on(network);
-        let parsed_ahead =
-            match sync_prefix_parsed_ahead(&ahead, chain, &single_block_plan(chain.len()), tip)
-                .await
-            {
-                Ok(()) => compare_dumps(
-                    &dump_domain(&ahead.domain),
-                    &dump_domain(&per_block.domain),
-                    "a block per batch, every batch parsed before any is written vs block by block",
-                ),
-                Err(stop) => Err(stop),
-            };
+        let ahead = open_stores_on_with(genesis, network);
+        let parsed_ahead = match sync_prefix_parsed_ahead(&ahead, chain, plan, tip).await {
+            Ok(()) => compare_dumps(
+                &dump_domain(&ahead.domain),
+                &dump_domain(&per_block.domain),
+                "a block per batch, every batch parsed before any is written vs block by block",
+            ),
+            Err(stop) => Err(stop),
+        };
         if let Err(report) = parsed_ahead {
             stops.push(report);
         }
@@ -3080,11 +3123,16 @@ fn network_named(network: &str) -> ckbadger_indexer::parser::registry::Network {
 
 /// The stores of a network: an indexer under the journal discipline.
 fn open_stores_on(network: &str) -> Stores {
+    open_stores_on_with(&GenesisConstants::fixture(), network)
+}
+
+/// [`open_stores_on`] with `genesis`'s constants (a recorded chain's).
+pub(crate) fn open_stores_on_with(genesis: &GenesisConstants, network: &str) -> Stores {
     let FixtureStores {
         domain,
         _append: append,
         _dirs,
-    } = open_fixture_stores();
+    } = open_fixture_stores_with(genesis);
     // As in production (entry.rs): from the indexer's first write on, an
     // unjournaled commit may write a Journal-class key only where
     // OUTSIDE_JOURNAL covers it, so every path this suite drives is checked.
@@ -5642,7 +5690,7 @@ const HANDOVER_CFS: [&str; 9] = [
 ];
 
 /// Every `CF_CELLS` payload of an append-only store, raw.
-fn cell_payloads(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, Vec<u8>> {
+pub(crate) fn cell_payloads(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, Vec<u8>> {
     store
         .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
         .map(|row| {
@@ -14048,4 +14096,340 @@ async fn a_rollback_across_a_renaming_start_in_batches_of_several_blocks() {
         GAMMA_FIRST_UPGRADE_AT - 1,
     )
     .await;
+}
+
+// ── Lane X7 fix round: Nervos DAO-typed cells of another data length ────────
+//
+// After the reader of lane X7 (READ-X7 §1.1, §3, §4, Y3, Y4), whose scratch
+// tests these are, adopted with their printed findings made assertions. The
+// indexer runs no script, so a synthetic chain may hold shapes no node here
+// admits (non-zero bytes of another length, a cell at a completion's index, a
+// spend of one).
+
+/// The live-cell summary's four counters over `blocks`, counted here from the
+/// blocks alone, by nothing of the indexer's: a cell is in the `dao` class when
+/// its type script is the Nervos DAO's and its data is 8 bytes; every other
+/// typed cell is `typed_non_dao`; an untyped cell is `plain`; `data_bearing` is
+/// every live cell whose data is not empty.
+pub(crate) fn live_cell_summary_counted_from_blocks(
+    blocks: &[BlockResponseWithCycles],
+) -> (u64, u64, u64, u64) {
+    let mut live: BTreeMap<(String, u32), (u8, bool)> = BTreeMap::new();
+    for block in blocks {
+        for tx in &block.block.transactions {
+            for input in &tx.inputs {
+                let index =
+                    u32::from_str_radix(input.previous_output.index.trim_start_matches("0x"), 16)
+                        .unwrap();
+                if index == u32::MAX {
+                    continue;
+                }
+                let key = (input.previous_output.tx_hash.to_ascii_lowercase(), index);
+                live.remove(&key)
+                    .unwrap_or_else(|| panic!("the count: {key:?} is spent and was not live"));
+            }
+            for (i, output) in tx.outputs.iter().enumerate() {
+                let data_len = (tx.outputs_data[i].len() - 2) / 2;
+                let class = match &output.type_ {
+                    None => 2u8,
+                    Some(script)
+                        if script.code_hash == DAO_CODE_HASH
+                            && script.hash_type == "type"
+                            && data_len == 8 =>
+                    {
+                        0
+                    }
+                    Some(_) => 1,
+                };
+                live.insert(
+                    (tx.hash.to_ascii_lowercase(), i as u32),
+                    (class, data_len > 0),
+                );
+            }
+        }
+    }
+    let count = |class: u8| live.values().filter(|(c, _)| *c == class).count() as u64;
+    (
+        count(0),
+        count(1),
+        count(2),
+        live.values().filter(|(_, data)| *data).count() as u64,
+    )
+}
+
+/// The stored live-cell summary's four counters.
+pub(crate) fn live_cell_summary_counters(store: &CkbadgerStore) -> (u64, u64, u64, u64) {
+    let s = store
+        .get_live_cell_summary()
+        .unwrap()
+        .expect("a live-cell summary");
+    (s.dao, s.typed_non_dao, s.plain, s.data_bearing)
+}
+
+fn lock_hash_of(owner: u8) -> [u8; 32] {
+    let lock = lock(owner);
+    ckbadger_common::script_hash(
+        &hex::decode(lock.code_hash.trim_start_matches("0x")).unwrap(),
+        ckbadger_common::hash_type_from_label(&lock.hash_type).unwrap(),
+        &[owner; 20],
+    )
+}
+
+/// Shapes the recorded dev chain does not hold:
+/// 0: the genesis cellbase funds six cells and holds a Nervos DAO-typed cell
+///    of 7 zero bytes (a cellbase's).
+/// 1: A (0x41) makes two deposits.
+/// 2: A asks to withdraw deposit 0 (output 0); beside it, from B's own input,
+///    a Nervos DAO-typed cell of 4 NON-ZERO bytes of B's (0x42), who has no
+///    Nervos DAO action in the transaction.
+/// 3: a transaction with no Nervos DAO input makes two such cells of C's
+///    (0x43): 12 zero bytes, 9 non-zero bytes.
+/// 4: plain.
+/// 5: A completes the withdrawal (input 0); output 0, at the completion's own
+///    index, is a Nervos DAO-typed cell of 0 bytes; output 1 the rest.
+/// 6: plain.
+/// 7 (`spend`): the 12-byte cell of block 3 is spent, which no chain does.
+fn dao_other_length_chain(spend: bool) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    let mut genesis: Vec<(CellOutput, String)> = (0..6).map(|_| plain(FUND, 0x30)).collect();
+    genesis.push(typed(500, 0x30, dao_type(), &[0u8; 7]));
+    chain.genesis(T_EVENING - 10 * MINUTE, genesis);
+    chain.push(
+        t(1),
+        vec![tx(
+            0x0101,
+            vec![funding(0)],
+            vec![
+                typed(1_000, 0x41, dao_type(), &[0u8; 8]),
+                typed(2_000, 0x41, dao_type(), &[0u8; 8]),
+                plain(FUND - 3_001, 0x41),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x0201,
+            vec![input(tx_hash(0x0101), 0), funding(1)],
+            vec![
+                typed(1_000, 0x41, dao_type(), &1u64.to_le_bytes()),
+                typed(300, 0x42, dao_type(), &[0xde, 0xad, 0xbe, 0xef]),
+                plain(FUND - 301, 0x42),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x0301,
+            vec![funding(2)],
+            vec![
+                typed(400, 0x43, dao_type(), &[0u8; 12]),
+                typed(400, 0x43, dao_type(), &[7u8; 9]),
+                plain(FUND - 801, 0x43),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(4),
+        vec![tx(
+            0x0401,
+            vec![funding(3)],
+            vec![plain(FUND - 1, 0x44)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(5),
+        vec![tx(
+            0x0501,
+            vec![input(tx_hash(0x0201), 0)],
+            vec![typed(200, 0x41, dao_type(), &[]), plain(800, 0x41)],
+            vec![],
+        )],
+    );
+    chain.push(
+        t(6),
+        vec![tx(
+            0x0601,
+            vec![funding(4)],
+            vec![plain(FUND - 1, 0x45)],
+            vec![],
+        )],
+    );
+    if spend {
+        chain.push(
+            t(7),
+            vec![tx(
+                0x0701,
+                vec![input(tx_hash(0x0301), 0)],
+                vec![plain(399, 0x43)],
+                vec![],
+            )],
+        );
+    }
+    chain.blocks
+}
+
+/// At every tip the bulk build, the live path a block a batch and the live
+/// path in one batch write one store; the summary is the blocks' own count and
+/// its `dao` class the status-0/1 records; no such cell has a lifecycle row and
+/// each one's payload is in `CF_CELLS`; the stored actions: the request alone a
+/// Nervos DAO action, the owners of such cells type calls and no DAO party.
+#[tokio::test]
+async fn dao_cells_of_another_length_in_shapes_the_recorded_chain_lacks_are_written_alike_three_ways(
+) {
+    let chain = dao_other_length_chain(false);
+    let tip = chain.len() - 1;
+    for cut in 1..=tip {
+        let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, cut)
+            .await
+            .unwrap_or_else(|stops| panic!("tip {cut}: {stops}"));
+        assert_three_ways_write_one_store_at(
+            &format!("tip {cut}: "),
+            &bulk,
+            &per_block,
+            &one_batch,
+        );
+        let expected = live_cell_summary_counted_from_blocks(&chain[..=cut]);
+        for (way, store) in [
+            ("the bulk build", &bulk.domain),
+            ("a block a batch", &per_block.domain),
+            ("one batch", &one_batch.domain),
+        ] {
+            assert_eq!(
+                live_cell_summary_counters(store),
+                expected,
+                "tip {cut}, {way}"
+            );
+            let records = store.count_dao_deposits_by_status(0).unwrap()
+                + store.count_dao_deposits_by_status(1).unwrap();
+            assert_eq!(records, expected.0, "tip {cut}, {way}: status-0/1 records");
+        }
+    }
+
+    let stores = open_stores();
+    sync_prefix(&stores, &chain, &single_block_plan(chain.len()), 0, tip).await;
+    let store = &stores.domain;
+    // deposit 1 live, deposit 0 withdrawn
+    assert_eq!(
+        (
+            store.count_dao_deposits_by_status(0).unwrap(),
+            store.count_dao_deposits_by_status(1).unwrap(),
+            store.count_dao_deposits_by_status(2).unwrap()
+        ),
+        (1, 0, 1)
+    );
+    let payloads = cell_payloads(&stores._append);
+    for (what, hash, index) in [
+        ("the cellbase's 7-byte cell", tx_hash(0xc000), 6i16),
+        ("B's 4 non-zero bytes", tx_hash(0x0201), 1),
+        ("C's 12 zero bytes", tx_hash(0x0301), 0),
+        ("C's 9 non-zero bytes", tx_hash(0x0301), 1),
+        ("A's 0 bytes at the completion's index", tx_hash(0x0501), 0),
+    ] {
+        let key = keys::encode_outpoint(&hash, index);
+        assert!(
+            store
+                .get_cf(store.cf_dao_deposits(), &key)
+                .unwrap()
+                .is_none(),
+            "{what}: no deposit record"
+        );
+        assert!(
+            store
+                .get_cf(store.cf_dao_by_withdraw_tx(), &key)
+                .unwrap()
+                .is_none(),
+            "{what}: no request row"
+        );
+        assert!(
+            payloads.contains_key(key.as_slice()),
+            "{what}: its payload in CF_CELLS"
+        );
+    }
+
+    let actions_of = |block: i64, tag: u16| {
+        store
+            .get_tx_actions(block, 1, &tx_hash(tag))
+            .unwrap()
+            .unwrap_or_else(|| panic!("block {block}: no TxActions row"))
+    };
+    let dao_actions = |actions: &ckbadger_store::types::TxActions| -> Vec<String> {
+        actions
+            .protocol_actions
+            .iter()
+            .filter(|a| a.protocol == "dao")
+            .map(|a| a.action.clone())
+            .collect()
+    };
+    let tags_of = |actions: &ckbadger_store::types::TxActions, owner: u8| -> u16 {
+        let id = ckbadger_store::types::ParticipantId::Lock(lock_hash_of(owner));
+        actions
+            .participants
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap_or_else(|| panic!("owner 0x{owner:02x} is no participant"))
+            .tags
+    };
+    use ckbadger_store::types::{TAG_DAO, TAG_TYPE_CALL};
+    let request = actions_of(2, 0x0201);
+    assert_eq!(dao_actions(&request), ["withdraw_request"]);
+    assert_ne!(tags_of(&request, 0x41) & TAG_DAO, 0, "A asked to withdraw");
+    let b = tags_of(&request, 0x42);
+    assert_eq!(b & TAG_DAO, 0, "B moved no Nervos DAO item");
+    assert_ne!(
+        b & TAG_TYPE_CALL,
+        0,
+        "B's cell ran a recognised type script"
+    );
+    let no_dao_input = actions_of(3, 0x0301);
+    assert!(dao_actions(&no_dao_input).is_empty(), "{no_dao_input:#?}");
+    let c = tags_of(&no_dao_input, 0x43);
+    assert_eq!(c & TAG_DAO, 0);
+    assert_ne!(c & TAG_TYPE_CALL, 0);
+    assert_eq!(dao_actions(&actions_of(5, 0x0501)), ["withdraw_complete"]);
+}
+
+/// A rollback from the tip to each fork in 5 ..= 1, across every such cell,
+/// restores the store before it; the replay gives back the store at the tip.
+#[tokio::test]
+async fn dao_cells_of_another_length_in_shapes_the_recorded_chain_lacks_roll_back_and_replay() {
+    let chain = dao_other_length_chain(false);
+    let tip = chain.len() - 1;
+    assert_rollback_properties(
+        &chain,
+        &single_block_plan(chain.len()),
+        tip,
+        &[5, 4, 3, 2, 1],
+    )
+    .await;
+}
+
+/// A spend of such a cell (which no chain makes: the Nervos DAO script refuses
+/// a DAO input whose data is not 8 bytes) stops the bulk build, the live path a
+/// block a batch and the live path in one batch, each naming the cell. The bulk
+/// build meets it first at its activity builder (`bulk_build/mod.rs`); its DAO
+/// owner's and its fee's refusals are held by their unit tests.
+#[tokio::test]
+async fn a_spent_dao_cell_of_another_length_stops_every_path() {
+    let chain = dao_other_length_chain(true);
+    let tip = chain.len() - 1;
+    let stops = match three_ways_on(NETWORK, &chain, tip).await {
+        Ok(_) => panic!("no path stopped at the spend of a 12-byte Nervos DAO cell"),
+        Err(stops) => stops,
+    };
+    let stopped: Vec<&str> = stops
+        .lines()
+        .filter(|line| line.contains("stopped"))
+        .collect();
+    assert_eq!(stopped.len(), 3, "{stops}");
+    for line in stopped {
+        assert!(line.contains("12 bytes of data is spent"), "{line}");
+        assert!(line.contains(&hex::encode(tx_hash(0x0301))), "{line}");
+    }
 }

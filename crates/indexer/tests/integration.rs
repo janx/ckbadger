@@ -11,6 +11,7 @@ mod daily_statistics;
 mod dao_batch_operations;
 mod dao_daily_snapshot;
 mod dao_deferred;
+mod dao_unspendable;
 mod entity_stats_rollback;
 mod layout_rows;
 mod live_cells;

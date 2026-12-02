@@ -871,9 +871,12 @@ pub struct TransactionInputResponse {
 
 /// A Nervos DAO cell's phase, as its own data states it by the DAO's rule
 /// (RFC 0023, `docs/DAO_CALCULATIONS.md`): a deposit cell holds 8 zero bytes;
-/// a withdrawing cell (a withdrawal request, phase 1) holds the block number
-/// of the deposit it withdraws. Serialized as `{"phase":"deposit"}` or
-/// `{"phase":"withdrawing","depositBlock":"…"}`: the page pairs a withdrawing
+/// a withdrawing cell (a withdrawal request, phase 1) holds the block number of
+/// the deposit it withdraws; a Nervos DAO-typed cell of any other data length
+/// is neither, in no DAO lifecycle, and can never be spent (lane X7).
+/// Serialized as `{"phase":"deposit"}`,
+/// `{"phase":"withdrawing","depositBlock":"…"}` or
+/// `{"phase":"unspendable","dataLength":<n>}`: the page pairs a withdrawing
 /// output with the deposit input at its index by it (the DAO's own pairing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
@@ -882,6 +885,10 @@ pub enum DaoPhaseResponse {
     Withdrawing {
         #[serde(rename = "depositBlock")]
         deposit_block: String,
+    },
+    Unspendable {
+        #[serde(rename = "dataLength")]
+        data_length: usize,
     },
 }
 
@@ -922,7 +929,9 @@ pub(crate) enum DaoPhaseSource<'a> {
 /// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
 /// From data: the indexer's one rule (`DaoParser::phase`, which the bulk build,
 /// the live DAO writer, the activity builder and the cell page's data decode
-/// read), any data but 8 bytes refused. From the records: while a bulk build
+/// read), any data but 8 bytes a cell in no DAO lifecycle. From the records
+/// (a consumed cell, always one in the lifecycle: the chain cannot spend one
+/// outside it): while a bulk build
 /// has not finalized, the `initializing` state (503: the records are not
 /// written yet; the page retries behind its "waiting to sync" banner); after
 /// it, a Nervos DAO cell the
@@ -946,15 +955,13 @@ pub(crate) fn dao_phase(
         deposit_block: block.to_string(),
     };
     match source {
-        DaoPhaseSource::Data(data) => match DaoParser::phase(data) {
-            Ok(DaoPhase::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
-            Ok(DaoPhase::Withdrawing { deposit_block }) => Ok(Some(withdrawing(deposit_block))),
-            Err(refused) => Err(ApiError::internal(format!(
-                "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero \
-                 bytes, a withdrawing cell 8 bytes naming its deposit's block",
-                refused.len
-            ))),
-        },
+        DaoPhaseSource::Data(data) => Ok(Some(match DaoParser::phase(data) {
+            DaoPhase::Deposit => DaoPhaseResponse::Deposit,
+            DaoPhase::Withdrawing { deposit_block } => withdrawing(deposit_block),
+            DaoPhase::Unspendable { data_len } => DaoPhaseResponse::Unspendable {
+                data_length: data_len,
+            },
+        })),
         DaoPhaseSource::Recorded {
             store,
             bulk_build_open,
@@ -4397,13 +4404,14 @@ mod tests {
         );
     }
 
-    /// Lane B7: the detail reads a Nervos DAO cell's phase from its data by
-    /// the indexer's one rule (`DaoParser::phase`): 8 zero bytes a deposit,
-    /// any other 8 bytes a withdrawing cell naming its deposit's block; data
-    /// of any other length is a 500 naming the cell's out point and length
-    /// (as it was before the one rule: this route already refused it).
+    /// Lane X7 (after lane B7's one rule): the detail reads a Nervos DAO
+    /// cell's phase from its data by the indexer's one rule
+    /// (`DaoParser::phase`): 8 zero bytes a deposit, any other 8 bytes a
+    /// withdrawing cell naming its deposit's block; data of any other length
+    /// (0, 7, 9, 16 bytes) `{"phase":"unspendable","dataLength":n}` (lane B7
+    /// answered a 500); a cell of another type none.
     #[test]
-    fn dao_phase_reads_the_data_by_the_one_rule_and_refuses_7_or_9_bytes() {
+    fn dao_phase_reads_the_data_by_the_one_rule_and_another_length_as_unspendable() {
         let dao = Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
         let phase = |data: &[u8]| dao_phase(dao, DaoPhaseSource::Data(data), &[0x7a; 32], 2);
         assert_eq!(phase(&[0u8; 8]).unwrap(), Some(DaoPhaseResponse::Deposit));
@@ -4413,19 +4421,21 @@ mod tests {
                 deposit_block: "123".to_string()
             })
         );
-        for len in [7usize, 9] {
-            let (status, error) = phase(&vec![0u8; len]).unwrap_err();
-            assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-            for named in [
-                format!("0x{}:2", hex::encode([0x7au8; 32])),
-                format!("{len} bytes of data"),
-            ] {
-                assert!(
-                    error.message.contains(&named),
-                    "{len} bytes: {named} in {}",
-                    error.message
-                );
-            }
+        for len in [0usize, 7, 9, 16] {
+            let answer = phase(&vec![0u8; len]).unwrap();
+            assert_eq!(
+                answer,
+                Some(DaoPhaseResponse::Unspendable { data_length: len }),
+                "{len} bytes"
+            );
+            assert_eq!(
+                serde_json::to_value(answer.unwrap()).unwrap(),
+                serde_json::json!({"phase": "unspendable", "dataLength": len})
+            );
         }
+        assert_eq!(
+            dao_phase(None, DaoPhaseSource::Data(&[0u8; 7]), &[0x7a; 32], 2).unwrap(),
+            None
+        );
     }
 }

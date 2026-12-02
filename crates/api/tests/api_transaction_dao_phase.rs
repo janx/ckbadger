@@ -84,8 +84,9 @@ enum Fixture {
 /// deposit becomes a request at output 0 (its data the deposit's block, 6), the withdrawing cell is
 /// completed beside a NEW deposit of the same capacity at output 1, the plain cell pays (output 2,
 /// the completion's own lock); `mixed`'s outputs stay live; `bad` creates a cell under the Nervos
-/// DAO type whose data is 4 bytes (a cell the indexer would refuse: the data refusal's case). The
-/// domain store holds the DAO records the indexer's writer leaves for that history.
+/// DAO type whose data is 4 bytes: by the one rule a cell in no DAO lifecycle (lane X7,
+/// `DaoPhase::Unspendable`; lane B7 refused it). The domain store holds the DAO records the
+/// indexer's writer leaves for that history.
 async fn dao_phase_fixture(
     fixture: Fixture,
 ) -> (
@@ -360,13 +361,14 @@ async fn while_a_bulk_build_is_open_a_transaction_spending_a_nervos_dao_cell_is_
             "{message}"
         );
         // a transaction that spends no Nervos DAO cell is served as ever: `deposits` creates them,
-        // and `bad`'s answer is its own data's refusal
+        // and `bad`'s output is read by its own data (lane X7: 4 bytes, in no DAO lifecycle)
         let (status, body) = get_json(&app, &detail(&deposits)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let (status, body) = get_json(&app, &detail(&bad)).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-        assert!(
-            body["message"].as_str().unwrap().contains("4 bytes"),
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["outputs"][0]["daoPhase"],
+            serde_json::json!({"phase": "unspendable", "dataLength": 4}),
             "{body}"
         );
         if fixture == Fixture::BulkBuildOpenWithRecords {
@@ -396,14 +398,18 @@ async fn after_the_bulk_build_a_consumed_nervos_dao_cell_with_no_record_is_refus
     );
 }
 
+/// Lane X7 (board 18 ask 1, ruled; lane B7 refused it with a 500): a Nervos DAO-typed output whose
+/// data is not 8 bytes is read by the one rule as a cell in no DAO lifecycle, its length stated;
+/// whatever its bytes (here 4 non-zero ones), it is neither a deposit nor a withdrawing cell.
 #[tokio::test]
-async fn transaction_detail_refuses_a_nervos_dao_cell_whose_data_is_not_8_bytes() {
+async fn transaction_detail_reads_a_nervos_dao_cell_whose_data_is_not_8_bytes_as_unspendable() {
     let (app, _, _, _, bad) = dao_phase_fixture(Fixture::Whole).await;
     let (status, body) = get_json(&app, &detail(&bad)).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    let message = body["message"].as_str().unwrap();
-    assert!(
-        message.contains(&format!("0x{}:0", hex::encode(bad))) && message.contains("4 bytes"),
-        "{message}"
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["hash"], format!("0x{}", hex::encode(bad)), "{body}");
+    assert_eq!(
+        body["outputs"][0]["daoPhase"],
+        serde_json::json!({"phase": "unspendable", "dataLength": 4}),
+        "{body}"
     );
 }

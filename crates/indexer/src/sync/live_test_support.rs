@@ -342,6 +342,83 @@ pub async fn write_parsed_live_batch(indexer: &Indexer, batch: ParsedLiveBatch) 
         .map(|_metrics: BatchWriteMetrics| ())
 }
 
+/// The first line of a recorded chain file ([`recorded_chain`]).
+pub const RECORDED_CHAIN_MAGIC: &[u8] = b"X7DEVCHAIN1\n";
+
+/// The blocks of a chain recorded from a CKB node, as the fetcher receives
+/// them (`get_block_by_number(n, "0x2", true)`: each block and the cycles the
+/// node reports for its transactions).
+///
+/// The file holds [`RECORDED_CHAIN_MAGIC`], then, per block from block 0 on:
+/// the block's molecule bytes as the node serves them
+/// (`get_block_by_number(n, "0x0", true)`), length-prefixed (`u32` LE); the
+/// count of its cycles (`u32` LE) and each (`u64` LE). A block that carries an
+/// extension is read in molecule's compatible mode, which leaves the extension
+/// out: the indexer reads none, and the header keeps its recorded fields and
+/// hash (the view is built without resetting the header). Each block becomes
+/// the node's JSON (`ckb_jsonrpc_types::BlockView`) and is read the way the
+/// fetcher reads it. Every block's parent must be the block before it.
+pub fn recorded_chain(bytes: &[u8]) -> Result<Vec<BlockResponseWithCycles>> {
+    use ckb_types::{packed, prelude::*};
+
+    fn take<'b>(rest: &mut &'b [u8], len: usize, what: &str, number: usize) -> Result<&'b [u8]> {
+        if rest.len() < len {
+            bail!(
+                "recorded chain truncated in block {number}'s {what}: {} byte(s) left, {len} needed",
+                rest.len()
+            );
+        }
+        let (head, tail) = rest.split_at(len);
+        *rest = tail;
+        Ok(head)
+    }
+    fn take_u32(rest: &mut &[u8], what: &str, number: usize) -> Result<u32> {
+        Ok(u32::from_le_bytes(take(rest, 4, what, number)?.try_into()?))
+    }
+
+    let mut rest = bytes
+        .strip_prefix(RECORDED_CHAIN_MAGIC)
+        .ok_or_else(|| anyhow!("not a recorded chain file: no magic line"))?;
+    let mut chain: Vec<BlockResponseWithCycles> = Vec::new();
+    while !rest.is_empty() {
+        let number = chain.len();
+        let len = usize::try_from(take_u32(&mut rest, "length", number)?)?;
+        let block =
+            packed::Block::from_compatible_slice(take(&mut rest, len, "molecule bytes", number)?)
+                .map_err(|e| anyhow!("recorded block {number} is no molecule block: {e}"))?
+                .into_view_without_reset_header();
+        let count = usize::try_from(take_u32(&mut rest, "cycles count", number)?)?;
+        let mut cycles = Vec::with_capacity(count);
+        for _ in 0..count {
+            let raw = u64::from_le_bytes(take(&mut rest, 8, "cycles", number)?.try_into()?);
+            cycles.push(format!("0x{raw:x}"));
+        }
+        let json = serde_json::to_value(ckb_jsonrpc_types::BlockView::from(block))?;
+        let block: crate::rpc::BlockView = serde_json::from_value(json)?;
+        if block.header.number != format!("0x{number:x}") {
+            bail!(
+                "recorded block {number} holds block {}",
+                block.header.number
+            );
+        }
+        if let Some(parent) = chain.last() {
+            if block.header.parent_hash != parent.block.header.hash {
+                bail!(
+                    "recorded block {number}'s parent {} is not block {}'s hash {}",
+                    block.header.parent_hash,
+                    number - 1,
+                    parent.block.header.hash
+                );
+            }
+        }
+        chain.push(BlockResponseWithCycles {
+            block,
+            cycles: Some(cycles),
+        });
+    }
+    Ok(chain)
+}
+
 /// Roll the store back to `fork_point` through the live reorg entry point
 /// (`BatchWriter::execute_reorg`), then reset the in-memory caches and
 /// trackers exactly as the pipeline does after `ReorgAction::Handled`.

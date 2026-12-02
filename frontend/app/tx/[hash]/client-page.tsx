@@ -33,12 +33,14 @@ import {
 import { identityWords } from '@/lib/identity-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
+  daoPhaseOf,
   daoStepOwners,
   nervosDaoDeposits,
   type TxCells,
   flowKey,
   onlyFeeMoved,
   txFlows,
+  unspendableDaoOutputs,
   type FlowEnd,
   type TxFlow,
 } from '@/lib/tx-flows';
@@ -315,6 +317,54 @@ function CellbasePayees({ tx }: { tx: TransactionDetail }) {
   );
 }
 
+/**
+ * How a sentence of the summary ends (lane X7 fix round): its mark, held to the word before it, and
+ * what the sentence goes on to say after the mark. Each sentence ends with its full stop but the
+ * summary's last, which goes on to the Nervos DAO-typed cells outside the DAO lifecycle the
+ * transaction creates, where it creates any (`unspendableEnd`), its full stop moved after them.
+ */
+interface SentenceEnd {
+  mark: '.' | ';';
+  then: ReactNode;
+}
+
+const FULL_STOP: SentenceEnd = { mark: '.', then: null };
+
+/** A sentence's end as written: its mark, what it goes on to say, the space before the next. */
+function SentenceClose({ end }: { end: SentenceEnd }) {
+  return (
+    <>
+      {end.mark}
+      {end.then}{' '}
+    </>
+  );
+}
+
+/**
+ * The end of the summary's last sentence (lane X7 fix round, the lead's words): where the
+ * transaction creates Nervos DAO-typed cells outside the DAO lifecycle (the API's phase
+ * `unspendable`, `unspendableDaoOutputs`), the sentence goes on to say them, their count where they
+ * are several and what they hold, added exactly, in the summary's own amount form; else its full
+ * stop.
+ */
+function unspendableEnd(created: { cells: number; capacity: bigint } | null): SentenceEnd {
+  if (created === null) return FULL_STOP;
+  const held = <CkbAmount form="summary" shannons={created.capacity} signed={false} tone="plain" />;
+  return {
+    mark: ';',
+    then:
+      created.cells === 1 ? (
+        <> also creates a Nervos DAO-typed cell of {held} that can never be spent.</>
+      ) : (
+        <>
+          {' '}
+          also creates {created.cells.toLocaleString('en-US')} Nervos DAO-typed cells holding {held}{' '}
+          that can never be spent.
+        </>
+      ),
+  };
+}
+
 /** `A`, `A and B`, `A, B and C`. */
 function listWords(words: readonly string[]): string {
   return words.length <= 1
@@ -343,9 +393,10 @@ function listWords(words: readonly string[]): string {
  * cells a party holds after the transaction are added, as What moved's deposit end adds them; READ-W
  * W5, READ-J6 J4), a withdrawal step with its amount where the owner takes one and its count where
  * it takes several (a request's cells are added in the figure, not here: the sentence counts them,
- * the figure adds them). Compensation is the DAO's word, never interest.
+ * the figure adds them). Compensation is the DAO's word, never interest. `end` is the last
+ * sentence's end (`SentenceEnd`); every other ends with its full stop.
  */
-function DaoSentences({ activity }: { activity: GlobalActivity }) {
+function DaoSentences({ activity, end }: { activity: GlobalActivity; end: SentenceEnd }) {
   const steps = daoStepOwners(activity);
   if (steps.length === 0) return null;
   const deposits = nervosDaoDeposits(activity.txHash, activity);
@@ -367,6 +418,7 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
         const one = of.length === 1 ? protocolActionMeta(of[0]) : null;
         const count = of.length.toLocaleString('en-US');
         const key = `${i}:${kind}`;
+        const close = <SentenceClose end={i === groups.length - 1 ? end : FULL_STOP} />;
         switch (kind) {
           case 'deposit': {
             // what the holder's new cells hold, the model's one sum (`nervosDaoDeposits`), as
@@ -374,11 +426,13 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
             const held = deposits.get(owner)!.amount;
             return one ? (
               <Fragment key={key}>
-                {amount(held)} went into a Nervos DAO deposit held by {who}.{' '}
+                {amount(held)} went into a Nervos DAO deposit held by {who}
+                {close}
               </Fragment>
             ) : (
               <Fragment key={key}>
-                {amount(held)} went into {count} Nervos DAO deposits held by {who}.{' '}
+                {amount(held)} went into {count} Nervos DAO deposits held by {who}
+                {close}
               </Fragment>
             );
           }
@@ -386,22 +440,23 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
             return one ? (
               <Fragment key={key}>
                 {who} asked to withdraw a Nervos DAO deposit of {amount(one.capacity!)}, made at{' '}
-                <BlockLink look="inline" number={one.depositBlock!} />.{' '}
+                <BlockLink look="inline" number={one.depositBlock!} />
+                {close}
               </Fragment>
             ) : (
               <Fragment key={key}>
-                {who} asked to withdraw {count} Nervos DAO deposits.{' '}
+                {who} asked to withdraw {count} Nervos DAO deposits{close}
               </Fragment>
             );
           case 'withdraw_complete':
             return one ? (
               <Fragment key={key}>
                 {who} withdrew {amount(one.capacity!)} from the Nervos DAO, with{' '}
-                {amount(one.compensation!)} of compensation.{' '}
+                {amount(one.compensation!)} of compensation{close}
               </Fragment>
             ) : (
               <Fragment key={key}>
-                {who} withdrew {count} Nervos DAO deposits, each with its compensation.{' '}
+                {who} withdrew {count} Nervos DAO deposits, each with its compensation{close}
               </Fragment>
             );
           default:
@@ -418,8 +473,20 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
  * one, the part minted here or burnt here (a flow has at most one of each terminal, `txFlows`).
  * "100 Seal moved from A to B." / "100 Seal reached B: 50 from A, and 50 minted here." / "100 Seal
  * left A: 60 to B, and 40 burnt." / "100 Seal was minted to B." / "100 Seal left A and was burnt."
+ * `end`: how it ends (`SentenceEnd`), its full stop unless it is the summary's last sentence.
  */
-function MovementSentence({ m, flow, at }: { m: TxMovement; flow: TxFlow; at: string }) {
+function MovementSentence({
+  m,
+  flow,
+  at,
+  end,
+}: {
+  m: TxMovement;
+  flow: TxFlow;
+  at: string;
+  end: SentenceEnd;
+}) {
+  const close = <SentenceClose end={end} />;
   const minted = flow.from.find((e) => e.t === 'minted')?.amount;
   const burnt = flow.to.find((e) => e.t === 'burnt')?.amount;
   const named = (amount: bigint) =>
@@ -446,58 +513,66 @@ function MovementSentence({ m, flow, at }: { m: TxMovement; flow: TxFlow; at: st
       return (
         <>
           {named(flow.received)} moved from <Parties parties={m.from} />{' '}
-          {/* one receiver: "to", it and the full stop are one unit a line never breaks inside, so
-              the last line is never the address alone (the wrap rule's NoBreak; polish lane L: a
-              pool transaction's lede at 390); several receivers break between their names */}
+          {/* one receiver: "to", it and the sentence's mark are one unit a line never breaks
+              inside, so the last line is never the address alone (the wrap rule's NoBreak; polish
+              lane L: a pool transaction's lede at 390); several receivers break between their
+              names; what the sentence goes on to say after its mark (lane X7) flows after it */}
           {m.to.length === 1 ? (
             <NoBreak>
-              to <Parties parties={m.to} />.
+              to <Parties parties={m.to} />
+              {end.mark}
             </NoBreak>
           ) : (
             <>
-              to <Parties parties={m.to} />.
+              to <Parties parties={m.to} />
+              {end.mark}
             </>
-          )}{' '}
+          )}
+          {end.then}{' '}
         </>
       );
     if (burnt === undefined)
       return (
         <>
           {named(flow.received)} reached <Parties parties={m.to} />: {part(flow.sent)} from{' '}
-          <Parties parties={m.from} />, and {part(minted!)} minted here.{' '}
+          <Parties parties={m.from} />, and {part(minted!)} minted here{close}
         </>
       );
     if (minted === undefined)
       return (
         <>
           {named(flow.sent)} left <Parties parties={m.from} />: {part(flow.received)} to{' '}
-          <Parties parties={m.to} />, and {part(burnt)} burnt.{' '}
+          <Parties parties={m.to} />, and {part(burnt)} burnt{close}
         </>
       );
     return (
       <>
         {named(flow.sent)} left <Parties parties={m.from} /> and {part(minted)} were minted here;{' '}
-        {part(flow.received)} reached <Parties parties={m.to} /> and {part(burnt)} were burnt.{' '}
+        {part(flow.received)} reached <Parties parties={m.to} /> and {part(burnt)} were burnt
+        {close}
       </>
     );
   }
   if (m.to.length > 0)
     return m.item && minted !== undefined ? (
       <>
-        {named(flow.received)} was minted to <Parties parties={m.to} />.{' '}
+        {named(flow.received)} was minted to <Parties parties={m.to} />
+        {close}
       </>
     ) : (
       <>
-        {named(flow.received)} arrived at <Parties parties={m.to} />.{' '}
+        {named(flow.received)} arrived at <Parties parties={m.to} />
+        {close}
       </>
     );
   return m.item && burnt !== undefined ? (
     <>
-      {named(flow.sent)} left <Parties parties={m.from} /> and was burnt.{' '}
+      {named(flow.sent)} left <Parties parties={m.from} /> and was burnt{close}
     </>
   ) : (
     <>
-      {named(flow.sent)} left <Parties parties={m.from} />.{' '}
+      {named(flow.sent)} left <Parties parties={m.from} />
+      {close}
     </>
   );
 }
@@ -544,56 +619,93 @@ function TxSummary({
           ),
         ]
       : [];
-  if (moves.length === 0 && ran.length === 0 && activity.protocolActions.length === 0 && !feeOnly)
+  // the DAO's steps are said in their sentences; the other protocols' facts after them, where no
+  // movement is said
+  const facts =
+    moves.length === 0 ? activity.protocolActions.filter((pa) => pa.protocol !== 'dao') : [];
+  // Lane X7 fix round: the Nervos DAO-typed cells outside the DAO lifecycle the transaction
+  // creates, said where the summary's last sentence ends (`unspendableEnd`). Its parts in their
+  // order: what it ran, the movements, only the fee, the Nervos DAO steps, the other facts.
+  const last =
+    facts.length > 0
+      ? 'facts'
+      : activity.protocolActions.some((pa) => pa.protocol === 'dao')
+        ? 'dao'
+        : feeOnly
+          ? 'fee'
+          : moves.length > 0
+            ? 'moves'
+            : ran.length > 0
+              ? 'ran'
+              : null;
+  const outside = unspendableDaoOutputs(activity.txHash, cells);
+  if (last === null) {
+    if (outside !== null)
+      throw new Error(
+        `${activity.txHash}: creates ${outside.cells} Nervos DAO-typed cells outside the DAO lifecycle, and its summary has no sentence to say them in`
+      );
     return null;
+  }
+  const endOf = (part: typeof last): SentenceEnd =>
+    part === last ? unspendableEnd(outside) : FULL_STOP;
   return (
     <p data-testid="tx-summary" className="text-text text-body max-w-measure">
       {moves.length === 0 && mark && <ClassMark kind={mark} size={12} className="mr-1.5" />}
-      {ran.length > 0 && `It ran ${listWords(ran)}. `}
+      {ran.length > 0 && (
+        <>
+          {`It ran ${listWords(ran)}`}
+          <SentenceClose end={endOf('ran')} />
+        </>
+      )}
       {moves.map((m, i) => (
         <MovementSentence
           key={i}
           m={m}
           flow={flowOf(m.item)}
           at={`transaction ${activity.txHash}`}
+          end={i === moves.length - 1 ? endOf('moves') : FULL_STOP}
         />
       ))}
       {feeOnly && (
         <>
           {'Only the fee moved: '}
           <Parties parties={activity.participants} />
-          {` kept the rest of ${activity.participants.length === 1 ? 'its' : 'their'} CKB. `}
+          {` kept the rest of ${activity.participants.length === 1 ? 'its' : 'their'} CKB`}
+          <SentenceClose end={endOf('fee')} />
         </>
       )}
       {/* the DAO's steps beside whatever else moved (lane P1, third round; NOTE 2: they were
           skipped when an item moved, an iCKB deposit saying only its iCKB) */}
       {readable(activity.txHash, () => (
-        <DaoSentences activity={activity} />
+        <DaoSentences activity={activity} end={endOf('dao')} />
       ))}
-      {moves.length === 0 &&
-        // the DAO's steps are said above, in their sentences; the other protocols' facts here
-        activity.protocolActions
-          .filter((pa) => pa.protocol !== 'dao')
-          .map((pa, i) => (
-            <Fragment key={i}>
-              {readable(activity.txHash, () => {
-                // prose: the facts in a sentence, joined by commas (a "·" list is for rows); the
-                // transaction's own record, so its amounts are exact (the P3 follow-up's 2c)
-                const parts = protocolActionNoteParts(pa, 'row', 'exact');
-                return parts.length ? (
-                  <>
-                    {parts.map((part, j) => (
-                      <Fragment key={j}>
-                        {j > 0 && ', '}
-                        {part}
-                      </Fragment>
-                    ))}
-                    {'. '}
-                  </>
-                ) : null;
-              })}
-            </Fragment>
-          ))}
+      {facts.map((pa, i) => (
+        <Fragment key={i}>
+          {readable(activity.txHash, () => {
+            // prose: the facts in a sentence, joined by commas (a "·" list is for rows); the
+            // transaction's own record, so its amounts are exact (the P3 follow-up's 2c)
+            const parts = protocolActionNoteParts(pa, 'row', 'exact');
+            const end = i === facts.length - 1 ? endOf('facts') : FULL_STOP;
+            // the summary's last sentence carries the cells outside the DAO lifecycle: a last fact
+            // that says nothing has no sentence to carry them, refused rather than dropped
+            if (parts.length === 0 && end !== FULL_STOP)
+              throw new Error(
+                `${activity.txHash}: its last protocol action (${pa.protocol} ${pa.action}) says no fact to end the summary with the Nervos DAO-typed cells it creates outside the DAO lifecycle`
+              );
+            return parts.length ? (
+              <>
+                {parts.map((part, j) => (
+                  <Fragment key={j}>
+                    {j > 0 && ', '}
+                    {part}
+                  </Fragment>
+                ))}
+                <SentenceClose end={end} />
+              </>
+            ) : null;
+          })}
+        </Fragment>
+      ))}
     </p>
   );
 }
@@ -1289,7 +1401,9 @@ export default function TransactionDetailPage() {
   // What moved (review 2026-11-03 v2): a hovered party lights its cells, a hovered asset the cells
   // that carry it; CKB, the ground, lights the cells that carry nothing else; the Nervos DAO node of
   // a deposit's flow (lane W fix round, READ-W W7) and of a withdrawal request's (lane J6) the
-  // Nervos DAO cells the transaction created.
+  // Nervos DAO cells the transaction created in the flow's phase, by each cell's phase as the API
+  // states it (`daoPhaseOf`; lane X7 fix round, READ-X7's verdict item: by the class alone it lit
+  // a Nervos DAO-typed cell outside the DAO lifecycle, which is in neither flow).
   const flowCells = (h: WhatMovedHover): string[] => {
     const cells = [
       ...(tx.inputs ?? []).map((c, i) => ({ c, id: `in:${i}` })),
@@ -1300,10 +1414,12 @@ export default function TransactionDetailPage() {
         ? []
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
-    if (a.kind === 'dao-deposit' || a.kind === 'dao-request')
+    if (a.kind === 'dao-deposit' || a.kind === 'dao-request') {
+      const phase = a.kind === 'dao-deposit' ? 'deposit' : 'withdrawing';
       return (tx.outputs ?? []).flatMap((c, i) =>
-        c.cellType === 'nervos-dao' ? [`out:${i}`] : []
+        daoPhaseOf(hash, 'output', i, c) === phase ? [`out:${i}`] : []
       );
+    }
     const id =
       a.kind === 'token'
         ? a.item.typeScriptHash

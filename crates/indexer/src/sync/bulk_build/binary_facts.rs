@@ -19,7 +19,7 @@ use anyhow::{anyhow, Result};
 use ckb_types::prelude::*;
 
 use crate::parser::cell::ParsedCell;
-use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
+use crate::parser::dao::{DaoParser, DaoPhase};
 use crate::parser::did_ckb::DidCkbParser;
 use crate::parser::dotbit::DotbitWitnessBundle;
 use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
@@ -414,19 +414,14 @@ pub(crate) fn parse_block_to_facts(
             let udt_amount =
                 parse_binary_udt_amount(semantic_tag, &data, &tx_hash, output_index_i16)?;
 
-            // -- DAO state: the one rule (`DaoParser::phase_at`), where a bulk
-            // build first reads the cell; a DAO cell whose data is not 8
-            // bytes is refused here, naming it.
+            // -- DAO state: the one rule (`DaoParser::phase`), where a bulk
+            // build first reads the cell: a deposit, a withdrawing cell, or a
+            // cell in no DAO lifecycle (data of another length).
 
             let dao_state = if matches!(semantic_tag, CellSemanticTag::Dao) {
-                let at = DaoCellAt {
-                    network,
-                    block_number,
-                    tx_hash: &tx_hash,
-                    output_index,
-                };
-                Some(match DaoParser::phase_at(at, &data)? {
+                Some(match DaoParser::phase(&data) {
                     DaoPhase::Deposit => DaoCellState::Deposit,
+                    DaoPhase::Unspendable { data_len } => DaoCellState::Unspendable { data_len },
                     DaoPhase::Withdrawing {
                         deposit_block: deposit_block_number,
                     } => {
@@ -2462,28 +2457,25 @@ mod tests {
         );
     }
 
+    /// Lane X7: a Nervos DAO output of 7 non-zero bytes (a datum a block the
+    /// script alone checked can hold) is read, not refused: a cell in no DAO
+    /// lifecycle, its length kept.
     #[test]
-    fn parse_bulk_dao_cell_state_rejects_invalid_dao_data_length() {
+    fn parse_bulk_dao_cell_state_reads_another_data_length_as_unspendable() {
         let block = json_block_with_dao_output(vec![0x11; 7]);
-        let err = build_bulk_facts_arena_from_rpc_blocks(
+        let arena = build_bulk_facts_arena_from_rpc_blocks(
             std::slice::from_ref(&block),
             &IdentityInterner::default(),
             Network::Mainnet,
         )
-        .unwrap_err();
-
-        // The one rule's refusal (`DaoParser::phase_at`, lane B7; it said
-        // "invalid DAO cell data in binary facts: tx=…, output_index=0"): it
-        // names the cell (its transaction and output), the network, the block
-        // and the length.
-        for named in [
-            format!("Nervos DAO cell 0x{}:0", "d1".repeat(32)),
-            "on mainnet".to_string(),
-            "block 100".to_string(),
-            "holds 7 bytes of data".to_string(),
-        ] {
-            assert!(err.to_string().contains(&named), "{named} in {err}");
-        }
+        .expect("a Nervos DAO cell of 7 bytes is read")
+        .0;
+        let cell = &arena.cells[1];
+        assert_eq!(cell.semantic_tag, CellSemanticTag::Dao);
+        assert_eq!(
+            cell.dao_state,
+            Some(DaoCellState::Unspendable { data_len: 7 })
+        );
     }
 
     #[test]
@@ -2538,7 +2530,7 @@ mod tests {
     #[test]
     fn dao_deposit_data_maps_to_deposit_state() {
         let data = vec![0u8; 8];
-        assert_eq!(DaoParser::phase(&data), Ok(DaoPhase::Deposit));
+        assert_eq!(DaoParser::phase(&data), DaoPhase::Deposit);
     }
 
     #[test]
@@ -2546,28 +2538,29 @@ mod tests {
         let data = 123u64.to_le_bytes().to_vec();
         assert_eq!(
             DaoParser::phase(&data),
-            Ok(DaoPhase::Withdrawing { deposit_block: 123 })
+            DaoPhase::Withdrawing { deposit_block: 123 }
         );
     }
 
-    /// Lane B7: a length other than 8 is refused (it was `None`).
+    /// Lane X7: a length other than 8 is the third reading (lane B7 refused
+    /// it; before that it was `None`).
     #[test]
-    fn dao_invalid_data_length_is_refused() {
+    fn dao_other_data_length_maps_to_unspendable() {
         let data = vec![0u8; 4];
         assert_eq!(
             DaoParser::phase(&data),
-            Err(crate::parser::dao::DaoDataLengthError { len: 4 })
+            DaoPhase::Unspendable { data_len: 4 }
         );
     }
 
-    /// Lane B7: the bulk sync's facts builder, where a bulk build first reads
-    /// a cell, reads a Nervos DAO cell's phase by the one rule
-    /// (`DaoParser::phase_at`): 8 zero bytes a deposit, any other 8 bytes a
-    /// withdrawing cell naming its deposit's block, as before; data of any
-    /// other length is refused with the cell's network, block, out point and
-    /// length.
+    /// Lane X7 (after lane B7's one rule): the bulk sync's facts builder,
+    /// where a bulk build first reads a cell, reads a Nervos DAO cell's phase
+    /// by the one rule (`DaoParser::phase`): 8 zero bytes a deposit, any other
+    /// 8 bytes a withdrawing cell naming its deposit's block, as before; data
+    /// of any other length (0, 7, 9, 16 bytes, the lengths a dev chain
+    /// committed) a cell in no DAO lifecycle, its length kept.
     #[test]
-    fn the_facts_builder_reads_a_dao_cell_by_the_one_rule_and_refuses_7_or_9_bytes() {
+    fn the_facts_builder_reads_a_dao_cell_by_the_one_rule_and_another_length_as_unspendable() {
         use crate::rpc::{CellOutput, Script};
         let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
         let dao_output = CellOutput {
@@ -2587,37 +2580,27 @@ mod tests {
         let facts = |data: Vec<u8>| {
             let block = json_block_with_outputs(vec![(dao_output.clone(), data)]);
             let raw = raw_block_from_rpc(&block).expect("a block a node serves");
-            let tx_hash: [u8; 32] = raw.block.transactions()[1].hash().unpack();
-            let state = build_bulk_facts_arena_from_raw_blocks(
+            build_bulk_facts_arena_from_raw_blocks(
                 &[raw],
                 &IdentityInterner::default(),
                 Network::Mainnet,
             )
-            .map(|(arena, _)| arena.cells[1].dao_state);
-            (tx_hash, state)
+            .map(|(arena, _)| arena.cells[1].dao_state)
         };
 
-        assert_eq!(facts(vec![0u8; 8]).1.unwrap(), Some(DaoCellState::Deposit));
+        assert_eq!(facts(vec![0u8; 8]).unwrap(), Some(DaoCellState::Deposit));
         assert_eq!(
-            facts(123u64.to_le_bytes().to_vec()).1.unwrap(),
+            facts(123u64.to_le_bytes().to_vec()).unwrap(),
             Some(DaoCellState::WithdrawRequest {
                 deposit_block_number: 123
             })
         );
-        for len in [7usize, 9] {
-            let (tx_hash, state) = facts(vec![0u8; len]);
-            let err = format!(
-                "{:#}",
-                state.expect_err("a Nervos DAO cell of other than 8 data bytes is refused")
+        for len in [0usize, 7, 9, 16] {
+            assert_eq!(
+                facts(vec![0u8; len]).unwrap(),
+                Some(DaoCellState::Unspendable { data_len: len }),
+                "{len} bytes"
             );
-            for named in [
-                format!("0x{}:0", hex::encode(tx_hash)),
-                "mainnet".to_string(),
-                "block 100".to_string(),
-                format!("{len} bytes"),
-            ] {
-                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
-            }
         }
     }
 

@@ -42,6 +42,7 @@ import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
+import { DAO_UNSPENDABLE_KIND, daoUnspendable } from '@/lib/dao-unspendable';
 import { assetsListParams, listSort, viewOf } from '@/lib/inventory-view';
 
 const DEFAULT_LIMIT = 20;
@@ -481,9 +482,13 @@ function renderAddressSummary(address: Address) {
 }
 
 function renderCellSummary(cell: Cell) {
+  // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle says what the cell page's kind line
+  // says (the one reading of the answer, which refuses one that contradicts itself)
+  const kind = daoUnspendable(cell) ? [['kind', DAO_UNSPENDABLE_KIND.join(' · ')]] : [];
   return markdownTable(
     ['field', 'value'],
     [
+      ...kind,
       ['txHash', cell.txHash],
       ['outputIndex', cell.outputIndex],
       ['status', cell.status ?? '-'],

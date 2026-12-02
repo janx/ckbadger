@@ -202,8 +202,39 @@ against the committed lifecycle shadowed by the batch's own earlier
 transitions, and every consumer — the phase-2 fee, activities, daily deltas,
 snapshot overlays and stored rows — reads that one resolution. Before each
 commit the post-batch number of status-0/1 entries must equal the live-cell
-summary's DAO class: every live DAO cell is exactly one deposit or one request
-(POSTMORTEM DAO-032).
+summary's DAO class, the live cells in the DAO lifecycle: every live deposit or
+withdrawing cell is exactly one deposit or one request (POSTMORTEM DAO-032).
+
+### A Nervos DAO-typed cell outside the lifecycle
+
+The one rule (`DaoParser::phase`) reads a Nervos DAO-typed cell by its data's
+length alone: 8 zero bytes a deposit, 8 other bytes a withdrawing cell and its
+deposit block, ANY OTHER LENGTH, whatever its bytes, `DaoPhase::Unspendable`.
+Such a cell is in no DAO lifecycle: no deposit record, no transition, no DAO
+action, and no total built from the deposit and withdrawal records counts it
+(deposited, withdrawing, protocol deposited, compensation, depositors); the
+live-cell summary counts it among the typed cells outside the lifecycle, an
+address's holdings among its `script` cells. The two counts that go by the type
+script do count it: the Nervos DAO script family's cell count (`/scripts`) and
+the knowledge composition's `dao` row, which holds its occupied bytes.
+It can never be spent: the DAO script refuses a DAO input whose data is not 8
+bytes (`dao.c` v0.5.4 returns `-4`), so its capacity cannot move again.
+
+The chain accepts one because `dao.c` marks the outputs it has checked in a
+64-bit mask with a 32-bit shift (`1 << index` on an `int`), so output `k` and
+`k ± 32` share a mark and a DAO output 32 places from a deposit being withdrawn
+is passed over; the CKB node's own output-data rule (`DaoScriptSizeVerifier`,
+in the pool and in every block once rfc0044 is active) admits all-zero data of
+any length and refuses other data unless it sits at a deposit input's index.
+Executed on a CKB dev chain (`ckb 0.210.0`, lane X7): the node accepted and
+committed such cells of 0, 1, 7, 9 and 16 zero bytes; a non-zero datum of
+another length is valid only in a block the script alone checked (mainnet
+before epoch 8,651, testnet before 5,711), read, not executed. A count of every
+Nervos DAO-typed cell on mainnet found none, to block 21,155,237.
+
+A withdrawing-shaped cell (8 non-zero bytes) with no deposit at its input index
+is a withdrawing cell by the rule and stays one; today's node refuses it, and
+mainnet has none.
 
 ### Lifecycle aggregation
 
@@ -464,7 +495,7 @@ withdrawing = protocol_deposited - total_deposited
 | Burnt (`burnt`)                                      | `GenesisBaseline.burnt + secondary_treasury` | 8.4B       |
 
 Each layer is named for what it holds. `protocol_deposited` is the capacity of
-every live DAO cell, deposits and withdrawal requests; the indexer writes it
+every live DAO lifecycle cell, deposits and withdrawal requests; the indexer writes it
 into each day's `DaoDailySnapshot` (`dao_snapshot.rs`, up at a deposit, down at
 a phase-2 withdrawal). `total_deposited` is the status-0 deposits only, the
 amount the DAO page and the circulation-ratio chart call deposited. A
@@ -694,7 +725,7 @@ statistics `estimated_apc`.
 | Estimated APC                                   | Theoretical issuance seeded by `GenesisBaseline.total_issuance`     |
 | Nominal APC chart                               | Modeled supply seeded by `baseline.total_issuance - baseline.burnt` |
 | Protocol circulating supply / circulation ratio | `C - baseline.burnt - S`                                            |
-| Total Supply Chart's "Outside the Nervos DAO"   | Protocol circulation minus every live DAO cell's capacity           |
+| Total Supply Chart's "Outside the Nervos DAO"   | Protocol circulation minus every live DAO lifecycle cell's capacity |
 | Total Supply Chart's `circulating`              | `C - baseline.burnt - S` (the protocol circulation)                 |
 
 ### DAO Compensation vs Secondary Allocation

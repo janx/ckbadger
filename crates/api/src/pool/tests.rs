@@ -2328,11 +2328,12 @@ async fn test_withdrawal_from_an_uncommitted_request_is_an_entry_error() {
     assert!(!snapshot.records.contains_key(&[0x01; 32]));
 }
 
-/// Lane B7: the mirror reads a Nervos DAO cell's phase by the indexer's one
-/// rule (`DaoParser::phase`). A spent Nervos DAO cell whose data is not 8
-/// bytes is an entry error naming its out point and length; the mirror's copy
-/// of the rule took it for no withdrawal request and interpreted the
-/// transaction as if the cell were an ordinary one.
+/// Lane X7 (lane B7's case): the mirror reads a Nervos DAO cell's phase by the
+/// indexer's one rule (`DaoParser::phase`). A spent Nervos DAO cell whose data
+/// is not 8 bytes is in no DAO lifecycle, and the DAO script refuses to spend
+/// one, so no node's pool holds such a transaction: an entry error naming the
+/// out point and the length (lane B7 refused the cell by its length; the
+/// mirror's copy of the rule before it took the cell for an ordinary one).
 #[tokio::test]
 async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
     use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
@@ -2390,18 +2391,15 @@ async fn test_a_spent_dao_cell_of_7_or_9_bytes_is_an_entry_error() {
     }
 }
 
-/// Lane B7 fix round (READ-B7 B6): a PENDING transaction that creates a
-/// Nervos DAO cell of 7 zero bytes (it can be valid on chain, by the script's
-/// source and the node's rule, read and not executed: the deployed DAO script
-/// does not data-check a DAO output 32 places from a deposit being withdrawn,
-/// and the node's own rule admits all-zero data of any length). Main's mirror
-/// listed it as an ordinary pending transaction (its builder skipped the
-/// output); the one rule refuses the cell when the mirror reads it, and the
-/// entry error names the transaction's output. Whether such a cell should be
-/// read instead is the owner's item; this pins what a client sees meanwhile.
+/// Lane X7 (READ-B7 B6's case, lane B7's stopped item 4): a PENDING
+/// transaction that creates a Nervos DAO cell of 7 zero bytes (valid on chain:
+/// a dev chain's node accepted such cells to its pool and committed them) is
+/// LISTED, as main's mirror listed it before lane B7: no entry error, its
+/// interpretation complete, the output read as in no DAO lifecycle and given
+/// no DAO action. Lane B7 made it an entry error.
 #[tokio::test]
-async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error_naming_it() {
-    use ckbadger_indexer::parser::dao::DAO_CODE_HASH;
+async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_listed_as_neither_phase() {
+    use ckbadger_indexer::parser::dao::{DaoPhase, DAO_CODE_HASH};
 
     let (source, mirror, mut refresher) = setup(100);
     let mut creating = TxBuilder::new(0x01)
@@ -2427,24 +2425,30 @@ async fn test_a_pending_transactions_own_dao_output_of_7_bytes_is_an_entry_error
     source.set_transaction([0x01; 32], lookup(creating, NodeTxStatus::Pending));
 
     let outcome = refresher.refresh_once().await;
-    assert_eq!(outcome.entry_errors, 1, "{outcome:?}");
+    assert_eq!(outcome.entry_errors, 0, "{outcome:?}");
     let snapshot = mirror.load();
-    let message = &snapshot.status.entry_errors[0].message;
-    for named in [
-        "output 1",
-        "7 bytes of data",
-        "can be valid on chain and is not read yet",
-    ] {
-        assert!(message.contains(named), "{named} in {message}");
-    }
-    assert!(!snapshot.records.contains_key(&[0x01; 32]));
+    let record = snapshot.records.get(&[0x01; 32]).expect("listed");
+    assert!(!record.interpretation.is_partial());
+    assert_eq!(
+        record.outputs[1].dao_phase,
+        Some(DaoPhase::Unspendable { data_len: 7 })
+    );
+    assert!(!record.outputs[1].is_dao_withdraw_request());
+    assert!(record
+        .actions
+        .as_ref()
+        .unwrap()
+        .protocol_actions
+        .iter()
+        .all(|action| action.protocol != "dao"));
 }
 
-/// Lane B7: a resolved cell's Nervos DAO phase is read once, by the one rule
-/// (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal request), any
-/// other 8 bytes a withdrawing cell naming its deposit's block (a withdrawal
-/// request, as before); a cell of another type has none; a Nervos DAO cell of
-/// 7 or 9 data bytes is refused.
+/// Lane B7, lane X7: a resolved cell's Nervos DAO phase is read once, by the
+/// one rule (`DaoParser::phase`): 8 zero bytes a deposit (no withdrawal
+/// request), any other 8 bytes a withdrawing cell naming its deposit's block
+/// (a withdrawal request, as before); a cell of another type has none; a
+/// Nervos DAO cell of 0, 7 or 9 data bytes is in no DAO lifecycle (no
+/// withdrawal request; lane B7 refused it).
 #[test]
 fn a_resolved_cell_reads_its_dao_phase_by_the_one_rule() {
     use ckbadger_indexer::parser::dao::{DaoPhase, DAO_CODE_HASH};
@@ -2478,9 +2482,14 @@ fn a_resolved_cell_reads_its_dao_phase_by_the_one_rule() {
     let other = cell(SUDT_CODE_HASH, 1_000u128.to_le_bytes().to_vec()).unwrap();
     assert_eq!(other.dao_phase, None);
     assert!(!other.is_dao_withdraw_request());
-    for len in [7usize, 9] {
-        let err = cell(DAO_CODE_HASH, vec![0u8; len]).unwrap_err();
-        assert!(err.contains(&format!("{len} bytes")), "{len} bytes: {err}");
+    for len in [0usize, 7, 9] {
+        let odd = cell(DAO_CODE_HASH, vec![0u8; len]).unwrap();
+        assert_eq!(
+            odd.dao_phase,
+            Some(DaoPhase::Unspendable { data_len: len }),
+            "{len} bytes"
+        );
+        assert!(!odd.is_dao_withdraw_request());
     }
 }
 
@@ -2579,4 +2588,146 @@ fn pool_participants_come_from_the_shared_row_derivation() {
         record.participant(&named_lock).is_some(),
         "a 20-byte prefix must match any lock hash starting with it"
     );
+}
+
+/// Lane X7: `json`, a transaction as a CKB node serves it, as the pool source's type.
+fn rpc_transaction(json: &serde_json::Value) -> RpcTransactionView {
+    let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
+    let texts = |value: &serde_json::Value| value.as_array().unwrap().iter().map(text).collect();
+    let out_point = |value: &serde_json::Value| RpcOutPoint {
+        tx_hash: text(&value["tx_hash"]),
+        index: text(&value["index"]),
+    };
+    let script = |value: &serde_json::Value| RpcScript {
+        code_hash: text(&value["code_hash"]),
+        hash_type: text(&value["hash_type"]),
+        args: text(&value["args"]),
+    };
+    RpcTransactionView {
+        hash: text(&json["hash"]),
+        version: text(&json["version"]),
+        cell_deps: json["cell_deps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|dep| ckb_store_reader::RpcCellDep {
+                out_point: out_point(&dep["out_point"]),
+                dep_type: text(&dep["dep_type"]),
+            })
+            .collect(),
+        header_deps: texts(&json["header_deps"]),
+        inputs: json["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|input| RpcCellInput {
+                since: text(&input["since"]),
+                previous_output: out_point(&input["previous_output"]),
+            })
+            .collect(),
+        outputs: json["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|output| RpcCellOutput {
+                capacity: text(&output["capacity"]),
+                lock: script(&output["lock"]),
+                type_: (!output["type"].is_null()).then(|| script(&output["type"])),
+            })
+            .collect(),
+        outputs_data: texts(&json["outputs_data"]),
+        witnesses: texts(&json["witnesses"]),
+    }
+}
+
+/// Lane X7: the pending transaction of case 12, recorded from a CKB dev chain
+/// (`ckb 0.210.0`) whose node accepted it to its pool: the withdrawal request
+/// of a deposit (output 0) and a Nervos DAO-typed output of one zero byte at
+/// output 32, which the DAO script passes over (its 32-bit mark is output 0's)
+/// and the node's own rule lets through. The mirror LISTS it, as main's mirror
+/// listed such a transaction before lane B7: no entry error, its
+/// interpretation complete, output 32 read as neither phase (no withdrawal
+/// request), and its one Nervos DAO action the request of output 0. Its two
+/// parents are the recorded blocks' (the deposits of block 12, the change of
+/// block 111).
+#[tokio::test]
+async fn test_a_pending_transactions_dao_typed_output_of_1_byte_is_listed_as_neither_phase() {
+    let chain = ckbadger_indexer::sync::live_test_support::recorded_chain(include_bytes!(
+        "../../../indexer/tests/fixtures/x7_dev_chain_0_111.bin"
+    ))
+    .unwrap();
+    let pending: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../indexer/tests/fixtures/x7_case12_pending_tx.json"
+    ))
+    .unwrap();
+    let hash32 = |hex: &str| -> [u8; 32] {
+        hex::decode(hex.trim_start_matches("0x"))
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    let (source, mirror, mut refresher) = setup(100);
+    for (block, parent) in [
+        (
+            12usize,
+            "0xadbf42fa114321d54f8d1aa0f428d1a0dcf44da22c7af84036fab928bc63474e",
+        ),
+        (
+            111,
+            "0xe15ca205bb3b74575ba2bac740da69de22f0856acd7b21fbe5a6fd6840e5068e",
+        ),
+    ] {
+        let tx = chain[block]
+            .block
+            .transactions
+            .iter()
+            .find(|tx| tx.hash == parent)
+            .unwrap();
+        source.set_transaction(
+            hash32(parent),
+            PoolTxLookup {
+                status: NodeTxStatus::Committed,
+                transaction: Some(rpc_transaction(&serde_json::to_value(tx).unwrap())),
+                block_number: Some(block as i64),
+                block_hash: Some(hash32(&chain[block].block.header.hash)),
+            },
+        );
+    }
+    let hash = hash32(pending["hash"].as_str().unwrap());
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![(hash, entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction(
+        hash,
+        lookup(rpc_transaction(&pending), NodeTxStatus::Pending),
+    );
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.entry_errors, 0, "{outcome:?}");
+    let snapshot = mirror.load();
+    let record = snapshot.records.get(&hash).expect("case 12 is listed");
+    assert!(
+        !record.interpretation.is_partial(),
+        "{:?}",
+        record.interpretation
+    );
+    assert_eq!(record.outputs.len(), 33);
+    assert!(record.outputs[0].is_dao_withdraw_request());
+    assert!(!record.outputs[32].is_dao_withdraw_request());
+    assert_eq!(
+        format!("{:?}", record.outputs[32].dao_phase),
+        "Some(Unspendable { data_len: 1 })"
+    );
+    let dao_actions: Vec<&str> = record
+        .actions
+        .as_ref()
+        .expect("an interpretation")
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dao")
+        .map(|action| action.action.as_str())
+        .collect();
+    assert_eq!(dao_actions, ["withdraw_request"]);
 }

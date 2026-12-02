@@ -1067,7 +1067,9 @@ namespace includes:
 virtual_occupied }`), derived from block 0 and used by supply, APC, and knowledge-size paths
 - exact live-cell inventory: `live_cell_summary:initialized` (presence marker) and
   `live_cell_summary:current`, a fixed-width 72-byte `LiveCellSummary` (`tip block/hash` + four
-  `u64` counters). The live writer writes `current` at every block of a batch, in that block's
+  `u64` counters: `dao`, the live cells in the Nervos DAO lifecycle, deposits and withdrawing
+  cells; `typed_non_dao`, every other typed live cell, a Nervos DAO-typed cell whose data is not
+  8 bytes included; `plain`; `data_bearing`). The live writer writes `current` at every block of a batch, in that block's
   scope, so the block journal restores the target block's summary on rollback; no per-block
   history is kept.
 - entity-stats rollback coverage: `entity_stats_undo_contract`

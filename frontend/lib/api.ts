@@ -1005,9 +1005,18 @@ interface TransactionDetail extends Omit<
  * own data states it by the DAO's rule (RFC 0023): 8 zero bytes a deposit cell; 8 other bytes a
  * withdrawing cell (a withdrawal request), its data the block number of the deposit it withdraws
  * (`depositBlock`, a decimal string). The page pairs a withdrawing output with the deposit input at
- * its index by it; any other data under the Nervos DAO type is the API's `500`, naming the cell.
+ * its index by it.
+ *
+ * Lane X7: data of any other length, whatever its bytes, is neither, `unspendable` with its length
+ * (`dataLength`, bytes): a Nervos DAO-typed cell outside the DAO lifecycle (`lib/dao-unspendable.ts`).
+ * The chain admits one beside a withdrawal request (the DAO script marks the outputs it has checked
+ * with a 32-bit shift, so output k and output k ± 32 share a mark), and the DAO script will not
+ * spend it: only an output is ever in this phase.
  */
-export type DaoPhase = { phase: 'deposit' } | { phase: 'withdrawing'; depositBlock: string };
+export type DaoPhase =
+  | { phase: 'deposit' }
+  | { phase: 'withdrawing'; depositBlock: string }
+  | { phase: 'unspendable'; dataLength: number };
 
 /**
  * `/transactions/{hash}/detail?activity=true` (lane A2: the transaction page reads once): the
@@ -1332,7 +1341,12 @@ interface LiveCellSummary {
   };
   liveCells: number;
   classes: {
+    /** The live cells in the Nervos DAO lifecycle: deposits and withdrawing cells. */
     dao: number;
+    /**
+     * Every other live cell with a type script, a Nervos DAO-typed cell outside the lifecycle (its
+     * data not 8 bytes; lane X7) among them.
+     */
     typedNonDao: number;
     plain: number;
   };

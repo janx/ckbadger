@@ -50,8 +50,7 @@ use super::source::{
     collect_transactions, qualify_source, reverify_anchor, RunBudget, SourceAnchor,
     SourceDeclaration, SourceQualification,
 };
-use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
-use crate::parser::registry::Network;
+use crate::parser::dao::{DaoParser, DaoPhase};
 use crate::rpc::{CkbRpcClient, IndexerIoType, IndexerSearchKey, Script, TransactionWithStatus};
 
 pub struct DaoLiveCellsMatchNode;
@@ -108,6 +107,8 @@ struct LiveCellSummaryTip {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 struct LiveCellSummaryClasses {
+    /// The live cells in the Nervos DAO lifecycle (deposits and withdrawing
+    /// cells).
     dao: u64,
 }
 
@@ -147,16 +148,35 @@ impl DaoCell {
             ),
         }
     }
+}
 
-    /// RFC-0023 cell data, by the one rule (`DaoParser::phase_at`): 8 zero
-    /// bytes for a deposit, the deposit block number (u64 LE) for a withdraw
-    /// request; any other length refused, naming the cell at `at`.
-    fn from_data(capacity: u64, data: &[u8], at: DaoCellAt<'_>) -> anyhow::Result<Self> {
-        let kind = match DaoParser::phase_at(at, data)? {
-            DaoPhase::Deposit => DaoCellKind::Deposit,
-            DaoPhase::Withdrawing { deposit_block } => DaoCellKind::Request { deposit_block },
-        };
-        Ok(Self { capacity, kind })
+/// What the node holds at a Nervos DAO-typed out point, by the one rule
+/// (`DaoParser::phase`): a cell in the DAO lifecycle (a deposit or a withdraw
+/// request), or a cell outside it (`DaoPhase::Unspendable`, data of any other
+/// length, lane X7), which no lifecycle record holds, nor any total built
+/// from those records, and the chain can never spend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NodeDaoCell {
+    Lifecycle(DaoCell),
+    OutsideLifecycle { capacity: u64, data_len: usize },
+}
+
+impl NodeDaoCell {
+    /// RFC-0023 cell data: 8 zero bytes a deposit, the deposit block number
+    /// (u64 LE) a withdraw request, any other length a cell outside the DAO
+    /// lifecycle.
+    pub(super) fn from_data(capacity: u64, data: &[u8]) -> Self {
+        match DaoParser::phase(data) {
+            DaoPhase::Deposit => Self::Lifecycle(DaoCell {
+                capacity,
+                kind: DaoCellKind::Deposit,
+            }),
+            DaoPhase::Withdrawing { deposit_block } => Self::Lifecycle(DaoCell {
+                capacity,
+                kind: DaoCellKind::Request { deposit_block },
+            }),
+            DaoPhase::Unspendable { data_len } => Self::OutsideLifecycle { capacity, data_len },
+        }
     }
 }
 
@@ -247,12 +267,13 @@ pub(super) fn lifecycle_cells_at(
 
 // ── What the node holds ───────────────────────────────────────────────────
 
-/// A DAO cell `get_cells` listed as live, with the block that created it.
+/// A DAO-typed cell `get_cells` listed as live, with the block that created
+/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ListedDaoCell {
     pub(super) outpoint: String,
     pub(super) created_at: u64,
-    pub(super) cell: DaoCell,
+    pub(super) cell: NodeDaoCell,
 }
 
 /// A DAO cell the chain consumed inside the replayed range.
@@ -275,9 +296,10 @@ pub(super) struct NodeDaoObservation {
 }
 
 impl NodeDaoObservation {
-    /// The node's live DAO cells at `height`: what it listed minus what was
-    /// created after `height`, plus what was consumed after `height` but
-    /// created at or before it.
+    /// The node's live DAO lifecycle cells at `height`: what it listed minus
+    /// what was created after `height`, plus what was consumed after `height`
+    /// but created at or before it. A cell outside the DAO lifecycle is not
+    /// one ([`Self::outside_lifecycle_at`]).
     pub(super) fn cells_at(&self, height: u64) -> anyhow::Result<DaoCellSet> {
         if height < self.replay_from || height > self.replay_through {
             bail!(
@@ -288,7 +310,11 @@ impl NodeDaoObservation {
         }
         let mut cells = DaoCellSet::new();
         for listed in self.listed.iter().filter(|c| c.created_at <= height) {
-            if cells.insert(listed.outpoint.clone(), listed.cell).is_some() {
+            let cell = match listed.cell {
+                NodeDaoCell::Lifecycle(cell) => cell,
+                NodeDaoCell::OutsideLifecycle { .. } => continue,
+            };
+            if cells.insert(listed.outpoint.clone(), cell).is_some() {
                 bail!("the node listed DAO cell {} twice", listed.outpoint);
             }
         }
@@ -309,6 +335,30 @@ impl NodeDaoObservation {
         }
         Ok(cells)
     }
+
+    /// The node's live Nervos DAO-typed cells outside the DAO lifecycle at
+    /// `height`, with their capacity and data length: what it listed, minus
+    /// what was created after `height` (the chain never consumes one, so none
+    /// is re-added).
+    pub(super) fn outside_lifecycle_at(
+        &self,
+        height: u64,
+    ) -> anyhow::Result<BTreeMap<String, (u64, usize)>> {
+        let mut cells = BTreeMap::new();
+        for listed in self.listed.iter().filter(|c| c.created_at <= height) {
+            let (capacity, data_len) = match listed.cell {
+                NodeDaoCell::Lifecycle(_) => continue,
+                NodeDaoCell::OutsideLifecycle { capacity, data_len } => (capacity, data_len),
+            };
+            if cells
+                .insert(listed.outpoint.clone(), (capacity, data_len))
+                .is_some()
+            {
+                bail!("the node listed DAO cell {} twice", listed.outpoint);
+            }
+        }
+        Ok(cells)
+    }
 }
 
 /// Walk the node's live DAO cells, then replay every DAO consumption since
@@ -316,7 +366,6 @@ impl NodeDaoObservation {
 pub(super) async fn observe_node_dao_cells(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
-    network: Network,
     replay_from: u64,
     must_cover: u64,
 ) -> anyhow::Result<Result<NodeDaoObservation, String>> {
@@ -363,14 +412,8 @@ pub(super) async fn observe_node_dao_cells(
                 );
             }
             let outpoint = outpoint_key(&cell.tx_hash, u64::from(cell.index));
-            let at = DaoCellAt {
-                network,
-                block_number: i64::try_from(cell.block_number)?,
-                tx_hash: &crate::rpc::parse_hex_to_bytes(&cell.tx_hash),
-                output_index: usize::try_from(cell.index)?,
-            };
             listed.push(ListedDaoCell {
-                cell: DaoCell::from_data(cell.capacity, &cell.output_data, at)?,
+                cell: NodeDaoCell::from_data(cell.capacity, &cell.output_data),
                 outpoint,
                 created_at: cell.block_number,
             });
@@ -460,18 +503,20 @@ pub(super) async fn observe_node_dao_cells(
             .get(index as usize)
             .ok_or_else(|| anyhow!("transaction {} has no output data {index}", input.tx_hash))?;
         let outpoint = outpoint_key(&input.tx_hash, u64::from(index));
-        let at = DaoCellAt {
-            network,
-            block_number: i64::try_from(created_at)?,
-            tx_hash: &crate::rpc::parse_hex_to_bytes(&input.tx_hash),
-            output_index: usize::try_from(index)?,
+        let cell = match NodeDaoCell::from_data(
+            parse_hex_quantity(&output.capacity, "capacity")?,
+            &crate::rpc::parse_hex_to_bytes(data),
+        ) {
+            NodeDaoCell::Lifecycle(cell) => cell,
+            // The DAO script refuses a DAO input whose data is not 8 bytes:
+            // a chain that spends one is no chain this check can hold.
+            NodeDaoCell::OutsideLifecycle { data_len, .. } => bail!(
+                "the node's history spends {outpoint} (in {}), a Nervos DAO-typed cell of {data_len} bytes of data, outside the DAO lifecycle: the Nervos DAO script refuses such an input",
+                record.tx_hash
+            ),
         };
         consumed.push(ConsumedDaoCell {
-            cell: DaoCell::from_data(
-                parse_hex_quantity(&output.capacity, "capacity")?,
-                &crate::rpc::parse_hex_to_bytes(data),
-                at,
-            )?,
+            cell,
             outpoint,
             created_at,
             consumed_at: record.block_number,
@@ -636,7 +681,25 @@ pub(super) fn compare_statistics(
     })
 }
 
-/// The live-cell summary's DAO class must be the chain's live DAO-cell count.
+/// The cells outside the DAO lifecycle, as the result line names them: none,
+/// or `: <out point> (<n> bytes), …` (at most eight, then how many more).
+fn outside_list(outside: &BTreeMap<String, (u64, usize)>) -> String {
+    if outside.is_empty() {
+        return String::new();
+    }
+    let mut named: Vec<String> = outside
+        .iter()
+        .take(8)
+        .map(|(outpoint, (_, data_len))| format!("{outpoint} ({data_len} bytes)"))
+        .collect();
+    if outside.len() > 8 {
+        named.push(format!("{} more", outside.len() - 8));
+    }
+    format!(": {}", named.join(", "))
+}
+
+/// The live-cell summary's DAO class (the cells in the DAO lifecycle) must be
+/// the chain's live DAO lifecycle-cell count.
 pub(super) fn compare_live_summary(chain: &DaoCellSet, block: i64, dao: u64) -> Vec<Finding> {
     let live = chain.len() as u64;
     if live == dao {
@@ -645,7 +708,7 @@ pub(super) fn compare_live_summary(chain: &DaoCellSet, block: i64, dao: u64) -> 
     vec![Finding {
         entity: format!("/cells/live-summary @ block {block}"),
         details: vec![format!(
-            "classes.dao={dao} but the chain has {live} live DAO cells"
+            "classes.dao={dao} but the chain has {live} live DAO lifecycle cells"
         )],
     }]
 }
@@ -672,8 +735,6 @@ impl Check for DaoLiveCellsMatchNode {
             .rpc_url
             .clone()
             .ok_or_else(|| anyhow!("DAO cell verification requires --rpc-url"))?;
-        let network = Network::from_name(ctx.network)?;
-
         // Each endpoint is one pinned read, so each is exact at its own tip.
         let stats: DaoStatisticsAnchor = api_get(ctx, "dao/statistics")?;
         let summary: LiveCellSummaryView = api_get(ctx, "cells/live-summary")?;
@@ -731,8 +792,7 @@ impl Check for DaoLiveCellsMatchNode {
                 if !matches!(qualification, SourceQualification::Qualified(_)) {
                     return Ok((qualification, None));
                 }
-                let observation =
-                    observe_node_dao_cells(&client, &mut budget, network, low, high).await?;
+                let observation = observe_node_dao_cells(&client, &mut budget, low, high).await?;
                 let observation = match observation {
                     Ok(observation) => {
                         let mut moved = None;
@@ -776,6 +836,7 @@ impl Check for DaoLiveCellsMatchNode {
 
         let chain_at_stats = observation.cells_at(stats_anchor.block_number)?;
         let chain_at_summary = observation.cells_at(summary_anchor.block_number)?;
+        let outside = observation.outside_lifecycle_at(stats_anchor.block_number)?;
 
         let mut findings = compare_cells(&chain_at_stats, &lifecycle, stats_anchor.block_number);
         findings.extend(compare_statistics(totals(&chain_at_stats), &stats)?);
@@ -785,17 +846,19 @@ impl Check for DaoLiveCellsMatchNode {
             summary.classes.dao,
         ));
 
-        let checked = chain_at_stats.len().max(lifecycle.len()) as u64;
+        let checked = (chain_at_stats.len().max(lifecycle.len()) + outside.len()) as u64;
         let chain_totals = totals(&chain_at_stats);
         if findings.is_empty() {
             return Ok(CheckResult::pass_with_detail(
                 checked,
                 format!(
-                    "{} live DAO cells at block {} ({} deposits, {} withdraw requests) match the lifecycle, statistics and live-cell summary",
+                    "{} live DAO cells at block {} ({} deposits, {} withdraw requests) match the lifecycle, statistics and live-cell summary; {} live Nervos DAO-typed cells outside the DAO lifecycle (data not 8 bytes), in no lifecycle record or total built from them{}",
                     chain_at_stats.len(),
                     stats_anchor.block_number,
                     chain_totals.deposits,
-                    chain_totals.requests
+                    chain_totals.requests,
+                    outside.len(),
+                    outside_list(&outside),
                 ),
             ));
         }
@@ -918,13 +981,23 @@ mod tests {
                 ListedDaoCell {
                     outpoint: outpoint_key(DEPOSIT_A, 0),
                     created_at: 10,
-                    cell: deposit(100),
+                    cell: NodeDaoCell::Lifecycle(deposit(100)),
                 },
                 // Created after the anchor: not live at it.
                 ListedDaoCell {
                     outpoint: outpoint_key("0xee", 0),
                     created_at: 104,
-                    cell: deposit(500),
+                    cell: NodeDaoCell::Lifecycle(deposit(500)),
+                },
+                // A cell outside the DAO lifecycle (lane X7): in no lifecycle
+                // set, listed apart.
+                ListedDaoCell {
+                    outpoint: outpoint_key("0xdd", 32),
+                    created_at: 12,
+                    cell: NodeDaoCell::OutsideLifecycle {
+                        capacity: 200,
+                        data_len: 7,
+                    },
                 },
             ],
             consumed: vec![
@@ -965,6 +1038,12 @@ mod tests {
             ])
         );
         assert!(observation().cells_at(99).is_err(), "below the replay");
+        // Lane X7: the cell outside the DAO lifecycle is in no lifecycle set
+        // above; it is listed apart, from its creation on.
+        assert_eq!(
+            observation().outside_lifecycle_at(100).unwrap(),
+            BTreeMap::from([(outpoint_key("0xdd", 32), (200, 7))])
+        );
     }
 
     /// The DAO-032 shape: ckbadger keeps a request the chain has spent.
@@ -1020,38 +1099,36 @@ mod tests {
         assert!(compare_cells(&chain, &chain, 1).is_empty());
     }
 
-    /// Lane B7: the verify walk reads a node cell's phase by the one rule
-    /// (`DaoParser::phase_at`): a deposit and a request as before; a DAO cell
-    /// of 4, 7 or 9 data bytes refused with its network, block, out point and
-    /// length (the walk's own copy named the out point and the length only).
+    /// Lane X7 (after lane B7's one rule): the walk reads a node cell's phase
+    /// by the one rule (`DaoParser::phase`): a deposit and a request as
+    /// before; a Nervos DAO-typed cell of 0, 4, 7, 9 or 16 data bytes is a
+    /// cell outside the DAO lifecycle, its capacity and length kept (lane B7
+    /// refused it).
     #[test]
-    fn dao_cell_data_must_be_eight_bytes() {
-        let at = DaoCellAt {
-            network: Network::Mainnet,
-            block_number: 4_321,
-            tx_hash: &[0xd9; 32],
-            output_index: 5,
-        };
+    fn a_node_dao_cell_is_a_lifecycle_cell_by_8_bytes_and_outside_it_by_any_other_length() {
         assert_eq!(
-            DaoCell::from_data(1, &[0u8; 8], at).unwrap().kind,
-            DaoCellKind::Deposit
+            NodeDaoCell::from_data(1, &[0u8; 8]),
+            NodeDaoCell::Lifecycle(DaoCell {
+                capacity: 1,
+                kind: DaoCellKind::Deposit
+            })
         );
         assert_eq!(
-            DaoCell::from_data(1, &7u64.to_le_bytes(), at).unwrap().kind,
-            DaoCellKind::Request { deposit_block: 7 }
+            NodeDaoCell::from_data(1, &7u64.to_le_bytes()),
+            NodeDaoCell::Lifecycle(DaoCell {
+                capacity: 1,
+                kind: DaoCellKind::Request { deposit_block: 7 }
+            })
         );
-        for len in [4usize, 7, 9] {
-            let err = DaoCell::from_data(1, &vec![0u8; len], at)
-                .unwrap_err()
-                .to_string();
-            for named in [
-                format!("0x{}:5", hex::encode([0xd9u8; 32])),
-                "mainnet".to_string(),
-                "block 4321".to_string(),
-                format!("{len} bytes"),
-            ] {
-                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
-            }
+        for len in [0usize, 4, 7, 9, 16] {
+            assert_eq!(
+                NodeDaoCell::from_data(200, &vec![0u8; len]),
+                NodeDaoCell::OutsideLifecycle {
+                    capacity: 200,
+                    data_len: len
+                },
+                "{len} bytes"
+            );
         }
     }
 
@@ -1218,6 +1295,16 @@ mod tests {
     }
 
     fn fixture(rows: serde_json::Value, stats: serde_json::Value, summary_dao: u64) -> Fixture {
+        fixture_on(rows, stats, summary_dao, FakeNode)
+    }
+
+    /// [`fixture`], the node answering as `responder` does.
+    fn fixture_on(
+        rows: serde_json::Value,
+        stats: serde_json::Value,
+        summary_dao: u64,
+        responder: impl Respond + 'static,
+    ) -> Fixture {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (api, node) = runtime.block_on(async {
             let api = MockServer::start().await;
@@ -1252,7 +1339,7 @@ mod tests {
                 .await;
             let node = MockServer::start().await;
             Mock::given(method("POST"))
-                .respond_with(FakeNode)
+                .respond_with(responder)
                 .mount(&node)
                 .await;
             (api, node)
@@ -1387,6 +1474,61 @@ mod tests {
         assert_eq!(result.status, CheckStatus::Fail, "{result:?}");
         assert_eq!(result.findings.len(), 1);
         assert!(result.findings[0].entity.starts_with("/cells/live-summary"));
+    }
+
+    /// [`FakeNode`], but `R2` (created in block 50, spent at 101 after the
+    /// anchor, so the replay reads its creating transaction) holds 7 zero
+    /// bytes: a Nervos DAO-typed cell outside the DAO lifecycle that the
+    /// node's history spends, which no valid chain does.
+    struct SpendsACellOutsideTheLifecycle;
+
+    impl Respond for SpendsACellOutsideTheLifecycle {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            if body["method"] == "get_transaction" && body["params"][0] == json!(hash(0xa2)) {
+                let result = json!({
+                    "transaction": {
+                        "hash": hash(0xa2), "version": "0x0", "cell_deps": [], "header_deps": [],
+                        "inputs": [],
+                        "outputs": [{"capacity": "0x2540be400",
+                                     "lock": {"code_hash": hash(0x9b), "hash_type": "type", "args": "0x"},
+                                     "type": dao_type()}],
+                        "outputs_data": ["0x00000000000000"],
+                        "witnesses": []
+                    },
+                    "tx_status": {"status": "committed", "block_hash": block_hash(50),
+                                  "block_number": "0x32"}
+                });
+                return ResponseTemplate::new(200)
+                    .set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result}));
+            }
+            FakeNode.respond(request)
+        }
+    }
+
+    /// Lane X7 fix round (READ-X7 Y3): the node's history spends a cell
+    /// outside the DAO lifecycle, which the Nervos DAO script refuses: no
+    /// chain this check can hold, an error naming the cell and its spender.
+    #[test]
+    fn a_node_history_that_spends_a_cell_outside_the_dao_lifecycle_is_an_error() {
+        let fx = fixture_on(
+            consistent_rows(),
+            consistent_stats(),
+            2,
+            SpendsACellOutsideTheLifecycle,
+        );
+        let error = match DaoLiveCellsMatchNode.run(&fx.ctx, &ProgressReporter::new(None)) {
+            Err(error) => format!("{error:#}"),
+            Ok(result) => panic!("a spend of a cell outside the DAO lifecycle was {result:?}"),
+        };
+        assert!(
+            error.contains(&format!(
+                "the node's history spends {} (in {}), a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle",
+                outpoint_key(&hash(0xa2), 0),
+                hash(0xe2)
+            )),
+            "{error}"
+        );
     }
 
     #[test]
