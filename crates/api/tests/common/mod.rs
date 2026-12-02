@@ -438,7 +438,7 @@ pub fn test_app_state(config: AppConfig) -> Arc<AppState> {
         crawler_enabled: config.crawler_enabled,
         ws_manager: Arc::new(WsManager::new()),
         cache: CacheBackend::new(),
-        ckb_rpc_url: config.ckb_rpc_url,
+        node_rpc: ckbadger_api::utils::NodeRpc::new(config.ckb_rpc_url),
         ckb_network: config.ckb_network,
         script_roles,
         pool_labels,
@@ -1247,39 +1247,44 @@ pub async fn mount_block_economic_state_rpc_with(
     reward: MockMinerReward,
     delay: std::time::Duration,
 ) {
-    let hex = |shannons: u64| format!("0x{shannons:x}");
     for (block_hash, finalized_at) in pairs {
         Mock::given(method("POST"))
             .and(body_partial_json(serde_json::json!({
                 "method": "get_block_economic_state",
                 "params": [block_hash]
             })))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "result": {
-                            "finalized_at": finalized_at,
-                            // The whole secondary issuance; the miner gets a share.
-                            "issuance": {
-                                "primary": hex(reward.primary),
-                                "secondary": hex(reward.secondary * 3)
-                            },
-                            "miner_reward": {
-                                "primary": hex(reward.primary),
-                                "secondary": hex(reward.secondary),
-                                "committed": hex(reward.committed),
-                                "proposal": hex(reward.proposal)
-                            },
-                            "txs_fee": hex(2_057_612)
-                        }
-                    }))
-                    .set_delay(delay),
-            )
+            .respond_with(block_economic_state_answer(finalized_at, reward).set_delay(delay))
             .mount(server)
             .await;
     }
+}
+
+/// The node's `get_block_economic_state` answer for a block finalized at
+/// `finalized_at` whose miner got `reward`.
+pub fn block_economic_state_answer(
+    finalized_at: &str,
+    reward: MockMinerReward,
+) -> ResponseTemplate {
+    let hex = |shannons: u64| format!("0x{shannons:x}");
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "finalized_at": finalized_at,
+            // The whole secondary issuance; the miner gets a share.
+            "issuance": {
+                "primary": hex(reward.primary),
+                "secondary": hex(reward.secondary * 3)
+            },
+            "miner_reward": {
+                "primary": hex(reward.primary),
+                "secondary": hex(reward.secondary),
+                "committed": hex(reward.committed),
+                "proposal": hex(reward.proposal)
+            },
+            "txs_fee": hex(2_057_612)
+        }
+    }))
 }
 
 /// The node's `get_block_economic_state` for blocks it has not finalized yet:
@@ -1325,18 +1330,7 @@ pub async fn mount_tx_pool_rpc_at(server: &MockServer, pool: &PoolRpc) {
         .and(body_partial_json(
             serde_json::json!({ "method": "tx_pool_info" }),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {
-                "tip_hash": pool.tip_hash,
-                "tip_number": format!("0x{:x}", pool.tip_number),
-                "last_txs_updated_at": "0x1",
-                "pending": format!("0x{:x}", pool.pending.len()),
-                "proposed": format!("0x{:x}", pool.proposed.len()),
-                "orphan": "0x0"
-            }
-        })))
+        .respond_with(tx_pool_info_answer(pool))
         .mount(server)
         .await;
 
@@ -1369,6 +1363,22 @@ pub async fn mount_tx_pool_rpc_at(server: &MockServer, pool: &PoolRpc) {
         })))
         .mount(server)
         .await;
+}
+
+/// The node's `tx_pool_info` answer for `pool`.
+pub fn tx_pool_info_answer(pool: &PoolRpc) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "tip_hash": pool.tip_hash,
+            "tip_number": format!("0x{:x}", pool.tip_number),
+            "last_txs_updated_at": "0x1",
+            "pending": format!("0x{:x}", pool.pending.len()),
+            "proposed": format!("0x{:x}", pool.proposed.len()),
+            "orphan": "0x0"
+        }
+    }))
 }
 
 /// The node's `tx_pool_info` and verbose `get_raw_tx_pool`, holding exactly
@@ -1406,7 +1416,9 @@ pub async fn refresh_pool_mirror_once(
     rpc_url: &str,
 ) -> ckbadger_api::pool::RefreshOutcome {
     let mut refresher = ckbadger_api::pool::PoolRefresher::new(
-        Arc::new(ckbadger_api::pool::HttpPoolSource::new(rpc_url)),
+        Arc::new(ckbadger_api::pool::HttpPoolSource::new(
+            ckbadger_api::utils::NodeRpc::new(rpc_url),
+        )),
         state.store.clone(),
         state.pool_mirror.clone(),
         ckbadger_api::pool::PoolRefresherConfig {

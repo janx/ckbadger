@@ -362,7 +362,7 @@ async fn get_tx_graph(
     let (block_number, _tx_idx, tx_entry) = match tx_result {
         Some(info) => info,
         None => {
-            if let Some(tx_lookup) = fetch_transaction_lookup(&state.ckb_rpc_url, &hash)
+            if let Some(tx_lookup) = fetch_transaction_lookup(&state.node_rpc, &hash)
                 .await
                 .map_err(ApiError::internal)?
             {
