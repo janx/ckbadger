@@ -1040,11 +1040,12 @@ pub struct TransactionOutputResponse {
     pub address: String,
     pub status: Option<String>,
     pub consumed_by_tx: Option<String>,
-    /// Change (TX-22, lane E7): plain CKB given back to a spender that comes
-    /// out of the transaction with no more CKB than it put in. The output
-    /// carries no type script, its lock is a lock of the transaction's own
-    /// inputs, and that lock's outputs hold no more capacity than its inputs.
-    /// Decided once, in [`settle_fee_payers_and_change`].
+    /// Change (TX-22, lanes E7 and E7b): plain CKB given back to a spender
+    /// that comes out of the transaction with less CKB than it put in. The
+    /// output carries no type script, its lock is a lock of the transaction's
+    /// own inputs, and that lock's outputs hold less capacity than its inputs:
+    /// the lock is one of the fee payers. Decided once, in
+    /// [`settle_fee_payers_and_change`].
     pub is_change: bool,
     /// The lock's args decoded by its family's layout (TX-20); `null` for a
     /// lock family without a known layout, and for args that do not fit it.
@@ -1232,13 +1233,14 @@ pub struct FeePayerResponse {
 /// resolved inputs and outputs. A lock's net flow is its outputs' capacity
 /// minus its inputs'; the payers are the locks whose net flow is negative.
 /// Change is plain CKB given back to a spender that comes out of the
-/// transaction with no more CKB than it put in (lane E7): an output is change
-/// when it has no type script and its lock is an input lock whose net flow is
-/// not positive. A lock whose outputs hold more than its inputs also received
-/// CKB here, and nothing on chain says which of its cells (or which part of
-/// one) holds what it received: none of its outputs is change. So a payer's
-/// plain outputs are always change. The cellbase's null input spends no cell
-/// (no lock, no capacity); any other input without both is an error.
+/// transaction with less CKB than it put in (lane E7; lane E7b, the owner's
+/// ruling: a lock exactly even has none): an output is change when it has no
+/// type script and its lock is an input lock whose net flow is negative, so
+/// exactly the plain outputs of the payers. A lock whose outputs hold more
+/// than its inputs also received CKB here, and nothing on chain says which of
+/// its cells (or which part of one) holds what it received: none of its
+/// outputs is change. The cellbase's null input spends no cell (no lock, no
+/// capacity); any other input without both is an error.
 fn settle_fee_payers_and_change(
     inputs: &[TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
@@ -1294,7 +1296,7 @@ fn settle_fee_payers_and_change(
         output.is_change = output.r#type.is_none()
             && flows
                 .get(hash)
-                .is_some_and(|(spent, returned, _)| returned <= spent);
+                .is_some_and(|(spent, returned, _)| returned < spent);
     }
     let mut payers: Vec<(u128, String, String)> = flows
         .into_iter()

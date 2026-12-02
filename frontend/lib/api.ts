@@ -965,8 +965,8 @@ interface TransactionDetail extends Omit<
     type?: Script;
     address?: string;
     /**
-     * F2-tx (R2b-a 40, lane E7): the output has no type script and its lock is an input lock whose
-     * outputs hold no more CKB than its inputs; a lock that received CKB here has no change.
+     * F2-tx (R2b-a 40, lanes E7 and E7b): the output has no type script and its lock is one of the
+     * fee payers (`feePaidBy`), an input lock whose outputs hold less CKB than its inputs.
      */
     isChange: boolean;
     /**
