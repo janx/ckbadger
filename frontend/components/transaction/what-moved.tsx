@@ -382,8 +382,11 @@ function EndText({
         )}
         {end.t === 'complete' && (
           <div data-complete-words="" className="text-gold text-small">
-            Nervos DAO withdrawal
-            {end.cells === 1 ? null : <> · {unitNode(formatCount(end.cells, 'cell'))}</>}
+            {unitNode(
+              end.cells === 1
+                ? 'Nervos DAO withdrawal'
+                : `Nervos DAO withdrawal · ${formatCount(end.cells, 'cell')}`
+            )}
           </div>
         )}
         {/* its Nervos DAO steps, so a ribbon to it is not read as a payment (lane P1 follow-up), in

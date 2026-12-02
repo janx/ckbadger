@@ -10,12 +10,15 @@ import { render } from '@/__tests__/utils/test-utils';
 import TransactionDetailPage from '@/app/tx/[hash]/client-page';
 import { api, type TransactionDetailWithActivity } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 import zero from '@/__tests__/fixtures/tx-dao-withdrawal-zero-compensation.json';
 import mixed from '@/__tests__/fixtures/tx-dao-completion-mixed-extra-transfer.json';
+import besideRequests from '@/__tests__/fixtures/tx-dao-request-ickb-beside-withdrawals.json';
 
 const TX = zero as unknown as TransactionDetailWithActivity;
 const HASH = '0xec4dbbb9d7a6f4c7989b53610b82ed1518d941c3d446b50d98bb196bdd923e60';
 let mockHash = HASH;
+let mockParams = new URLSearchParams();
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
@@ -47,7 +50,7 @@ vi.mock('@/components/cell-graph', () => ({
 vi.mock('@/src/navigation', () => ({
   useParams: () => ({ hash: mockHash }),
   usePathname: () => `/tx/${mockHash}`,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => mockParams,
   useSearchAndHash: () => '',
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
@@ -57,6 +60,7 @@ const DAO = '0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e'
 beforeEach(() => {
   vi.clearAllMocks();
   mockHash = HASH;
+  mockParams = new URLSearchParams();
   vi.mocked(api.getTransactionWithActivity).mockResolvedValue(TX);
   vi.mocked(api.lookupScripts).mockResolvedValue({
     [scriptLookupKey(DAO, 'type')]: { codeHash: DAO, name: 'Nervos DAO' },
@@ -142,7 +146,11 @@ describe('completed DAO sources on a mixed transaction page', () => {
     }));
     const answer = {
       ...raw,
-      activity: { ...raw.activity!, participants },
+      activity: activityRead({
+        ...raw.activity!,
+        participants,
+        recognizedTypes: [ITEM_TYPE.xudt, ...raw.activity!.recognizedTypes],
+      }),
     } as TransactionDetailWithActivity;
     mockHash = answer.hash;
     vi.mocked(api.getTransactionWithActivity).mockResolvedValue(answer);
@@ -151,5 +159,45 @@ describe('completed DAO sources on a mixed transaction page', () => {
     expect(summary).toHaveTextContent('90 CKB also entered from');
     expect(summary).toHaveTextContent('withdrew 10,000 CKB from the Nervos DAO');
     expect(summary).not.toHaveTextContent('10,224.13292376 CKB moved from');
+  });
+});
+
+describe('all consumed completion inputs beside new DAO output phases', () => {
+  it('lights the seven consumed cells of one holder from the pure DAO plate, excluding three new requests and a constructed X7 output', async () => {
+    const raw = besideRequests as unknown as TransactionDetailWithActivity;
+    const outputs = raw.outputs!.map((cell, i) =>
+      i === 9
+        ? {
+            ...cell,
+            cellType: 'nervos-dao',
+            daoPhase: { phase: 'unspendable' as const, dataLength: 0 },
+            type: { codeHash: DAO, hashType: 'type', args: '0x' },
+          }
+        : cell
+    );
+    const scriptGroups = raw.scriptGroups!.map((group) =>
+      group.kind === 'type' && group.script?.codeHash === DAO
+        ? { ...group, outputIndices: [...group.outputIndices, 9] }
+        : group
+    );
+    const answer = { ...raw, outputs, scriptGroups } as TransactionDetailWithActivity;
+    mockHash = answer.hash;
+    mockParams = new URLSearchParams('cells=all');
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(answer);
+    render(<TransactionDetailPage />);
+    const moved = await screen.findByTestId('tx-what-moved');
+    const plate = moved.querySelector(
+      '[data-flow="dao-complete"] [data-flow-plate]'
+    )!.parentElement!;
+    fireEvent.mouseEnter(plate);
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-input-8')).toHaveClass('io-linked-highlight')
+    );
+    for (let i = 8; i <= 14; i++)
+      expect(screen.getByTestId(`tx-io-input-${i}`)).toHaveClass('io-linked-highlight');
+    for (const i of [0, 1, 2])
+      expect(screen.getByTestId(`tx-io-output-${i}`)).not.toHaveClass('io-linked-highlight');
+    expect(screen.getByTestId('tx-io-output-9')).not.toHaveClass('io-linked-highlight');
+    fireEvent.mouseLeave(plate);
   });
 });

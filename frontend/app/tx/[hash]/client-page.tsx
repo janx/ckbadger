@@ -1425,7 +1425,7 @@ export default function TransactionDetailPage() {
       ...(tx.outputs ?? []).map((c, i) => ({ c, id: `out:${i}` })),
     ];
     if (h.t === 'complete') {
-      if (!activity) throw new Error(`${hash}: completed withdrawal hover has no activity`);
+      if (!activity) throw new Error(`${hash}: completed withdrawal source has no activity`);
       return nervosDaoCompletionSources(hash, activity, txCells(tx, hash))
         .filter(({ party }) => h.party === null || party.lockHash === h.party.lockHash)
         .map(({ index }) => `in:${index}`);
@@ -1436,7 +1436,7 @@ export default function TransactionDetailPage() {
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
     if (a.kind === 'dao-complete')
-      throw new Error(`${hash}: completed withdrawal asset hover must use its consumed sources`);
+      throw new Error(`${hash}: completed withdrawal asset must use its consumed sources`);
     if (a.kind === 'dao-deposit' || a.kind === 'dao-request') {
       const phase = a.kind === 'dao-deposit' ? 'deposit' : 'withdrawing';
       return (tx.outputs ?? []).flatMap((c, i) =>

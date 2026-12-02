@@ -16,6 +16,7 @@ import {
   ribbonWeight,
   sideWeights,
   txFlows,
+  nervosDaoCompletionSources,
   nervosDaoRequestPairs,
   type FlowEnd,
   type TxCell,
@@ -244,6 +245,53 @@ describe('completed Nervos DAO withdrawals as sources', () => {
     expect(() =>
       txFlows({ ...base, cells: { inputs: [input(holder, '99', 0)], outputs: [] } })
     ).toThrow(HASH);
+  });
+
+  it('rejects a missing capacity or consumed outpoint and an ambiguous address at the source', () => {
+    const holder = party('aaaaaa', '100');
+    const action = complete(holder, '100', '0') as GlobalActivity['protocolActions'][number];
+    const activity = { participants: withRouteMovements([holder]), protocolActions: [action] };
+    expect(() =>
+      nervosDaoCompletionSources(HASH, activity, {
+        inputs: [{ ...input(holder, '100', 0), capacity: undefined }],
+        outputs: [],
+      })
+    ).toThrow(`${HASH}: input 0 capacity`);
+    expect(() =>
+      nervosDaoCompletionSources(HASH, activity, {
+        inputs: [{ ...input(holder, '100', 0), previousOutput: undefined }],
+        outputs: [],
+      })
+    ).toThrow(`${HASH}: input 0`);
+    expect(() =>
+      nervosDaoCompletionSources(
+        HASH,
+        {
+          ...activity,
+          participants: withRouteMovements([
+            holder,
+            { ...holder, lockHash: `0x${'12'.repeat(32)}` },
+          ]),
+        },
+        { inputs: [input(holder, '100', 0)], outputs: [] }
+      )
+    ).toThrow('identifies 2 participants, expected one');
+  });
+
+  it('keeps repeated same-capacity actions as a multiset, refusing a missing member', () => {
+    const holder = party('aaaaaa', '200');
+    const activity = {
+      participants: withRouteMovements([holder]),
+      protocolActions: [complete(holder, '100', '0'), complete(holder, '100', '0')],
+    } as Pick<GlobalActivity, 'participants' | 'protocolActions'>;
+    expect(() =>
+      nervosDaoCompletionSources(HASH, activity, {
+        inputs: [input(holder, '100', 0)],
+        outputs: [],
+      })
+    ).toThrow(
+      /consumed withdrawing inputs .* do not match completed withdrawal actions .* by owner and capacity multiset/
+    );
   });
 });
 // re-pinned (lane P1, third round): an activity with no protocol step, as onlyFeeMoved reads it
