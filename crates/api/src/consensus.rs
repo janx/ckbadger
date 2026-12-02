@@ -13,6 +13,7 @@ use std::ops::RangeInclusive;
 use tokio::sync::OnceCell;
 
 use crate::pool::source::parse_hex_u64;
+use crate::utils::NodeRpc;
 
 const GET_CONSENSUS: &str = "get_consensus";
 
@@ -316,21 +317,23 @@ struct RpcError {
     message: String,
 }
 
-/// Ask the node at `rpc_url` for its consensus parameters. Every failure —
-/// transport, RPC error, empty result, malformed field — is an error that
-/// names `get_consensus`.
-pub async fn load_consensus(rpc_url: &str) -> Result<ConsensusParams, String> {
-    let result = fetch_consensus_result(rpc_url).await?;
+/// Ask the node for its consensus parameters. Every failure — transport, RPC
+/// error, empty result, malformed field — is an error that names
+/// `get_consensus`.
+pub async fn load_consensus(node: &NodeRpc) -> Result<ConsensusParams, String> {
+    let result = fetch_consensus_result(node).await?;
     ConsensusParams::from_get_consensus(&result)
 }
 
-pub async fn load_hardfork_features(rpc_url: &str) -> Result<Vec<HardforkFeature>, String> {
-    let result = fetch_consensus_result(rpc_url).await?;
+pub async fn load_hardfork_features(node: &NodeRpc) -> Result<Vec<HardforkFeature>, String> {
+    let result = fetch_consensus_result(node).await?;
     parse_hardfork_features(&result)
 }
 
-async fn fetch_consensus_result(rpc_url: &str) -> Result<serde_json::Value, String> {
-    let response: RpcResponse = crate::utils::shared_http_client()
+async fn fetch_consensus_result(node: &NodeRpc) -> Result<serde_json::Value, String> {
+    let rpc_url = node.url();
+    let response: RpcResponse = node
+        .client()
         .post(rpc_url)
         .json(&RpcRequest {
             id: 1,
@@ -374,8 +377,8 @@ impl ConsensusCell {
         Self(OnceCell::new_with(Some(params)))
     }
 
-    pub async fn get_or_load(&self, rpc_url: &str) -> Result<&ConsensusParams, String> {
-        self.0.get_or_try_init(|| load_consensus(rpc_url)).await
+    pub async fn get_or_load(&self, node: &NodeRpc) -> Result<&ConsensusParams, String> {
+        self.0.get_or_try_init(|| load_consensus(node)).await
     }
 }
 
@@ -563,7 +566,9 @@ mod tests {
         )
         .await;
 
-        let err = load_consensus(&server.uri()).await.unwrap_err();
+        let err = load_consensus(&NodeRpc::new(server.uri()))
+            .await
+            .unwrap_err();
         assert!(err.contains("get_consensus"), "{err}");
         assert!(err.contains("node is starting"), "{err}");
     }
@@ -571,7 +576,9 @@ mod tests {
     #[tokio::test]
     async fn unreachable_node_is_an_error() {
         // Nothing listens on port 9 (discard) in the test environment.
-        let err = load_consensus("http://127.0.0.1:9").await.unwrap_err();
+        let err = load_consensus(&NodeRpc::new("http://127.0.0.1:9"))
+            .await
+            .unwrap_err();
         assert!(err.contains("get_consensus"), "{err}");
     }
 
@@ -586,8 +593,9 @@ mod tests {
         .await;
 
         let cell = ConsensusCell::new();
-        let first = cell.get_or_load(&server.uri()).await.unwrap().clone();
-        let second = cell.get_or_load(&server.uri()).await.unwrap();
+        let node = NodeRpc::new(server.uri());
+        let first = cell.get_or_load(&node).await.unwrap().clone();
+        let second = cell.get_or_load(&node).await.unwrap();
         assert_eq!(&first, second);
         assert_eq!(second.tx_proposal_window.farthest(), 10);
         // `expect(1)` is verified when the server drops.
@@ -597,7 +605,8 @@ mod tests {
     async fn failed_load_is_not_cached() {
         let server = MockServer::start().await;
         let cell = ConsensusCell::new();
-        assert!(cell.get_or_load(&server.uri()).await.is_err());
+        let node = NodeRpc::new(server.uri());
+        assert!(cell.get_or_load(&node).await.is_err());
 
         mount_get_consensus(
             &server,
@@ -605,7 +614,7 @@ mod tests {
             1,
         )
         .await;
-        let params = cell.get_or_load(&server.uri()).await.unwrap();
+        let params = cell.get_or_load(&node).await.unwrap();
         assert_eq!(params.max_block_bytes, 597_000);
     }
 }

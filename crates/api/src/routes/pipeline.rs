@@ -1028,7 +1028,7 @@ async fn resolve_pays(
             hash32(&header.hash, &format!("block {target} hash"))?
         }
     };
-    let economic_state = fetch_block_economic_state(&state.ckb_rpc_url, &target_hash)
+    let economic_state = fetch_block_economic_state(&state.node_rpc, &target_hash)
         .await
         .map_err(|(status, Json(mut error))| {
             error.message = format!(
@@ -1572,7 +1572,7 @@ async fn get_pipeline(
              configure ckb_db_path so the API can open it",
         )
     })?;
-    let source = HttpPoolSource::new(state.ckb_rpc_url.clone());
+    let source = HttpPoolSource::new(state.node_rpc.clone());
     let (pinned, pool_read) =
         await_pool_at_sync_tip(&state.store, &state.mem_cache, &source, &wait).await?;
     ok(build_snapshot(&state, &consensus, ckb, pinned, pool_read).await?)

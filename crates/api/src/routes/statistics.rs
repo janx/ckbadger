@@ -2997,7 +2997,7 @@ async fn fetch_network_stats_from_db(
     })?;
 
     // Fetch tip block from CKB node
-    let tip_block_u64 = require_node_tip(fetch_tip_block_from_ckb(&state.ckb_rpc_url).await)?;
+    let tip_block_u64 = require_node_tip(fetch_tip_block_from_ckb(state.node_rpc.url()).await)?;
     let tip_block = i64::try_from(tip_block_u64).map_err(|_| {
         ApiError::internal(format!(
             "tip block exceeds i64 range: {} (max={})",

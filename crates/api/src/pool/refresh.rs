@@ -25,7 +25,7 @@ pub async fn refresh_pool_mirror_loop(state: Arc<AppState>, poll_interval: Durat
         return;
     }
 
-    let source = Arc::new(HttpPoolSource::new(state.ckb_rpc_url.clone()));
+    let source = Arc::new(HttpPoolSource::new(state.node_rpc.clone()));
     let mut refresher = PoolRefresher::new(
         source,
         state.store.clone(),

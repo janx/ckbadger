@@ -653,7 +653,7 @@ async fn search(
                         .in_block(block_num),
                     );
                 } else if let Ok(Some(tx_lookup)) =
-                    fetch_transaction_lookup(&state.ckb_rpc_url, &hash_query).await
+                    fetch_transaction_lookup(&state.node_rpc, &hash_query).await
                 {
                     if tx_lookup.is_pending_like() {
                         results.push(SearchResult::new(

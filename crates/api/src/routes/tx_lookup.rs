@@ -180,10 +180,10 @@ fn convert_transaction_view(
 }
 
 pub(crate) async fn fetch_transaction_lookup(
-    url: &str,
+    node: &crate::utils::NodeRpc,
     hash: &str,
 ) -> Result<Option<TransactionLookup>, String> {
-    fetch_transaction_lookup_with(crate::utils::shared_http_client(), url, hash).await
+    fetch_transaction_lookup_with(node.client(), node.url(), hash).await
 }
 
 /// [`fetch_transaction_lookup`] over a caller-chosen client — the tx-pool

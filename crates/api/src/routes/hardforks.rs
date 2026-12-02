@@ -848,7 +848,7 @@ async fn hardfork_events(
         ))
     })?;
 
-    let consensus_features = load_hardfork_features(&state.ckb_rpc_url)
+    let consensus_features = load_hardfork_features(&state.node_rpc)
         .await
         .map_err(ApiError::internal)?;
     for (rfc, expected) in [

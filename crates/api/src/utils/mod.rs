@@ -31,7 +31,7 @@ pub use format::{
     shannon_to_ckb, shannon_to_ckb_signed, shannon_to_ckb_u128,
 };
 pub use hash::{parse_asset_id_max32, parse_hash32, HASH32_LEN};
-pub use http::shared_http_client;
+pub use http::NodeRpc;
 pub use params::{
     is_valid_block_number, parse_block_cursor_start, parse_block_number, parse_block_tx_cursor,
     parse_optional_block_cursor_start, parse_optional_block_tx_cursor, parse_output_index,
