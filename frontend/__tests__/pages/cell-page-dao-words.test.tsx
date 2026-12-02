@@ -22,6 +22,8 @@ import {
 } from '@/__tests__/utils/cell-page-text';
 import { api } from '@/lib/api';
 import mainText from '@/__tests__/fixtures/cell-page-main-text.json';
+import { ScriptGroupLegend, ScriptGroupMatrix } from '@/components/transaction/script-group-matrix';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 const nav = vi.hoisted(() => ({ outpoint: '' }));
 vi.mock('@/src/navigation', () => ({
@@ -102,5 +104,57 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
     );
     expect(box).toHaveClass('border-dashed');
     expect(box.closest('[data-cell-evidence="Created"]')).not.toBeNull();
+  });
+
+  it('does not promise a spend anywhere on the recorded case-02 cell page', async () => {
+    const text = await cellPageText(UNSPENDABLE, nav);
+    expect(text).toContain('Cannot be spent');
+    expect(text).toContain('Script groups of the transaction that created it');
+    expect(text).toContain('DAOout #32');
+    expect(text).not.toContain('attached, runs when spent');
+    expect(text).not.toContain('for the next spend');
+    expect(text).not.toContain('not spent yet');
+    const { container } = await view();
+    await waitFor(() => expect(container.querySelector('[data-connector]')).not.toBeNull());
+    expect(container.querySelector('[data-connector]')).toHaveAttribute(
+      'data-connector',
+      'this cell, cannot be spent'
+    );
+    expect(container.querySelector('[data-connector]')?.getAttribute('aria-label')).not.toContain(
+      'not spent yet'
+    );
+  });
+
+  it('keeps a sole attached group visible without claiming its only cell can be spent', () => {
+    stubChartWidth(358);
+    render(
+      <>
+        <ScriptGroupLegend unspendableOutputId="out:32" />
+        <ScriptGroupMatrix
+          txHash={UNSPENDABLE.tx.hash}
+          inputs={[]}
+          outputs={[{ id: 'out:32', top: 'DAO', label: 'out #32', cap: BigInt(20_000_000_000) }]}
+          groups={[
+            {
+              id: 'attached-only',
+              kind: 'lock',
+              name: 'Default Lock',
+              sub: () => 'args 0x',
+              ran: false,
+              cellIds: ['out:32'],
+              witness: null,
+              code: () => null,
+              cycles: null,
+            },
+          ]}
+          unspendableOutputId="out:32"
+        />
+      </>
+    );
+    const group = document.querySelector('[data-group-row="attached-only"]')!;
+    expect(group).not.toBeNull();
+    expect(group).toHaveTextContent('output 0');
+    expect(group).not.toHaveTextContent('for the next spend');
+    expect(document.body.textContent).not.toContain('attached, runs when spent');
   });
 });
