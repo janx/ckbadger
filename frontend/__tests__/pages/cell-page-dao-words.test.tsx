@@ -111,7 +111,8 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
     expect(text).toContain('Cannot be spent');
     expect(text).toContain('Script groups of the transaction that created it');
     expect(text).toContain('DAOout #32');
-    expect(text).toContain('other grouped outputs may be spent');
+    expect(text).toContain('other grouped outputs share this group');
+    expect(text).not.toContain('may be spent');
     expect(text).not.toContain('attached, runs when spent');
     expect(text).not.toContain('for the next spend');
     expect(text).not.toContain('not spent yet');
@@ -199,5 +200,7 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
     expect(text).not.toContain('may be spent');
     expect(text).not.toContain('for the next spend');
     expect(document.body.textContent).not.toContain('attached, runs when spent');
+    expect(document.body.textContent).not.toContain('may be spent');
+    expect(document.body.textContent).not.toContain('for the next spend');
   });
 });

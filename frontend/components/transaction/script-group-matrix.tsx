@@ -227,7 +227,7 @@ function cyclesLine(g: MatrixGroup, ranText: string, unspendableOutputId?: strin
         ? g.cellIds.includes(unspendableOutputId)
           ? g.cellIds.length === 1
             ? 'attached; this cell cannot be spent'
-            : 'attached; this cell cannot be spent; other grouped outputs may be spent'
+            : 'attached; this cell cannot be spent; other grouped outputs share this group'
           : 'attached to other outputs'
         : 'attached, runs when spent')
   );
@@ -601,7 +601,7 @@ function GroupList({
                       ? g.cellIds.includes(unspendableOutputId)
                         ? g.cellIds.length === 1
                           ? '; this cell cannot be spent'
-                          : '; this cell cannot be spent; other grouped outputs may be spent'
+                          : '; this cell cannot be spent; other grouped outputs share this group'
                         : '; these are other outputs'
                       : ' for the next spend'}
                 </Pressable>
