@@ -1,8 +1,38 @@
 //! Derive the `GenesisBaseline` from block-0 chain data (single calc path).
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use ckbadger_common::burn_policy::BurnPolicy;
 use ckbadger_store::GenesisBaseline;
+
+/// The genesis baseline of the chain whose block 0 is `genesis`, under
+/// `network`'s burn policy: block 0's DAO header and every output of its
+/// transactions. The one derivation, for the indexer's start (`entry.rs`,
+/// block 0 as the node serves it) and for a test that starts a store on a
+/// recorded chain.
+pub fn derive_genesis_baseline(
+    genesis: &crate::rpc::BlockView,
+    network: &str,
+) -> Result<GenesisBaseline> {
+    use crate::parser::{block::BlockParser, cell::CellParser};
+
+    let parsed = BlockParser::parse(genesis).context("failed to parse genesis block")?;
+    let mut cells: Vec<GenesisCell> = Vec::new();
+    for tx in &genesis.transactions {
+        for pc in
+            CellParser::parse_outputs(tx).context("failed to parse genesis transaction outputs")?
+        {
+            cells.push(GenesisCell {
+                capacity: pc.capacity,
+                lock_args: pc.lock_args,
+            });
+        }
+    }
+    compute_genesis_baseline(
+        &parsed.dao,
+        &cells,
+        ckbadger_common::burn_policy::burn_policy(network).as_ref(),
+    )
+}
 
 /// A genesis output reduced to what the burn policy needs.
 #[derive(Debug, Clone)]

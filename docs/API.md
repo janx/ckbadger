@@ -587,29 +587,42 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
-- `outputs[].isChange` (lane E7) — change is plain CKB the transaction gives back to a spender
-  that comes out of it with no more CKB than it put in: `true` for an output with no type script
-  whose lock is a lock of the transaction's inputs and whose outputs (typed ones too) hold no more
-  capacity than its inputs. It claims nothing where a lock received CKB in the transaction: none
+- `outputs[].isChange` (lanes E7, E7b) — change is plain CKB the transaction gives back to a
+  spender that comes out of it with less CKB than it put in: `true` for an output with no type
+  script whose lock is a lock of the transaction's inputs and whose outputs (typed ones too) hold
+  less capacity than its inputs, which is exactly an output with no type script under a lock of
+  `feePaidBy`. It claims nothing where a lock received CKB in the transaction: none
   of that lock's cells is marked, because the chain does not say which of its cells holds what it
   received.
 - `inputs[].daoPhase` / `outputs[].daoPhase` (lane J6) — a Nervos DAO cell's phase as its own data
   states it by the DAO's rule (RFC 0023, `docs/DAO_CALCULATIONS.md`): `{"phase":"deposit"}` for 8
   zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
-  of the deposit it withdraws (a withdrawal request's cell, phase 1). Absent from every cell whose
-  type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in both phases), and
-  from the cellbase's null input. One function answers it (`dao_phase`): from the cell's data
-  where the route holds it (a committed transaction's outputs, a pool transaction's cells), by the
-  indexer's one rule (`DaoParser::phase`, which the bulk build, the live DAO writer, the activity
-  builder, the daily DAO deltas, the verify walk, the cell page and the tx-pool mirror read). A
-  Nervos DAO cell whose data is not 8 bytes can never be spent; with all-zero data it can be valid
-  on chain, with other data only on a node without the newer output-data rule (the deployed DAO
-  script does not data-check every DAO output; by its source and the node's rule, not executed);
-  a count of every Nervos DAO cell on mainnet found none, to block 21,151,835. This indexer does
-  not read one: it stops before it stores a transaction that creates one, so the detail of such a
-  transaction, pending or committed, is answered from the node, a `500` from the pool resolver,
-  "failed to read uncommitted transaction 0x…: output <i>: a Nervos DAO cell holds <n> bytes of
-  data; …". For a
+  of the deposit it withdraws (a withdrawal request's cell, phase 1);
+  `{"phase":"unspendable","dataLength":<n>}` for data of any other length, whatever its bytes
+  (lane X7): a Nervos DAO-typed cell that is neither a deposit nor a withdrawing cell. Absent from
+  every cell whose type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in
+  every phase), and from the cellbase's null input. One function answers it (`dao_phase`): from the
+  cell's data where the route holds it (a committed transaction's outputs, a pool transaction's
+  cells), by the indexer's one rule (`DaoParser::phase`, by the data's length alone, which the bulk
+  build, the live DAO writer, the activity builder, the daily DAO deltas, the live-cell summary,
+  verify, the cell page, the holdings route and the tx-pool mirror read). An `unspendable` cell
+  is in no DAO lifecycle: it has no deposit or withdrawal record and no DAO action, and no total
+  built from those records counts it (`/dao/statistics`, deposits, withdrawals, compensation,
+  depositors); the two counts that go by the type script do (the Nervos DAO script family's
+  `cellsCount` in `/scripts`, and the knowledge composition's `dao` row, its occupied bytes). It
+  can never be spent, since the Nervos DAO script refuses a DAO input whose data is not 8 bytes
+  (`dao.c` returns `-4`). The chain accepts one because the deployed DAO script marks the outputs
+  it has checked with a 32-bit shift, so output `k` and output `k ± 32` share a mark and a DAO
+  output 32 places from a deposit being withdrawn is passed over; the CKB node's own output-data
+  rule (`DaoScriptSizeVerifier`, in the pool and in every block once rfc0044 is active: mainnet
+  epoch 8,651, testnet 5,711) lets all-zero data of any length through. Executed on a CKB dev
+  chain (`ckb 0.210.0`, lane X7): the node accepted and committed such cells of 0, 1, 7, 9 and
+  16 zero bytes 32 places from a request, and refused the same cell 31 places from it (the script
+  checked it) and non-zero data 32 places from it (the node's rule); a non-zero datum of another
+  length is valid only in a block the script alone checked (before rfc0044), read, not executed.
+  A count of every Nervos DAO-typed cell on mainnet found none outside the lifecycle, to block
+  21,155,237. Such a cell can never be consumed, so a consumed cell's phase always comes from a
+  record. For a
   committed transaction's consumed cell the phase comes from the indexer's own record of it
   (`dao_deposits` by a deposit's out point, `dao_by_withdraw_tx` by a request's, then its
   deposit's record for the block: two or three point reads of the domain store), which the
@@ -718,6 +731,12 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 
 - `dao`, `typedNonDao`, and `plain` are mutually exclusive and their checked sum is
   `liveCells`. `dataBearing` is orthogonal and counts cells whose data is non-empty.
+- `dao` counts the live cells in the Nervos DAO lifecycle: deposits and withdrawing cells (a
+  Nervos DAO-typed cell of 8 bytes of data, `DaoPhase::Deposit` / `Withdrawing`), the count the
+  indexer holds equal to its DAO lifecycle records before every live commit. `typedNonDao` counts
+  every other live cell with a type script, a Nervos DAO-typed cell whose data is not 8 bytes
+  included (`daoPhase` `unspendable`, lane X7: in no DAO lifecycle). The two keys name the DAO
+  lifecycle, not the type script. `plain` counts the cells without a type script.
 - The indexer updates the fixed-size record from birth/spend transitions. Normal sync publishes it
   in the same domain-store batch as the canonical block header and sync status; bulk sync publishes
   it only after canonical history is finalized, atomically with the final sync status. The request
@@ -779,6 +798,12 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     whose data names no file has no display either. `dataAnalysis.deterministic` decodes such a
     cell by no protocol (the `.bit` AccountCell's byte map excepted, which says the cell names
     no account).
+  - A Nervos DAO cell: `dataAnalysis.deterministic.kind` is `dao_deposit_cell` (8 zero bytes),
+    `dao_withdraw_request_cell` (8 bytes naming its deposit's block) or `dao_unspendable_cell`
+    (any other length, lane X7: one `data` segment over its bytes, none when it holds none), the
+    reading of the indexer's one rule (`DaoParser::phase`), the transaction detail's `daoPhase`.
+    `daoInfo` (the cell's DAO lifecycle: status, blocks, compensation) is the cell's record, so it
+    is absent from a `dao_unspendable_cell`, which is in no DAO lifecycle.
   - `codeCellOf: CodeCellScript[] | null` — the scripts that run this cell's code: `null` unless
     its data is code (`keys::is_code_cell`, the ELF magic). Otherwise the pairs that resolve to
     THIS cell: its type script hash by `type` (a Type ID deployment), and its data hash by `data`,
@@ -832,7 +857,11 @@ index in one pinned read view. It returns:
   `liveCellsCount`.
 - `classes`: fixed keys `dao`, `token`, `object`, `identity`, `script`, `plain`;
   each contains `cellCount`, `capacity`, `occupiedCapacity`.
-- `holdings`: `dao` counts live DAO cells (both phases), `token` counts distinct
+- `classes.dao` and `daoCellsCapacity` are the address's live Nervos DAO lifecycle cells:
+  deposits and withdrawing cells. A Nervos DAO-typed cell whose data is not 8 bytes
+  (`daoPhase` `unspendable`, lane X7) is in no DAO lifecycle: it is a `script` cell, its capacity
+  counted in `classes.script` and in the other cells' parts.
+- `holdings`: `dao` counts live DAO cells (deposits and withdrawing cells), `token` counts distinct
   types with a positive balance, `object` and `identity` count current items,
   each id once: an address can hold one m-NFT token id in two cells (rule M, re-sync
   round E, round 4, J1), counted once here and twice in `classes.object.cellCount`, and
@@ -1745,16 +1774,16 @@ disabled or empty state. A point lookup still returns not found.
 
 ### scripts (crates/api/src/routes/scripts.rs)
 
-| Method | Path                                             | Handler                                          | Purpose                                                                                             |
-| ------ | ------------------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/scripts`                                | `list_scripts`                                   | List script families from warmup cache (search/sort/cursor)                                         |
-| POST   | `/api/v1/scripts/lookup`                         | `lookup_scripts`                                 | Bulk-resolve up to 100 scripts by their pairs (optional `tx_hash` per-tx resolution)                |
-| GET    | `/api/v1/scripts/code-cell`                      | `get_code_cell`                                  | Resolve a code-cell outpoint for a `code_hash`                                                      |
-| GET    | `/api/v1/scripts/code-cells`                     | `get_code_cells`                                 | List all code cells (live+consumed) for a `code_hash`, with ambiguity info                          |
-| GET    | `/api/v1/scripts/charts/capacity-history`        | `get_script_capacity_history_chart_by_code_hash` | Capacity history chart for a script identified by `code_hash` (range + `script_kind`)               |
-| GET    | `/api/v1/scripts/{name}`                         | `get_script`                                     | Get script family detail with all versions                                                          |
-| GET    | `/api/v1/scripts/{name}/usage`                   | `get_script_usage`                               | Aggregate cell/capacity usage for a script family, broken down by deployment                        |
-| GET    | `/api/v1/scripts/{name}/charts/capacity-history` | `get_script_capacity_history_chart`              | Capacity history chart for a script by `{name}` (optional `code_hash` filter, range, `script_kind`) |
+| Method | Path                                             | Handler                                          | Purpose                                                                                              |
+| ------ | ------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/scripts`                                | `list_scripts`                                   | List script families from warmup cache (search/sort/cursor)                                          |
+| POST   | `/api/v1/scripts/lookup`                         | `lookup_scripts`                                 | Bulk-resolve up to 100 scripts by their pairs (optional `tx_hash` per-tx resolution)                 |
+| GET    | `/api/v1/scripts/code-cell`                      | `get_code_cell`                                  | Resolve a code-cell outpoint for a `code_hash`                                                       |
+| GET    | `/api/v1/scripts/code-cells`                     | `get_code_cells`                                 | List all code cells (live+consumed) for a `code_hash`, with ambiguity info                           |
+| GET    | `/api/v1/scripts/charts/capacity-history`        | `get_script_capacity_history_chart_by_code_hash` | Capacity history chart for a script identified by `code_hash` (window + `script_kind`)               |
+| GET    | `/api/v1/scripts/{name}`                         | `get_script`                                     | Get script family detail with all versions                                                           |
+| GET    | `/api/v1/scripts/{name}/usage`                   | `get_script_usage`                               | Aggregate cell/capacity usage for a script family, broken down by deployment                         |
+| GET    | `/api/v1/scripts/{name}/charts/capacity-history` | `get_script_capacity_history_chart`              | Capacity history chart for a script by `{name}` (optional `code_hash` filter, window, `script_kind`) |
 
 **Params**
 
@@ -1770,8 +1799,31 @@ disabled or empty state. A point lookup still returns not found.
   `hash_type` the lookup resolves the exact observed reference form (a data-family form only
   resolves when a code cell with that data hash exists on chain); without it the whole deployment
   family is resolved. An unrecognized `hash_type` is a 400.
-- `ScriptCapacityHistoryQuery` — `code_hash` (Option), `script_kind`, `from`, `to` (used with `{name}` path)
-- `ScriptCapacityHistoryByCodeHashQuery` — required `code_hash`, plus `script_kind`/`from`/`to`
+- `ScriptCapacityHistoryQuery` — `code_hash` (Option), `script_kind`, and the window: `days`, or `from`/`to` (used with `{name}` path)
+- `ScriptCapacityHistoryByCodeHashQuery` — required `code_hash`, plus `script_kind` and the window: `days`, or `from`/`to`
+- The capacity history's window (both routes, lane L7). Every answer is complete chain days only and
+  ends at ONE last complete day: the day before the sync tip's chain day (UTC+8, by the tip's chain
+  time, `latest_complete_script_chart_date`), the tip's own day never (it is not complete). The
+  window is asked one way of two, never both:
+  - `days=N` (a whole number from 1 to 50000): the last `N` complete days, ending at the last
+    complete day. A page asks for a span this way and computes no date (the script pages' 30 d,
+    90 d and 1 y are `days=30|90|365`);
+  - `from` / `to` (`YYYY-MM-DD` or `YYYYMMDD`, each optional): no `from` is the history's first
+    day, no `to` the last complete day; none of the three is the whole history.
+
+  Refused with a 400 (`bad_request`, its message says why), never clamped or repaired: a `to`
+  after the last complete day (the tip's own day included: a day not complete has no daily value,
+  a day not begun has none at all), a `from` alone after it, a `from` after `to`, a malformed
+  date, a `days` that is not a whole number from 1 to 50000, a `days` beside `from` or `to`. With
+  no block indexed, the whole history is empty and a window is a 503 `initializing`.
+
+  A window that opens before the history's first day answers from that first day: there is
+  nothing to say of days before it existed, so no rows of zero stand before it (they made a 1 y
+  sentence say "rose from 0 CKB on" the window's first day of a family that began nine months
+  later); a window wholly before it answers no day. Every day a window answers
+  is the whole history's same day, exactly: the holding on the window's first day is the sum of
+  every day before it.
+
 - `Path(name): Path<String>`
 
 **Responses**
@@ -1833,6 +1885,7 @@ disabled or empty state. A point lookup still returns not found.
   among the live cells), and one with no live code cell is `retired` (several
   data hashes among its non-code cells made it `ambiguous`).
 - `ScriptUsageResponse` — totals + `by_deployment: Vec<DeploymentUsage>`
+- `ScriptCapacityHistoryChartResponse` for the two capacity history routes: the `StackedAreaChartResponse` below, `totalPeak` (the first day of the window holding the greatest CKB, exact; `null` for no day) and `firstDay`: the history's own first day, whatever window was asked (`null` for an answer of no day). It is the answer's first day where the window opens at or before it, and an earlier day where the window opens inside the history, so a reader knows whether the answer's first day is the history's beginning or only the window's edge.
 - `StackedAreaChartResponse` (from statistics) for capacity history charts. Each day's `values` carry `occupiedCapacity`, `freeCapacity` and `capacity`, the whole its cells hold, all three stated by the route (`held_point` in `asset_calendar.rs`, the free part by the one helper `utils::assets::free_part`, which refuses an occupied part under zero or above the whole, the day failing with its date and its operands), so a page sums nothing; the series are `occupiedCapacity` ("Occupied") and `freeCapacity` ("Free"), from one helper (`held_series`). They were `used` and `unused` (part B, the third read's S4: one name for a held point's parts on every route, as the token history and the cell versions name them).
 
 ---

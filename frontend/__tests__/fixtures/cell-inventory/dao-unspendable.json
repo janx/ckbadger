@@ -1,0 +1,42 @@
+{
+  "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwgx292hnvmn68xf779vmzrshpmm6epn4cp2rpz9",
+  "capacity": "20000000000",
+  "commonKnowledgeSize": "10100000000",
+  "consumedAtBlock": null,
+  "createdAtBlock": 53,
+  "dataAnalysis": {
+    "deterministic": {
+      "kind": "dao_unspendable_cell",
+      "summary": "Nervos DAO-typed cell of 7 data bytes: neither a deposit nor a withdrawal request",
+      "segments": [
+        {
+          "label": "data",
+          "start": 0,
+          "end": 7,
+          "meaning": "Not the 8 bytes of a deposit or a withdrawing cell: the Nervos DAO reads no phase from it",
+          "humanValue": "7 zero bytes"
+        }
+      ]
+    }
+  },
+  "data": "0x00000000000000",
+  "dataSize": 7,
+  "display": null,
+  "lock": {
+    "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+    "hashType": "type",
+    "args": "0xc8328aabcd9b9e8e64fbc566c4385c3bdeb219d7"
+  },
+  "lockScriptHash": "0x32e555f3ff8e135cece1351a6a2971518392c1e30375c1e006ad0ce8eac07947",
+  "outputIndex": 32,
+  "protocolScript": { "lock": null, "type": "nervos-dao" },
+  "status": "live",
+  "txHash": "0x6ea164e34fcce3ef5d993fcca8061a27d6ef3f23dc8d38e1646fdfa728397d11",
+  "type": {
+    "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+    "hashType": "type",
+    "args": "0x"
+  },
+  "typeCellType": "nervos-dao",
+  "typeScriptHash": "0xcc77c4deac05d68ab5b26828f0bf4565a8d73113d7bb7e92b8362b8a74e58e58"
+}

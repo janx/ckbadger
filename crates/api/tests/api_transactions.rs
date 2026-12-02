@@ -3853,8 +3853,8 @@ async fn awaiting_index_cellbase_names_the_hash_of_the_block_it_pays() {
 /// TX-18 / TX-22: one rule each, decided in the API. The fee is paid by the
 /// lock(s) whose inputs exceed what the transaction returns to them (net
 /// outflow, largest first); an output is change when it carries no type
-/// script and its lock is an input lock whose outputs hold no more than its
-/// inputs (lane E7: the tests after this one).
+/// script and its lock is one of those payers, an input lock whose outputs
+/// hold less than its inputs (lanes E7 and E7b: the tests after this one).
 #[tokio::test]
 async fn detail_names_the_fee_payer_and_flags_change_outputs() {
     let store = test_store();
@@ -3931,13 +3931,13 @@ async fn detail_names_the_fee_payer_and_flags_change_outputs() {
 }
 
 // Lane E7 · what "change" means. Change is plain CKB a transaction gives back to
-// a spender that comes out of it with no more CKB than it put in: an output with
-// no type script whose lock is an input lock, where that lock's outputs (typed
-// ones too) hold no more CKB than its inputs. Where they hold more, the lock
-// also received CKB here, and the chain does not say which of its cells (or
-// which part of one) holds what it received: none of them is marked. The fee
-// payer (TX-18) is the same sums' other answer (a lock whose outputs hold less
-// than its inputs) and does not move.
+// a spender that comes out of it with less CKB than it put in (lane E7b, the
+// owner's ruling: a lock exactly even has none): an output with no type script
+// whose lock is an input lock, where that lock's outputs (typed ones too) hold
+// less CKB than its inputs: the fee payers (TX-18) of the same sums. Where they
+// hold more, the lock also received CKB here, and the chain does not say which
+// of its cells (or which part of one) holds what it received: none of them is
+// marked. The fee payer does not move.
 
 /// A cell of `capacity` shannons under the lock `(code hash, args)` by type,
 /// with the type script `r#type` (or none), as a node's RPC writes it.
@@ -4507,16 +4507,16 @@ async fn change_stays_on_an_owners_own_remainder() {
     assert_eq!(flags, vec![false, true, false, true], "{json}");
 }
 
-/// Lane E7 fix round (READ-E7 E1, E6) · the boundary: a lock that comes out
-/// exactly even (its cell passes through the transaction whole, as a Godwoken
-/// custodian's or a bridge committee's cell does on mainnet, e.g.
-/// 0x13d43fe1…5c23) keeps "change" on its plain outputs and is not a payer.
-/// That is main's behaviour kept (main marked every plain output of an input
-/// lock) and the rule's words ("no more CKB than it put in"); whether such a
-/// cell should read change is put to the owner. Pinned so that `<=` cannot
-/// become `<` by accident: green on main's rule and on the lane's.
+/// Lane E7b (the owner's ruling on READ-E7 E1, board 19 ask 2: "拿回来的少于放进去的才算找零")
+/// · the boundary: a lock that comes out exactly even (its cell passes through
+/// the transaction whole, as a Godwoken custodian's or a bridge committee's
+/// cell does on mainnet, e.g. 0x13d43fe1…5c23, which What moved lists among
+/// the "participants with no change") has no change and is not a payer. A lock
+/// one shannon under even paid one shannon of the fee: it is a payer and its
+/// plain output is change. Main's rule (every plain output of an input lock)
+/// and lane E7's (`<=`) marked the even lock's cell; this pins `<`.
 #[tokio::test]
-async fn a_lock_that_comes_out_exactly_even_keeps_change_and_pays_nothing() {
+async fn a_lock_that_comes_out_exactly_even_has_no_change_and_pays_nothing() {
     let even = (
         TEST_SECP_LOCK_CODE_HASH,
         "0x6666666666666666666666666666666666666666",
@@ -4539,6 +4539,27 @@ async fn a_lock_that_comes_out_exactly_even_keeps_change_and_pays_nothing() {
     .await;
     assert_eq!(json["fee"], "1000", "{json}");
     assert_eq!(payers, vec![(1, "1000".to_string())], "{json}");
+    assert_eq!(flags, vec![false, true], "{json}");
+
+    // One shannon under even: that lock paid one shannon of the fee.
+    let (flags, payers, json) = change_marks_and_payers(
+        MockServer::start().await,
+        vec![
+            (change_rule_cell(100_00000000, even, None), "0x".into()),
+            (change_rule_cell(200_00000000, payer, None), "0x".into()),
+        ],
+        vec![
+            change_rule_cell(100_00000000 - 1, even, None),
+            change_rule_cell(200_00000000 - 999, payer, None),
+        ],
+    )
+    .await;
+    assert_eq!(json["fee"], "1000", "{json}");
+    assert_eq!(
+        payers,
+        vec![(1, "999".to_string()), (0, "1".to_string())],
+        "{json}"
+    );
     assert_eq!(flags, vec![true, true], "{json}");
 }
 
@@ -4548,8 +4569,9 @@ async fn a_lock_that_comes_out_exactly_even_keeps_change_and_pays_nothing() {
 /// Three owners each spend one genesis cell of 100,000 CKB: the first pays
 /// 50,000 CKB to the second and the 1 CKB fee (its remainder is change), the
 /// second comes out with 150,000 CKB (it received: not change), the third
-/// passes its cell through whole (exactly even: change, as on main). Red on
-/// main's rule (it marked the second's cell change too).
+/// passes its cell through whole (exactly even: not change, by the owner's
+/// ruling of lane E7b; lane E7 marked it, as main had). Red on main's rule (it
+/// marked the second's cell change too).
 #[tokio::test]
 async fn a_committed_transaction_marks_no_change_on_a_lock_that_received() {
     use crate::api_identity_one_id::{app_over, Written};
@@ -4587,7 +4609,7 @@ async fn a_committed_transaction_marks_no_change_on_a_lock_that_received() {
         .iter()
         .map(|output| output["isChange"].as_bool().expect("isChange"))
         .collect();
-    assert_eq!(flags, vec![true, false, true], "{json}");
+    assert_eq!(flags, vec![true, false, false], "{json}");
 }
 
 /// TX-14 / TX-15: a cell dep that supplies the code of an OUTPUT lock (a lock

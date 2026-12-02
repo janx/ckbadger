@@ -54,7 +54,7 @@
 //!
 //! The chain's side is the node's transactions (`get_transaction`): the
 //! request transaction's block, its input at the request's index (the
-//! deposit), each cell's data read by the one rule (`DaoParser::phase_at`), the
+//! deposit), each cell's data read by the one rule (`DaoParser::phase`), the
 //! deposit's creating block and lock, and for a completed withdrawal the
 //! completion's transaction, input and block. A node whose chain breaks
 //! RFC-0023's pairing is an error, not a finding.
@@ -132,8 +132,8 @@ use super::source::{
     collect_transactions, qualify_source, reverify_anchor, RunBudget, SourceAnchor,
     SourceDeclaration, SourceQualification,
 };
-use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
-use crate::parser::registry::{Network, ProtocolScript};
+use crate::parser::dao::{DaoParser, DaoPhase};
+use crate::parser::registry::ProtocolScript;
 use crate::rpc::{
     CkbRpcClient, IndexerIoType, IndexerSearchKey, IndexerTxRecord, TransactionWithStatus,
 };
@@ -314,9 +314,10 @@ fn block_of(tx: &TransactionWithStatus, hash: &str) -> anyhow::Result<u64> {
 }
 
 /// The phase of the Nervos DAO cell `cell` by its data, by the one rule, its
-/// creating block and its lock script hash; the cell must be the DAO's.
+/// creating block and its lock script hash; the cell must be the DAO's. A cell
+/// outside the DAO lifecycle (`DaoPhase::Unspendable`, lane X7) is read as
+/// one: each caller says what it is to it.
 fn chain_phase(
-    network: Network,
     creator: &TransactionWithStatus,
     cell: &CellRef,
 ) -> anyhow::Result<(DaoPhase, u64, [u8; 32])> {
@@ -336,12 +337,6 @@ fn chain_phase(
         .outputs_data
         .get(cell.index as usize)
         .ok_or_else(|| anyhow!("the node holds no data of cell {}", cell.name()))?;
-    let at = DaoCellAt {
-        network,
-        block_number: i64::try_from(created_at)?,
-        tx_hash: &crate::rpc::parse_hex_to_bytes(&cell.tx_hash),
-        output_index: cell.index as usize,
-    };
     let hash_type =
         ckbadger_common::hash_type_from_label(&output.lock.hash_type).ok_or_else(|| {
             anyhow!(
@@ -356,7 +351,7 @@ fn chain_phase(
         &crate::rpc::parse_hex_to_bytes(&output.lock.args),
     );
     Ok((
-        DaoParser::phase_at(at, &crate::rpc::parse_hex_to_bytes(data))?,
+        DaoParser::phase(&crate::rpc::parse_hex_to_bytes(data)),
         created_at,
         lock,
     ))
@@ -406,24 +401,28 @@ async fn chain_withdrawal(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
     cache: &mut HashMap<String, TransactionWithStatus>,
-    network: Network,
     request: CellRef,
     completion: ChainCompletion,
     multi: bool,
 ) -> anyhow::Result<ChainWithdrawal> {
     let request_tx = fetch_transaction(client, budget, cache, &request.tx_hash).await?;
-    let (phase, requested_at, _) = chain_phase(network, &request_tx, &request)?;
-    let DaoPhase::Withdrawing { deposit_block } = phase else {
-        bail!(
+    let (phase, requested_at, _) = chain_phase(&request_tx, &request)?;
+    let deposit_block = match phase {
+        DaoPhase::Withdrawing { deposit_block } => deposit_block,
+        DaoPhase::Deposit => bail!(
             "the node's cell {} is a Nervos DAO deposit, not the withdrawing cell it was drawn as",
             request.name()
-        );
+        ),
+        DaoPhase::Unspendable { data_len } => bail!(
+            "the node's cell {} is a Nervos DAO-typed cell of {data_len} bytes of data, outside the DAO lifecycle, not the withdrawing cell it was drawn as",
+            request.name()
+        ),
     };
     // RFC-0023: the withdrawing cell at output i withdraws the deposit spent
     // as input i of the same transaction.
     let deposit = spent_by(&request_tx, &request.tx_hash, request.index)?;
     let deposit_tx = fetch_transaction(client, budget, cache, &deposit.tx_hash).await?;
-    let (deposit_phase, deposited_at, deposit_lock) = chain_phase(network, &deposit_tx, &deposit)?;
+    let (deposit_phase, deposited_at, deposit_lock) = chain_phase(&deposit_tx, &deposit)?;
     if deposit_phase != DaoPhase::Deposit || deposit_block != deposited_at {
         bail!(
             "the node's withdrawing cell {} (deposit block {deposit_block}) spends at its input {} \
@@ -478,12 +477,11 @@ fn multi_deposit_transactions(records: &[IndexerTxRecord]) -> Vec<(u64, String, 
 async fn sample_chain(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
-    network: Network,
     anchor: u64,
     per_kind: usize,
     seed: u64,
 ) -> anyhow::Result<Result<ChainSample, String>> {
-    let observed = match observe_node_dao_cells(client, budget, network, anchor, anchor).await? {
+    let observed = match observe_node_dao_cells(client, budget, anchor, anchor).await? {
         Ok(observed) => observed,
         Err(reason) => return Ok(Err(reason)),
     };
@@ -559,9 +557,14 @@ async fn sample_chain(
                 tx_hash: tx_hash.clone(),
                 index,
             };
-            if let (DaoPhase::Deposit, _, _) = chain_phase(network, &tx, &request)? {
+            match chain_phase(&tx, &request)?.0 {
+                DaoPhase::Withdrawing { .. } => {}
                 // a completion that made a new deposit at the index it spends
-                continue;
+                DaoPhase::Deposit => continue,
+                // a cell outside the DAO lifecycle at the index of a completion
+                // (lane X7: 32 places from a deposit the transaction withdraws,
+                // which the DAO script passes over): no withdrawal
+                DaoPhase::Unspendable { .. } => continue,
             }
             let completion = if live.contains(&request) {
                 ChainCompletion::Unspent
@@ -572,7 +575,6 @@ async fn sample_chain(
                 client,
                 budget,
                 &mut cache,
-                network,
                 request.clone(),
                 completion,
                 true,
@@ -600,7 +602,6 @@ async fn sample_chain(
             client,
             budget,
             &mut cache,
-            network,
             request.clone(),
             ChainCompletion::Unspent,
             false,
@@ -621,9 +622,18 @@ async fn sample_chain(
         let spender = fetch_transaction(client, budget, &mut cache, &tx_hash).await?;
         let spent = spent_by(&spender, &tx_hash, input)?;
         let creator = fetch_transaction(client, budget, &mut cache, &spent.tx_hash).await?;
-        if let (DaoPhase::Deposit, _, _) = chain_phase(network, &creator, &spent)? {
-            sample.passed_over += 1;
-            continue;
+        match chain_phase(&creator, &spent)?.0 {
+            DaoPhase::Withdrawing { .. } => {}
+            DaoPhase::Deposit => {
+                sample.passed_over += 1;
+                continue;
+            }
+            // The DAO script refuses a DAO input whose data is not 8 bytes: a
+            // history that spends one is no chain this check can hold.
+            DaoPhase::Unspendable { data_len } => bail!(
+                "the node's history spends {} (in {tx_hash}), a Nervos DAO-typed cell of {data_len} bytes of data, outside the DAO lifecycle: the Nervos DAO script refuses such an input",
+                spent.name()
+            ),
         }
         let completion = ChainCompletion::Spent(Completion {
             tx_hash,
@@ -635,16 +645,9 @@ async fn sample_chain(
             // its completion is the node's own
             Some(&at) => sample.withdrawals[at].completion = completion,
             None => {
-                let withdrawal = chain_withdrawal(
-                    client,
-                    budget,
-                    &mut cache,
-                    network,
-                    spent.clone(),
-                    completion,
-                    false,
-                )
-                .await?;
+                let withdrawal =
+                    chain_withdrawal(client, budget, &mut cache, spent.clone(), completion, false)
+                        .await?;
                 held.insert(spent, sample.withdrawals.len());
                 sample.withdrawals.push(withdrawal);
                 drawn += 1;
@@ -1115,6 +1118,12 @@ fn phase_of(
                     .map_err(|e| anyhow!("GET {path}: deposit block '{raw}': {e}"))?,
             }
         }
+        // A cell in no DAO lifecycle (lane X7) cannot be spent: an input the
+        // detail reads as one is no input of a valid chain.
+        Some(phase) if phase.phase == "unspendable" => bail!(
+            "GET {path}: input {input} is read as a Nervos DAO-typed cell in no DAO lifecycle \
+             (unspendable), which the Nervos DAO script refuses to spend"
+        ),
         Some(phase) => bail!(
             "GET {path}: input {input} has an unknown phase '{}'",
             phase.phase
@@ -1461,6 +1470,16 @@ fn phase_difference(read: &PhaseRead, expected: DaoPhase) -> Option<String> {
             "reads it as a deposit (the record it resolves to is a deposit's); its data on the \
              node names its deposit's block {deposit_block}"
         )),
+        // A held withdrawal's cells are a deposit and its withdrawing cell on
+        // the node (`chain_withdrawal` refuses any other); a cell in no DAO
+        // lifecycle is never one of them, and is said as what the node holds.
+        (
+            PhaseRead::Deposit | PhaseRead::Withdrawing { .. },
+            DaoPhase::Unspendable { data_len },
+        ) => Some(format!(
+            "reads it as a Nervos DAO lifecycle cell; its data on the node is {data_len} bytes, a \
+             cell in no DAO lifecycle"
+        )),
         (PhaseRead::NoPhase, _) => Some(
             "states no Nervos DAO phase for it and does not call it a Nervos DAO cell: the store \
              does not hold it as one"
@@ -1685,7 +1704,6 @@ impl Check for DaoConsumedCellsMatchNode {
             .rpc_url
             .clone()
             .ok_or_else(|| anyhow!("consumed DAO cell verification requires --rpc-url"))?;
-        let network = Network::from_name(ctx.network)?;
         let per_kind = ctx.sample_count.min(MAX_WITHDRAWALS_PER_KIND);
 
         // The API's tip, before any record is read: every read after it is of
@@ -1720,7 +1738,7 @@ impl Check for DaoConsumedCellsMatchNode {
                     return Ok((qualification, None));
                 }
                 let sampled =
-                    sample_chain(&client, &mut budget, network, height, per_kind, ctx.seed).await?;
+                    sample_chain(&client, &mut budget, height, per_kind, ctx.seed).await?;
                 Ok::<_, anyhow::Error>((qualification, Some(sampled)))
             })?;
 
@@ -2306,6 +2324,198 @@ mod tests {
         assert_eq!(
             phase_of("u", "0xab", 2, &row("nervos-dao", Some(deposit))).unwrap(),
             PhaseRead::Deposit
+        );
+    }
+
+    /// Lane X7 fix round (READ-X7 Y3): an input the API reads as a cell in
+    /// no DAO lifecycle is no input of a valid chain: an error naming it.
+    #[test]
+    fn a_nervos_dao_input_the_api_reads_as_outside_the_dao_lifecycle_is_an_error() {
+        let row = DetailInput {
+            previous_output: None,
+            cell_type: Some("nervos-dao".to_string()),
+            dao_phase: Some(DetailPhase {
+                phase: "unspendable".to_string(),
+                deposit_block: None,
+            }),
+        };
+        let error = phase_of("http://api:1/api/v1", "0xab", 2, &row)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "GET transactions/0xab/detail: input 2 is read as a Nervos DAO-typed cell in no \
+                 DAO lifecycle (unspendable), which the Nervos DAO script refuses to spend"
+            ),
+            "{error}"
+        );
+    }
+
+    // ── Lane X7 fix round (READ-X7 Y3): a node that holds a cell outside the
+    // DAO lifecycle where S46 meets it ──
+
+    /// `SPENDER` (block 90) spends `CREATOR`'s output 0 (block 80).
+    const SPENDER: u64 = 0xe7;
+    const CREATOR: u64 = 0xc7;
+
+    fn node_hash(seed: u64) -> String {
+        format!("0x{seed:064x}")
+    }
+
+    fn node_block_hash(n: u64) -> String {
+        node_hash(1000 + n)
+    }
+
+    /// A node at block 102 whose DAO history to the anchor (100) holds one
+    /// Nervos DAO input, `SPENDER`'s input 0, spending `CREATOR`'s output 0: a
+    /// Nervos DAO-typed cell of 7 zero bytes, which no valid chain spends. It
+    /// lists no live DAO cell.
+    struct OutsideNode;
+
+    impl wiremock::Respond for OutsideNode {
+        fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+            use serde_json::json;
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            let params = &body["params"];
+            let lock = json!({"code_hash": node_hash(0x9b), "hash_type": "type", "args": "0x"});
+            let tx = |hash: u64,
+                      inputs: serde_json::Value,
+                      outputs: serde_json::Value,
+                      data: serde_json::Value,
+                      block: u64| {
+                json!({
+                    "transaction": {
+                        "hash": node_hash(hash), "version": "0x0", "cell_deps": [],
+                        "header_deps": [], "inputs": inputs, "outputs": outputs,
+                        "outputs_data": data, "witnesses": []
+                    },
+                    "tx_status": {"status": "committed", "block_hash": node_block_hash(block),
+                                  "block_number": format!("0x{block:x}")}
+                })
+            };
+            let result = match body["method"].as_str().unwrap() {
+                "get_indexer_tip" => {
+                    json!({"block_number": "0x66", "block_hash": node_block_hash(102)})
+                }
+                "get_block_hash" => {
+                    let n = u64::from_str_radix(
+                        params[0].as_str().unwrap().trim_start_matches("0x"),
+                        16,
+                    )
+                    .unwrap();
+                    json!(node_block_hash(n))
+                }
+                "get_cells" => json!({"objects": [], "last_cursor": "0x"}),
+                "get_transactions" => {
+                    let from = params[0]["filter"]["block_range"][0].as_str().unwrap_or("");
+                    if params[3].is_null() && from == "0x0" {
+                        json!({
+                            "objects": [{"block_number": "0x5a", "io_index": "0x0",
+                                         "io_type": "input", "tx_hash": node_hash(SPENDER),
+                                         "tx_index": "0x1"}],
+                            "last_cursor": "0xt1"
+                        })
+                    } else {
+                        json!({"objects": [], "last_cursor": "0xt2"})
+                    }
+                }
+                "get_transaction" => {
+                    let hash = params[0].as_str().unwrap();
+                    if hash == node_hash(SPENDER) {
+                        tx(
+                            SPENDER,
+                            json!([{"since": "0x0", "previous_output":
+                                    {"tx_hash": node_hash(CREATOR), "index": "0x0"}}]),
+                            json!([{"capacity": "0x4a817c800", "lock": lock, "type": null}]),
+                            json!(["0x"]),
+                            90,
+                        )
+                    } else if hash == node_hash(CREATOR) {
+                        tx(
+                            CREATOR,
+                            json!([]),
+                            json!([{"capacity": "0x4a817c800", "lock": lock,
+                                    "type": serde_json::to_value(dao_type_script()).unwrap()}]),
+                            json!(["0x00000000000000"]),
+                            80,
+                        )
+                    } else {
+                        panic!("unexpected transaction {hash}")
+                    }
+                }
+                other => panic!("unexpected RPC {other}"),
+            };
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+        }
+    }
+
+    async fn outside_node() -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(OutsideNode)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The completed draw meets the spend of a cell outside the DAO lifecycle
+    /// in the node's history: an error naming the cell and its spender.
+    #[tokio::test]
+    async fn a_completed_draw_that_meets_a_spent_cell_outside_the_dao_lifecycle_is_an_error() {
+        let server = outside_node().await;
+        let client = CkbRpcClient::new(server.uri());
+        let mut budget = RunBudget::new(100, 10_000, std::time::Duration::from_secs(600));
+        let error = match sample_chain(&client, &mut budget, ANCHOR, 5, 42).await {
+            Err(error) => format!("{error:#}"),
+            Ok(_) => {
+                panic!("the spend of a cell outside the DAO lifecycle was drawn with no error")
+            }
+        };
+        let spent = CellRef {
+            tx_hash: node_hash(CREATOR),
+            index: 0,
+        };
+        assert!(
+            error.contains(&format!(
+                "the node's history spends {} (in {}), a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle: the Nervos DAO script refuses such an input",
+                spent.name(),
+                node_hash(SPENDER)
+            )),
+            "{error}"
+        );
+    }
+
+    /// A cell drawn as a withdrawing cell that the node holds outside the DAO
+    /// lifecycle (a node that answered its listing otherwise): an error naming
+    /// the cell.
+    #[tokio::test]
+    async fn a_cell_drawn_as_withdrawing_that_the_node_holds_outside_the_dao_lifecycle_is_an_error()
+    {
+        let server = outside_node().await;
+        let client = CkbRpcClient::new(server.uri());
+        let mut budget = RunBudget::new(100, 10_000, std::time::Duration::from_secs(600));
+        let request = CellRef {
+            tx_hash: node_hash(CREATOR),
+            index: 0,
+        };
+        let error = chain_withdrawal(
+            &client,
+            &mut budget,
+            &mut HashMap::new(),
+            request.clone(),
+            ChainCompletion::Unspent,
+            false,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(&format!(
+                "the node's cell {} is a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle, not the withdrawing cell it was drawn as",
+                request.name()
+            )),
+            "{error}"
         );
     }
 

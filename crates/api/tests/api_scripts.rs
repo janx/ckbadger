@@ -4188,6 +4188,329 @@ async fn test_script_capacity_chart_aggregates_deployments() {
     assert_eq!(data[0]["values"]["freeCapacity"], "60");
 }
 
+/// Lane L7 (board 18, ask 4): a script's capacity history over a window. Two families of one
+/// reference each: "Old" holds CKB from 2024-01-05, long before a ten-day window; "Young" begins
+/// on 2024-01-15, inside it. The sync tip's chain day is 2024-01-20 (UTC+8), so the last complete
+/// day is 2024-01-19; both families move on 2024-01-20 too, a day not complete.
+fn windowed_history_store() -> (Arc<CkbadgerStore>, Vec<u8>, Vec<u8>) {
+    let store = test_store();
+    let old_reference = vec![0x4a; 32];
+    let young_reference = vec![0x4b; 32];
+    for (family_id, name, version, reference, deltas) in [
+        (
+            "family:old",
+            "Old",
+            vec![0xA4; 32],
+            &old_reference,
+            vec![
+                (20240105, 1_000, 600),
+                (20240110, 500, 100),
+                (20240116, -300, -50),
+                (20240120, 7, 0),
+            ],
+        ),
+        (
+            "family:young",
+            "Young",
+            vec![0xB4; 32],
+            &young_reference,
+            vec![(20240115, 200, 120), (20240117, 40, 0), (20240120, 9, 9)],
+        ),
+    ] {
+        store
+            .put_script_family_direct(
+                family_id,
+                &ScriptFamilyInfo {
+                    family_id: family_id.to_string(),
+                    name: name.to_string(),
+                    versions_count: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_family_name_direct(name, family_id)
+            .unwrap();
+        store
+            .put_script_version(
+                &version,
+                &ScriptVersionInfo {
+                    version_hash: version.clone(),
+                    family_id: Some(family_id.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_version_by_family_direct(family_id, &version)
+            .unwrap();
+        store
+            .put_script_reference_to_version_direct(1, reference, &version)
+            .unwrap();
+        store
+            .put_script_reference_info_direct(
+                1,
+                reference,
+                &ScriptReferenceInfo {
+                    reference_hash: reference.clone(),
+                    hash_type: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for (date, capacity, knowledge) in deltas {
+            store
+                .put_script_daily_delta(
+                    reference,
+                    1,
+                    false,
+                    date,
+                    &ScriptDailyDelta {
+                        owned_capacity_delta: capacity,
+                        owned_knowledge_delta: knowledge,
+                    },
+                )
+                .unwrap();
+        }
+    }
+    seed_block_headers_at(
+        &store,
+        &[
+            (0, utc_ms("2024-01-01T02:00:00Z")),
+            (1, utc_ms("2024-01-20T02:00:00Z")),
+        ],
+    );
+    (store, old_reference, young_reference)
+}
+
+async fn get_status_json(app: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&body).into()));
+    (status, json)
+}
+
+/// Lane L7: a window the route cannot answer truly is refused with a 400 that says why, never
+/// clamped: a `to` on the tip's own day (not complete) or after it, a `from` after `to`, a `from`
+/// alone after the last complete day, a `days` beside `from`/`to`, a `days` of none or not a
+/// number, a malformed date. Both routes (by name, by code hash) take the same window.
+#[tokio::test]
+async fn script_capacity_history_refuses_a_window_it_cannot_answer_truly() {
+    let (store, old_reference, _) = windowed_history_store();
+    let app = create_router(test_config(store)).await;
+    let by_code_hash = format!(
+        "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type&",
+        hex::encode(&old_reference)
+    );
+    for base in [
+        "/api/v1/scripts/Old/charts/capacity-history?",
+        by_code_hash.as_str(),
+    ] {
+        for (query, says) in [
+            // the tip's own chain day: begun, not complete
+            ("from=2024-01-11&to=2024-01-20", "2024-01-19"),
+            // a day not begun
+            ("from=2024-01-12&to=2024-01-21", "2024-01-19"),
+            ("to=2024-01-20", "2024-01-19"),
+            ("from=2024-01-12&to=2024-01-11", "after"),
+            ("from=2024-01-20", "2024-01-19"),
+            ("days=0", "days"),
+            ("days=ten", "days"),
+            ("days=-3", "days"),
+            ("days=10&from=2024-01-10", "days"),
+            ("days=10&to=2024-01-19", "days"),
+            ("from=2024-13-01&to=2024-01-19", "from"),
+            ("from=2024-01-10&to=19-01-2024", "to"),
+        ] {
+            let uri = format!("{base}{query}");
+            let (status, json) = get_status_json(&app, &uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {json}");
+            assert_eq!(json["error"], "bad_request", "{uri}: {json}");
+            let message = json["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains(says),
+                "{uri}: the refusal must say why ({says}): {json}"
+            );
+        }
+    }
+}
+
+/// Lane L7: every day a window answers is the unranged history's same day, exactly; a window
+/// asked by `days` ends at the last complete day (the unranged history's last day), never on the
+/// tip's own day; and no window answers a day the unranged history does not.
+#[tokio::test]
+async fn script_capacity_history_window_is_the_whole_history_day_for_day() {
+    let (store, old_reference, young_reference) = windowed_history_store();
+    let app = create_router(test_config(store)).await;
+    for (whole_uri, ranged_base) in [
+        (
+            "/api/v1/scripts/Old/charts/capacity-history".to_string(),
+            "/api/v1/scripts/Old/charts/capacity-history?".to_string(),
+        ),
+        (
+            "/api/v1/scripts/Young/charts/capacity-history".to_string(),
+            "/api/v1/scripts/Young/charts/capacity-history?".to_string(),
+        ),
+        (
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type",
+                hex::encode(&old_reference)
+            ),
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type&",
+                hex::encode(&old_reference)
+            ),
+        ),
+        (
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type",
+                hex::encode(&young_reference)
+            ),
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type&",
+                hex::encode(&young_reference)
+            ),
+        ),
+    ] {
+        let whole = get_ok(&app, &whole_uri).await;
+        let whole_days = whole["data"].as_array().unwrap().clone();
+        assert_eq!(
+            whole_days.last().unwrap()["date"],
+            "2024-01-19",
+            "{whole_uri}: the whole history ends at the last complete day"
+        );
+        let mut compared = 0;
+        for query in [
+            "days=1",
+            "days=3",
+            "days=5",
+            "days=10",
+            "days=15",
+            "days=30",
+            "days=365",
+            "from=2024-01-12&to=2024-01-19",
+            "from=2024-01-01&to=2024-01-19",
+            "from=2024-01-16&to=2024-01-17",
+            "from=2024-01-10",
+            // a window with no change inside it: every day the holding the days before it made
+            "from=2024-01-17",
+            "to=2024-01-16",
+        ] {
+            let uri = format!("{ranged_base}{query}");
+            let ranged = get_ok(&app, &uri).await;
+            let ranged_days = ranged["data"].as_array().unwrap();
+            for day in ranged_days {
+                let same = whole_days
+                    .iter()
+                    .find(|whole_day| whole_day["date"] == day["date"])
+                    .unwrap_or_else(|| {
+                        panic!("{uri}: {} is a day the whole history does not answer", day)
+                    });
+                assert_eq!(
+                    day, same,
+                    "{uri}: a ranged day differs from the whole history's"
+                );
+                compared += 1;
+            }
+            if query.starts_with("days=") {
+                assert_eq!(
+                    ranged_days.last().unwrap()["date"],
+                    "2024-01-19",
+                    "{uri}: a window by days ends at the last complete day"
+                );
+            }
+            // the window's days are the whole history's days inside it: none missing
+            let first = ranged_days.first().unwrap()["date"].as_str().unwrap();
+            let last = ranged_days.last().unwrap()["date"].as_str().unwrap();
+            let inside = whole_days
+                .iter()
+                .filter(|whole_day| {
+                    let date = whole_day["date"].as_str().unwrap();
+                    first <= date && date <= last
+                })
+                .count();
+            assert_eq!(inside, ranged_days.len(), "{uri}");
+            assert_eq!(ranged["firstDay"], whole["firstDay"], "{uri}");
+        }
+        assert!(compared > 0, "{whole_uri}");
+        assert_eq!(whole["firstDay"], whole_days[0]["date"], "{whole_uri}");
+    }
+}
+
+/// Lane L7 (READ-A7 A7: "rose from 0 CKB on 2025-12-02" of a family whose first day was
+/// 2026-09-21): a window that opens before a family existed answers from the family's own first
+/// day, never with rows of zero before it; `firstDay` names the history's first day, so a reader
+/// knows whether the answer's first day is the history's or only the window's edge.
+#[tokio::test]
+async fn script_capacity_history_window_opening_before_the_family_starts_at_its_first_day() {
+    let (store, _, _) = windowed_history_store();
+    let app = create_router(test_config(store)).await;
+
+    let young = get_ok(
+        &app,
+        "/api/v1/scripts/Young/charts/capacity-history?days=10",
+    )
+    .await;
+    let days = young["data"].as_array().unwrap();
+    assert_eq!(days.len(), 5, "{young}");
+    assert_eq!(days[0]["date"], "2024-01-15", "{young}");
+    assert_eq!(
+        days[0]["values"],
+        serde_json::json!({"occupiedCapacity": "120", "freeCapacity": "80", "capacity": "200"})
+    );
+    assert_eq!(days[4]["date"], "2024-01-19", "{young}");
+    assert_eq!(
+        days[4]["values"],
+        serde_json::json!({"occupiedCapacity": "120", "freeCapacity": "120", "capacity": "240"})
+    );
+    assert_eq!(young["firstDay"], "2024-01-15", "{young}");
+
+    let young = get_ok(
+        &app,
+        "/api/v1/scripts/Young/charts/capacity-history?from=2023-12-01&to=2024-01-16",
+    )
+    .await;
+    let dates: Vec<&str> = young["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|day| day["date"].as_str().unwrap())
+        .collect();
+    assert_eq!(dates, ["2024-01-15", "2024-01-16"], "{young}");
+
+    // a window wholly before the family: nothing to say of days before it existed
+    let before = get_ok(
+        &app,
+        "/api/v1/scripts/Young/charts/capacity-history?from=2024-01-01&to=2024-01-14",
+    )
+    .await;
+    assert_eq!(before["data"], serde_json::json!([]), "{before}");
+    assert_eq!(before["firstDay"], serde_json::Value::Null, "{before}");
+
+    // the old family's window opens at the window's edge: ten days, its first day's holding the
+    // whole history's on that day (not zero), its `firstDay` before the window
+    let old = get_ok(&app, "/api/v1/scripts/Old/charts/capacity-history?days=10").await;
+    let days = old["data"].as_array().unwrap();
+    assert_eq!(days.len(), 10, "{old}");
+    assert_eq!(days[0]["date"], "2024-01-10", "{old}");
+    assert_eq!(
+        days[0]["values"],
+        serde_json::json!({"occupiedCapacity": "700", "freeCapacity": "800", "capacity": "1500"})
+    );
+    assert_eq!(days[9]["date"], "2024-01-19", "{old}");
+    assert_eq!(
+        days[9]["values"],
+        serde_json::json!({"occupiedCapacity": "650", "freeCapacity": "550", "capacity": "1200"})
+    );
+    assert_eq!(old["firstDay"], "2024-01-05", "{old}");
+}
+
 #[tokio::test]
 async fn test_script_capacity_history_chart_aggregates_family_member_references() {
     // The family capacity chart must aggregate the SAME reference set the

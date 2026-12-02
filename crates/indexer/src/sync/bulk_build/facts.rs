@@ -343,7 +343,15 @@ pub(crate) enum ProtocolFactsSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum DaoCellState {
     Deposit,
-    WithdrawRequest { deposit_block_number: i64 },
+    WithdrawRequest {
+        deposit_block_number: i64,
+    },
+    /// A Nervos DAO-typed cell whose data is not 8 bytes
+    /// (`DaoPhase::Unspendable`, lane X7): in no DAO lifecycle, and the chain
+    /// can never spend it.
+    Unspendable {
+        data_len: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

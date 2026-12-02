@@ -719,28 +719,46 @@ describe('api', () => {
       });
     });
 
-    it('builds date range query params for script capacity chart by name', async () => {
+    // Lane L7 (board 18, ask 4): a script's capacity history is asked for a span by its length in
+    // days; the API ends it at its last complete day (the page computes no date; it sent `from`
+    // and `to` from the browser's clock, `to` a day not complete for 16 hours of each day).
+    it('asks the script capacity chart by name for a span in days, with no date', async () => {
       server.use(
         http.get(
           '/api/:network/v1/scripts/:name/charts/capacity-history',
           ({ request, params }) => {
             expect(params.name).toBe('SECP256K1_BLAKE160');
             const url = new URL(request.url);
-            expect(url.searchParams.get('from')).toBe('2024-01-01');
-            expect(url.searchParams.get('to')).toBe('2024-01-31');
+            expect([...url.searchParams.entries()]).toEqual([['days', '30']]);
             return HttpResponse.json({
               title: 'SECP256K1_BLAKE160 Capacity History',
-              data: [],
+              data: [{ date: '2024-01-31', values: {} }],
               series: [],
+              firstDay: '2023-12-01',
             });
           }
         )
       );
 
-      const chart = await api.getScriptCapacityChart('SECP256K1_BLAKE160', {
-        from: '2024-01-01',
-        to: '2024-01-31',
-      });
+      const chart = await api.getScriptCapacityChart('SECP256K1_BLAKE160', { days: 30 });
+      expect(chart.title).toContain('Capacity History');
+      expect(chart.firstDay).toBe('2023-12-01');
+    });
+
+    it('asks the script capacity chart by code hash for a span in days, with no date', async () => {
+      server.use(
+        http.get('/api/:network/v1/scripts/charts/capacity-history', ({ request }) => {
+          const url = new URL(request.url);
+          expect([...url.searchParams.entries()]).toEqual([
+            ['code_hash', '0x1234'],
+            ['script_kind', 'lock'],
+            ['days', '365'],
+          ]);
+          return HttpResponse.json({ title: '0x1234 Capacity History', data: [], series: [] });
+        })
+      );
+
+      const chart = await api.getScriptCapacityChartByCodeHash('0x1234', 'lock', { days: 365 });
       expect(chart.title).toContain('Capacity History');
     });
 

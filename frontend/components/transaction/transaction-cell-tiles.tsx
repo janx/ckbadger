@@ -6,7 +6,14 @@ import {
   TransactionCellContent,
 } from '@/components/transaction/transaction-cell-content';
 import type { CellTileData } from '@/components/ui/cell-tile';
-import type { TransactionDetail, TransactionCellDisplay, ScriptLookupResponse } from '@/lib/api';
+import type {
+  DaoPhase,
+  TransactionDetail,
+  TransactionCellDisplay,
+  ScriptLookupResponse,
+} from '@/lib/api';
+import { DAO_UNSPENDABLE_KIND_SHORT } from '@/lib/dao-unspendable';
+import { Dotted } from '@/components/ui/phone-row';
 import { scriptLookupKey } from '@/lib/script-pair';
 import {
   inputSealState,
@@ -188,10 +195,30 @@ export function cellTiles(
       lock,
     };
   };
-  const content = (cell: {
-    type?: { codeHash: string; hashType: string } | null;
-    cellType?: string | null;
-  }) => {
+  const content = (
+    cell: {
+      type?: { codeHash: string; hashType: string } | null;
+      cellType?: string | null;
+      daoPhase?: DaoPhase;
+    },
+    side: 'input' | 'output',
+    i: number
+  ) => {
+    switch (cell.daoPhase?.phase) {
+      case undefined:
+      case 'deposit':
+      case 'withdrawing':
+        break;
+      // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle says what the cell page's kind
+      // line says, short, its parts the one separator-joined list. The DAO script will not spend
+      // one, so an input in this phase is no transaction the chain holds: refused, the cell named.
+      case 'unspendable':
+        if (side === 'input')
+          throw new Error(
+            `Transaction ${tx.hash} input ${i}: a Nervos DAO cell of ${cell.daoPhase.dataLength} data bytes, which the chain cannot spend`
+          );
+        return <Dotted parts={DAO_UNSPENDABLE_KIND_SHORT} />;
+    }
     const kind = kindOf(cell);
     const name = cell.type ? registeredName(lookup, cell.type.codeHash, cell.type.hashType) : null;
     return name !== null
@@ -250,7 +277,7 @@ export function cellTiles(
                 size="row"
               />
             ) : (
-              content(cell)
+              content(cell, 'input', i)
             ),
             capacity,
             occupiedBytes: exactUnsignedInteger(
@@ -293,7 +320,7 @@ export function cellTiles(
         ) : cell.codeCell ? (
           <CodeCellContent codeCell={cell.codeCell} />
         ) : (
-          content(cell)
+          content(cell, 'output', i)
         ),
         capacity: cell.capacity,
         occupiedBytes: exactUnsignedInteger(

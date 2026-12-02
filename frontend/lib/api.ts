@@ -965,8 +965,8 @@ interface TransactionDetail extends Omit<
     type?: Script;
     address?: string;
     /**
-     * F2-tx (R2b-a 40, lane E7): the output has no type script and its lock is an input lock whose
-     * outputs hold no more CKB than its inputs; a lock that received CKB here has no change.
+     * F2-tx (R2b-a 40, lanes E7 and E7b): the output has no type script and its lock is one of the
+     * fee payers (`feePaidBy`), an input lock whose outputs hold less CKB than its inputs.
      */
     isChange: boolean;
     /**
@@ -1005,9 +1005,18 @@ interface TransactionDetail extends Omit<
  * own data states it by the DAO's rule (RFC 0023): 8 zero bytes a deposit cell; 8 other bytes a
  * withdrawing cell (a withdrawal request), its data the block number of the deposit it withdraws
  * (`depositBlock`, a decimal string). The page pairs a withdrawing output with the deposit input at
- * its index by it; any other data under the Nervos DAO type is the API's `500`, naming the cell.
+ * its index by it.
+ *
+ * Lane X7: data of any other length, whatever its bytes, is neither, `unspendable` with its length
+ * (`dataLength`, bytes): a Nervos DAO-typed cell outside the DAO lifecycle (`lib/dao-unspendable.ts`).
+ * The chain admits one beside a withdrawal request (the DAO script marks the outputs it has checked
+ * with a 32-bit shift, so output k and output k ± 32 share a mark), and the DAO script will not
+ * spend it: only an output is ever in this phase.
  */
-export type DaoPhase = { phase: 'deposit' } | { phase: 'withdrawing'; depositBlock: string };
+export type DaoPhase =
+  | { phase: 'deposit' }
+  | { phase: 'withdrawing'; depositBlock: string }
+  | { phase: 'unspendable'; dataLength: number };
 
 /**
  * `/transactions/{hash}/detail?activity=true` (lane A2: the transaction page reads once): the
@@ -1332,7 +1341,12 @@ interface LiveCellSummary {
   };
   liveCells: number;
   classes: {
+    /** The live cells in the Nervos DAO lifecycle: deposits and withdrawing cells. */
     dao: number;
+    /**
+     * Every other live cell with a type script, a Nervos DAO-typed cell outside the lifecycle (its
+     * data not 8 bytes; lane X7) among them.
+     */
     typedNonDao: number;
     plain: number;
   };
@@ -3520,6 +3534,12 @@ interface StackedAreaChartResponse {
   // group scripts (F2-4), R2b-b: script capacity histories only — the first day with the
   // greatest used + unused (shannons); null for an empty series.
   totalPeak?: { date: string; value: string } | null;
+  /**
+   * Script capacity histories only (lane L7): the history's own first day, whatever window was
+   * asked; before the answer's first day where the window opens inside the history (its first day
+   * is then only the window's edge); null for an empty history.
+   */
+  firstDay?: string | null;
   /**
    * Lane D1 (the chart-hero board): the bands a chart page draws where it draws fewer than the
    * series (`/charts/hodl-wave`: five ages, young neighbours merged; `/charts/most-utilized-*`:
@@ -6155,13 +6175,16 @@ export const api = {
     return fetchApi(`/scripts/${encodeURIComponent(name)}/usage`);
   },
 
+  /**
+   * A script family's capacity history: the whole of it, or a span of the last `days` complete
+   * chain days, which the API ends at its last complete day (lane L7: the page computes no date).
+   */
   getScriptCapacityChart: (
     name: string,
-    range: CapacityChartRangeParams = {}
+    span?: { days: number }
   ): Promise<StackedAreaChartResponse> => {
     const query = new URLSearchParams();
-    if (range.from) query.set('from', range.from);
-    if (range.to) query.set('to', range.to);
+    if (span) query.set('days', String(span.days));
     const suffix = query.toString();
     return fetchApi(
       `/scripts/${encodeURIComponent(name)}/charts/capacity-history${suffix ? `?${suffix}` : ''}`
@@ -6171,13 +6194,12 @@ export const api = {
   getScriptCapacityChartByCodeHash: (
     codeHash: string,
     scriptKind?: 'lock' | 'type' | 'both',
-    range: CapacityChartRangeParams = {}
+    span?: { days: number }
   ): Promise<StackedAreaChartResponse> => {
     const query = new URLSearchParams();
     query.set('code_hash', codeHash);
     if (scriptKind && scriptKind !== 'both') query.set('script_kind', scriptKind);
-    if (range.from) query.set('from', range.from);
-    if (range.to) query.set('to', range.to);
+    if (span) query.set('days', String(span.days));
     return fetchApi(`/scripts/charts/capacity-history?${query}`);
   },
 

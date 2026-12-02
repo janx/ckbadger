@@ -2,7 +2,7 @@
 
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
-import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText, type Reading } from '@/components/ui/units';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
@@ -31,11 +31,21 @@ interface Props {
   readout?: PinnedReadout<string>;
   /** The lane timeline draws one evidence panel for lanes and strip alike. */
   hideEvidence?: boolean;
+  /**
+   * Whether a mark's box (client `top` to `bottom`) is under what the readout row covers (lane HF7:
+   * the lane timeline's row stands at the window's foot over its plot): such a mark is not read,
+   * so the row never covers the mark it names. Omitted, no mark is.
+   */
+  covered?: (top: number, bottom: number) => boolean;
+  /** A mark the keyboard focused (lane HF7: the lane timeline moves one under its row clear of it). */
+  onMarkFocus?: (mark: Element) => void;
 }
 
 /** Columns a mark can take on the strip; marks in the same column stack downward. */
 const COLUMNS = 200;
 const ROW_PX = 8;
+/** A mark's height (its 7 px ring): its foot under its row's top. */
+const MARK_PX = 7;
 /**
  * PB-02: a version dot is read from a hit area at least this tall over its row of dots (the dot
  * nearest the pointer answers), not from its own 6–7 px circle; on the lanes and on this strip.
@@ -58,9 +68,18 @@ function headerMs(timestampMs: number): number {
  * the size of where the name stands (U-09): a mark's accessible name and the reading, both words
  * with no width of their own to fit, at the row size, so a reader hears the hash the reading
  * shows (R9; the mark's name was tight).
+ *
+ * Board 17 (lane HF7): where the version's name and its family's print alike, the name is written
+ * once ("xUDT · version …"; it read "xUDT · xUDT · version …", and on mainnet every version's words
+ * are its family's, lane I6B). Alike is what is printed: the two names as given, both printed here
+ * as they are, so names that differ by a space or a letter's case are both written.
  */
 export function markName(mark: HardforkScriptDeployment, size: ShortSize): string {
-  return `${mark.versionName} · ${mark.familyName} · version ${shortenHash(mark.versionHash, size)}`;
+  const name =
+    mark.versionName === mark.familyName
+      ? mark.versionName
+      : `${mark.versionName} · ${mark.familyName}`;
+  return `${name} · version ${shortenHash(mark.versionHash, size)}`;
 }
 
 /**
@@ -97,6 +116,8 @@ export function ScriptDeploymentTimeline({
   label,
   readout: shared,
   hideEvidence = false,
+  covered,
+  onMarkFocus,
 }: Props) {
   const own = useDeploymentReadout();
   const readout = shared ?? own;
@@ -137,14 +158,21 @@ export function ScriptDeploymentTimeline({
   });
   const rows = Math.max(...placed.map((entry) => entry.row)) + 1;
   const stripHeight = Math.max(DOT_HIT_PX, rows * ROW_PX + 6);
-  /** The mark nearest a pointer over the strip's hit area (`el`): its column's x, its row's y. */
-  const nearest = (clientX: number, clientY: number, el: Element) => {
+  /**
+   * The mark nearest a pointer over the strip's hit area (`el`): its column's x, its row's y; of the
+   * marks the readout row does not cover (lane HF7), none where it covers them all.
+   */
+  const nearest = (clientX: number, clientY: number, el: Element): string | null => {
     const box = el.getBoundingClientRect();
     const px = clientX - box.left;
     const py = clientY - box.top;
+    const clear = placed.filter(
+      ({ row }) => !covered?.(box.top + row * ROW_PX, box.top + row * ROW_PX + MARK_PX)
+    );
+    if (clear.length === 0) return null;
     const at = ({ left: x, row }: (typeof placed)[number]) =>
       Math.hypot(x * box.width - px, row * ROW_PX + 3.5 - py);
-    return placed.reduce((best, entry) => (at(entry) < at(best) ? entry : best)).mark.versionHash;
+    return clear.reduce((best, entry) => (at(entry) < at(best) ? entry : best)).mark.versionHash;
   };
   const left = inset?.left ?? 0;
   const right = inset?.right ?? 0;
@@ -183,14 +211,16 @@ export function ScriptDeploymentTimeline({
             style={{ height: stripHeight }}
             onPointerMove={(event) => {
               const at = place.move(event);
-              readout.hover(nearest(at.clientX, at.clientY, event.currentTarget));
+              const mark = nearest(at.clientX, at.clientY, event.currentTarget);
+              if (mark !== null) readout.hover(mark);
             }}
             onPointerLeave={() => {
               if (readout.pinned !== null) readout.hover(null);
             }}
             onClick={(event) => {
               const at = place.click(event);
-              readout.toggle(nearest(at.clientX, at.clientY, event.currentTarget));
+              const mark = nearest(at.clientX, at.clientY, event.currentTarget);
+              if (mark !== null) readout.toggle(mark);
             }}
           />
           {placed.map(({ mark, left: x, row }) => {
@@ -207,6 +237,11 @@ export function ScriptDeploymentTimeline({
                   title={`${mark.versionName} · deployed ${formatUtc8Date(mark.timestampMs)}`}
                   aria-label={`${markName(mark, 'row')}, first code cell at block ${formatBlockNumber(mark.blockNumber)}, ${formatUtc8Date(mark.timestampMs)}`}
                   {...readout.bind(mark.versionHash)}
+                  onFocus={(event) => {
+                    // the binder's focus, then the lane timeline's (a mark under its row moved clear)
+                    readout.bind(mark.versionHash).onFocus();
+                    onMarkFocus?.(event.currentTarget);
+                  }}
                   className={`focus-visible:outline-jade block h-[7px] w-[7px] -translate-x-1/2 rounded-full border focus-visible:outline ${active ? 'bg-jade border-jade' : 'border-text-bright bg-base-bg hover:bg-jade'}`}
                 />
               </span>
@@ -215,10 +250,15 @@ export function ScriptDeploymentTimeline({
         </div>
       </div>
       {!hideEvidence && (
-        <DeploymentEvidence
-          selected={selected}
-          pinned={selected !== null && readout.isPinned(selected.versionHash)}
-        />
+        <>
+          <div className="mt-3">
+            <DeploymentReadout
+              selected={selected}
+              pinned={selected !== null && readout.isPinned(selected.versionHash)}
+            />
+          </div>
+          <DeploymentEvidence selected={selected} />
+        </>
       )}
     </div>
   );
@@ -258,34 +298,54 @@ export function deploymentReading(
 }
 
 /**
- * One deployment's evidence under the timeline: its readout line (name and day, "tapped" when
- * pinned, R6), then what the mark means, header time, epoch, version and links. A `type` dot reads
- * its binding to a Type ID (polish lane H3): the code cell that transaction created under the Type
- * ID, its block, its time and the Type ID; any other dot the version's first code cell.
+ * The deployment dots' readout line (R6): a dot's name and day, "tapped" when pinned, else the idle
+ * line that says what a dot reads; the row's own "tap or hover" is the section's one hint (R14).
+ * Lane HF7 (board 15, ask 5): it stands apart from the evidence under it, so the lane timeline can
+ * stand it at the window's foot over its plot; given `measure` (every reading a dot of the figure
+ * shows) the row measures the tallest of them, the room the timeline keeps covered there. Its own
+ * room in the flow is its idle line's (lane C6's second fix round, L2: main's way).
  */
-export function DeploymentEvidence({
+export function DeploymentReadout({
   selected,
   binding = null,
   pinned,
+  measure,
 }: {
   selected: HardforkScriptDeployment | null;
   binding?: HardforkTypeIdBinding | null;
   pinned: boolean;
+  measure?: readonly Reading[];
+}) {
+  return (
+    <ReadoutRow
+      label="Script version readout"
+      pinned={pinned}
+      idle="a dot reads its script version, its code cell and its block (keyboard: focus it)"
+      measure={measure}
+    >
+      {/* a reading of facts, each whole with the dot that closes it (lane C6's fix round) */}
+      {selected ? unitText(deploymentReading(selected, binding)) : null}
+    </ReadoutRow>
+  );
+}
+
+/**
+ * One deployment's evidence under the timeline's readout line: what the mark means, header time,
+ * epoch, version and links. A `type` dot reads its binding to a Type ID (polish lane H3): the code
+ * cell that transaction created under the Type ID, its block, its time and the Type ID; any other
+ * dot the version's first code cell. The readout line itself stands apart ({@link
+ * DeploymentReadout}, lane HF7), before this in the document, as it was its first child.
+ */
+export function DeploymentEvidence({
+  selected,
+  binding = null,
+}: {
+  selected: HardforkScriptDeployment | null;
+  binding?: HardforkTypeIdBinding | null;
 }) {
   const event = selected ? deploymentEvent(selected, binding) : null;
   return (
-    <aside aria-label="Selected script deployment evidence" className="text-small mt-3 min-w-0">
-      {/* The row's own "tap or hover" is the section's one hint (R14); the idle line says what a
-          dot reads. */}
-      <ReadoutRow
-        label="Script version readout"
-        pinned={pinned}
-        idle="a dot reads its script version, its code cell and its block (keyboard: focus it)"
-        // no reading's room kept (lane C6's second fix round, L2): main's way
-      >
-        {/* a reading of facts, each whole with the dot that closes it (lane C6's fix round) */}
-        {selected ? unitText(deploymentReading(selected, binding)) : null}
-      </ReadoutRow>
+    <aside aria-label="Selected script deployment evidence" className="text-small min-w-0">
       {selected && event && (
         <>
           <p className="text-text max-w-measure mt-2 leading-relaxed">

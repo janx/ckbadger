@@ -348,8 +348,15 @@ fn resolve_request_output_ars(
     let mut matched = vec![None; outputs.len()];
 
     for (input_index, input) in resolved_inputs.iter().enumerate() {
-        if !matches!(input.dao_state, Some(DaoCellState::Deposit)) {
-            continue;
+        match input.dao_state {
+            Some(DaoCellState::Deposit) => {}
+            // A withdrawing cell is paired by its completion, a cell with no
+            // DAO state has no request, and a cell in no DAO lifecycle
+            // (`DaoPhase::Unspendable`) cannot be spent (the DAO owner
+            // refuses one, naming it).
+            None
+            | Some(DaoCellState::WithdrawRequest { .. })
+            | Some(DaoCellState::Unspendable { .. }) => continue,
         }
 
         // RFC 0023 positional rule: deposit at input[i] → withdraw-request at output[i]

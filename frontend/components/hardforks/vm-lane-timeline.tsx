@@ -1,13 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePointerPlace, type PointerPlace } from '@/hooks/usePointerPlace';
 import { Pager } from '@/components/ui/pager';
 import {
   DOT_HIT_PX,
   DeploymentEvidence,
+  DeploymentReadout,
   ScriptDeploymentTimeline,
+  deploymentReading,
   markName,
   typeIdWhose,
   useDeploymentReadout,
@@ -17,7 +26,8 @@ import { color, inkOnFill } from '@/lib/palette';
 import { useTheme } from '@/hooks/useTheme';
 import { formatExactDecimal } from '@/lib/exact-integer';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { readingsByShape, unitNode, type Reading } from '@/components/ui/units';
+import { STATUS_LINE_HEIGHT_PX } from '@/lib/status-line-fit';
 import { formatUtc8Date } from '@/lib/utils';
 import type {
   HardforkHashTypeLaneF2,
@@ -119,6 +129,110 @@ const PLOT_TITLE = 'which VM runs a script, over time';
 /** A lane's dot (r 3, the well's fill in a bright ring) and its not-yet-valid dash (2 on, 4 off). */
 const DOT = { r: 3, fill: 'var(--c-base-bg)', stroke: 'var(--c-text-bright)' } as const;
 const NOT_YET = { stroke: 'var(--c-text-ghost)', dash: '2 4' } as const;
+/** A dot's ring's edge from its centre, over and under it: its radius and half its 1 px ring. */
+const DOT_FOOT = DOT.r + 0.5;
+
+/**
+ * Lane HF7 (board 15, ask 5, the owner: "建议做"; the proposal pictures of lane E6's fix round): since
+ * the lanes stack their dots the plot is 192 px taller (320 on a phone), and the row that names a
+ * pointed dot fell under the first screen. While any part of the plot is in the window, the row
+ * stands at the window's foot: sticky in the plot's span (from the svg's top to the row), its foot
+ * over the 26 px status line, the phone's safe area and 8 px of room under its words
+ * (`--readout-foot`), lifted by `--readout-lift` ({@link readoutLift}); once the plot has scrolled
+ * out above or below, it rests in its place, 12 px under the plot, the same element in the same
+ * place in the document (the reading order and the keyboard's are main's). At the foot it covers,
+ * on the ground there (`sky-bottom`, the sky's foot behind it), the room of its tallest reading: its
+ * words from that room's top and, under them, the same ground down past the status line (its
+ * `::after`), so a reading never grows over the dot it names; what it covers is never read
+ * (`covered`) and a focused dot under it is moved clear (`keepClear`). In its place the plot's span
+ * clips that ground away (`overflow-y: clip`), so the flow is main's: the row as tall as what it
+ * reads, nothing moved when it sticks or rests.
+ *
+ * Fix round (READ-HF7 H1b): all of that but the margin holds only where the browser clips
+ * (`@supports (overflow: clip)`). One that does not (Safari before 16) left the span unclipped,
+ * and the ground under the row in its place covered what stands under it: the evidence, today's
+ * use, the caption, the cards. There the row is main's, in its place under the plot.
+ */
+const READOUT_FRAME = [
+  'mt-3',
+  'supports-[overflow:clip]:sticky supports-[overflow:clip]:z-30',
+  'supports-[overflow:clip]:bg-[var(--c-sky-bottom)]',
+  'supports-[overflow:clip]:bottom-[calc(var(--readout-foot)+var(--readout-lift,0px))]',
+  'supports-[overflow:clip]:after:absolute supports-[overflow:clip]:after:inset-x-0',
+  'supports-[overflow:clip]:after:top-full supports-[overflow:clip]:after:h-screen',
+  "supports-[overflow:clip]:after:bg-[var(--c-sky-bottom)] supports-[overflow:clip]:after:content-['']",
+].join(' ');
+/** The room under the row's words at the window's foot, px (the proposal's). */
+const FOOT_ROOM_PX = 8;
+const READOUT_FOOT = `calc(${STATUS_LINE_HEIGHT_PX}px + env(safe-area-inset-bottom, 0px) + ${FOOT_ROOM_PX}px)`;
+/** How far a focused dot under the row is moved over its top. */
+const CLEAR_PX = 4;
+
+/**
+ * How much the row is lifted at the window's foot (lane HF7): the room of its tallest reading less
+ * what it reads now, so its words stand at that room's top whatever it reads. A reading taller than
+ * that room is one the row does not measure: refused, with both heights.
+ */
+export function readoutLift(wordsPx: number, roomPx: number): number {
+  if (roomPx < wordsPx)
+    throw new Error(
+      `the script version readout reads ${wordsPx} px of words in a room measured at ${roomPx} px: it shows a reading it does not measure`
+    );
+  return roomPx - wordsPx;
+}
+
+/** Keep `--readout-lift` on the row's frame, before paint, whenever its words or its room resize. */
+function useReadoutLift(frame: RefObject<HTMLDivElement | null>): void {
+  useLayoutEffect(() => {
+    // Fix round (READ-HF7 H2): the frame, its row's words and its measured room are drawn whatever
+    // the data (this timeline's frame; ReadoutRow's words, and its layer for the `measure` this
+    // timeline always gives), so only a change of the code could leave one out: a test holds that
+    // structure (hardforks-readout-in-sight), and nothing here refuses at render time
+    const el = frame.current;
+    const words = el?.querySelector('[data-readout-words]');
+    const room = el?.querySelector('[data-readout-measure]');
+    if (!el || !words || !room) return undefined;
+    const lift = () =>
+      el.style.setProperty(
+        '--readout-lift',
+        `${readoutLift(words.getBoundingClientRect().height, room.getBoundingClientRect().height)}px`
+      );
+    // The first lift comes from the observer's first report (it reports every element it is given,
+    // before the frame's first paint), never from this effect: a reading taller than the measured
+    // room, which a future name could make (READ-HF7 H10), is then refused in the observer's
+    // callback, an error the page outlives (the lift left as it was), not a throw in React's commit
+    // that took the whole page to its error boundary.
+    const observer = new ResizeObserver(lift);
+    observer.observe(words);
+    observer.observe(room);
+    return () => observer.disconnect();
+  }, [frame]);
+}
+
+/**
+ * Every reading a dot of the figure shows (lane HF7), one of each shape (`readingsByShape`: two
+ * readings of one shape break alike): a lane dot's, with its binding on `type`, and a strip dot's.
+ * The row measures the tallest of them.
+ */
+function readoutReadings(
+  deployments: readonly HardforkScriptDeployment[],
+  editions: readonly [EditionMark, EditionMark],
+  genesisMs: number
+): Reading[] {
+  const { marks } = laneMarks(deployments, {
+    type: genesisMs,
+    data1: dayStartMs(editions[0].activationDate),
+    data2: dayStartMs(editions[1].activationDate),
+    data: genesisMs,
+  });
+  return readingsByShape([
+    ...LANE_ORDER.flatMap((lane) =>
+      marks[lane].map((mark) => deploymentReading(mark.deployment, mark.binding))
+    ),
+    ...deployments.filter(onNoLane).map((deployment) => deploymentReading(deployment, null)),
+  ]);
+}
+
 /*
  * The figure's words stand in tight lines of their roles (lib/chart-type.ts), so its bands and
  * baselines follow from the roles (readability plan 2026-11-18, lane F3).
@@ -327,6 +441,39 @@ export function VmLaneTimeline({
   const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // One readout for lane dots and strip dots (R6): hover names a version, a tap pins it.
   const readout = useDeploymentReadout();
+  // Lane HF7: the row's frame at the window's foot, the room it measures, its lift
+  const frameRef = useRef<HTMLDivElement>(null);
+  const spanRef = useRef<HTMLDivElement>(null);
+  useReadoutLift(frameRef);
+  const measure = useMemo(
+    () => readoutReadings(deployments, editions, genesisMs),
+    [deployments, editions, genesisMs]
+  );
+  /**
+   * Whether a mark's box (client `top` to `bottom`) is under what the row covers (lane HF7): its
+   * frame, and under it the ground the plot's span does not clip, from the frame's top to the
+   * span's foot (at the window's foot the window's foot and past it; in its place the frame alone).
+   */
+  const covered = (top: number, bottom: number) => {
+    const frame = frameRef.current;
+    const span = spanRef.current;
+    return (
+      frame !== null &&
+      span !== null &&
+      bottom > frame.getBoundingClientRect().top &&
+      top < span.getBoundingClientRect().bottom
+    );
+  };
+  /** A mark the keyboard focused under the row: the window moves it clear of the row (lane HF7). */
+  const keepClear = (mark: Element) => {
+    const frame = frameRef.current;
+    const box = mark.getBoundingClientRect();
+    if (frame === null || !covered(box.top, box.bottom)) return;
+    window.scrollBy({
+      top: box.bottom - frame.getBoundingClientRect().top + CLEAR_PX,
+      behavior: 'instant',
+    });
+  };
   const { resolved: theme } = useTheme();
   /** A word on a VM's bar: the one ink its fill calls for in this theme (DY-03, inkOnFill). */
   const onBar = (vm: keyof typeof VM_OPACITY) =>
@@ -493,325 +640,355 @@ export function VmLaneTimeline({
   return (
     <div ref={ref} className="min-w-0">
       <LanesKey />
-      {drawable && (
-        <svg
-          role="img"
-          aria-label="Which VM each hash type runs, from genesis to now: the two editions, each hash type's VM, and live references per hash type"
-          width={width}
-          height={height}
-          viewBox={`0 0 ${width} ${height}`}
-          className="block"
-        >
-          {years.map((year) => {
-            const at = yearX(year);
-            return (
-              <g key={year}>
-                {ruleSpans(top - 8).map(([y1, y2]) => (
-                  <line key={y1} x1={at} x2={at} y1={y1} y2={y2} stroke="var(--c-tile)" />
-                ))}
-                <text
-                  data-year
-                  x={at + 3}
-                  y={yearY}
-                  fontSize={SVG_TEXT.label}
-                  fill="var(--c-text-dim)"
-                >
-                  {year}
-                </text>
-              </g>
-            );
-          })}
-          <text
-            data-role="chart-name"
-            x="0"
-            y={PLOT_NAME_Y}
-            fontSize={SVG_TEXT.label}
-            fill="var(--c-text-dim)"
+      {/* Lane HF7: the plot's span, from the svg's top to the readout row it stands the row over */}
+      <div ref={spanRef} data-plot-span="" className="min-w-0 overflow-y-clip">
+        {drawable && (
+          <svg
+            role="img"
+            aria-label="Which VM each hash type runs, from genesis to now: the two editions, each hash type's VM, and live references per hash type"
+            width={width}
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            className="block"
           >
-            {nameOneLine
-              ? nameLines[0]
-              : nameLines.map((line, i) => (
-                  <tspan key={line} x={i ? '0' : undefined} dy={i ? PLOT_NAME_LINE : undefined}>
-                    {line}
-                  </tspan>
-                ))}
-          </text>
-          <text x={left} y={band + NAME_Y} fontSize={SVG_TEXT.title} fill="var(--c-text-bright)">
-            genesis
-          </text>
-          <text x={left} y={band + SUB_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
-            {genesisDate}
-          </text>
-          {editionLabels.map(({ edition, at, sub, turn, row }) => {
-            return (
-              <g key={edition.shortName}>
-                {ruleSpans(band + 10).map(([y1, y2]) => (
-                  <line
-                    key={y1}
-                    data-edition={edition.shortName}
-                    x1={at}
-                    x2={at}
-                    y1={y1}
-                    y2={y2}
-                    stroke="var(--c-text-bright)"
-                    strokeWidth="1.2"
-                  />
-                ))}
-                <text
-                  x={turn ? at - 6 : at + 6}
-                  y={band + NAME_Y + row * BLOCK_ROW}
-                  textAnchor={turn ? 'end' : 'start'}
-                  fontSize={SVG_TEXT.title}
-                  fill="var(--c-text-bright)"
-                >
-                  {edition.shortName}
-                </text>
-                <text
-                  x={turn ? at - 6 : at + 6}
-                  y={band + SUB_Y + row * BLOCK_ROW}
-                  textAnchor={turn ? 'end' : 'start'}
-                  fontSize={SVG_TEXT.note}
-                  fill="var(--c-text-dim)"
-                >
-                  {sub}
-                </text>
-              </g>
-            );
-          })}
-          {/* On a phone each lane's header carries its own count. */}
-          {!narrow && (
+            {years.map((year) => {
+              const at = yearX(year);
+              return (
+                <g key={year}>
+                  {ruleSpans(top - 8).map(([y1, y2]) => (
+                    <line key={y1} x1={at} x2={at} y1={y1} y2={y2} stroke="var(--c-tile)" />
+                  ))}
+                  <text
+                    data-year
+                    x={at + 3}
+                    y={yearY}
+                    fontSize={SVG_TEXT.label}
+                    fill="var(--c-text-dim)"
+                  >
+                    {year}
+                  </text>
+                </g>
+              );
+            })}
             <text
-              x={width}
-              y={top - LIVE_HEAD.over - descentPx(SVG_TEXT.note)}
-              textAnchor="end"
-              fontSize={SVG_TEXT.note}
+              data-role="chart-name"
+              x="0"
+              y={PLOT_NAME_Y}
+              fontSize={SVG_TEXT.label}
               fill="var(--c-text-dim)"
             >
-              live references
+              {nameOneLine
+                ? nameLines[0]
+                : nameLines.map((line, i) => (
+                    <tspan key={line} x={i ? '0' : undefined} dy={i ? PLOT_NAME_LINE : undefined}>
+                      {line}
+                    </tspan>
+                  ))}
             </text>
-          )}
-          {LANE_ORDER.map((hashType, i) => {
-            const y = laneTop[hashType];
-            const lane = lanes[i];
-            const pinnedFrom = hashType === 'data1' ? t1 : hashType === 'data2' ? t2 : null;
-            const pinnedBy = hashType === 'data1' ? vm1.shortName : vm2.shortName;
-            const editionOf = pinnedFrom === null ? null : pinnedBy;
-            // data2's note sits between the editions, clear of the Mirana line.
-            const noteFrom = hashType === 'data2' ? t1 : genesisMs;
-            const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
-            const versions = `${lane.knownVersions.toLocaleString('en-US')} known ${countNoun(lane.knownVersions, 'version')}`;
-            const dots = marks[hashType];
-            const rows = rowsOf[hashType];
-            return (
-              <g key={hashType} data-lane={hashType}>
-                {narrow ? (
-                  <>
-                    <text
-                      x="0"
-                      y={y + HEADER_Y}
-                      fontSize={SVG_TEXT.label}
-                      fill="var(--c-text-bright)"
-                      stroke="var(--c-base-bg)"
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {LANE_TEXT[hashType]}
-                    </text>
-                    <text
-                      x="0"
-                      y={y + HEADER2_Y}
-                      fontSize={SVG_TEXT.note}
-                      fill="var(--c-text-dim)"
-                      stroke="var(--c-base-bg)"
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {`hash_type ${hashType}`}
-                    </text>
-                    <g data-lane-count={hashType}>
-                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
+            <text x={left} y={band + NAME_Y} fontSize={SVG_TEXT.title} fill="var(--c-text-bright)">
+              genesis
+            </text>
+            <text x={left} y={band + SUB_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
+              {genesisDate}
+            </text>
+            {editionLabels.map(({ edition, at, sub, turn, row }) => {
+              return (
+                <g key={edition.shortName}>
+                  {ruleSpans(band + 10).map(([y1, y2]) => (
+                    <line
+                      key={y1}
+                      data-edition={edition.shortName}
+                      x1={at}
+                      x2={at}
+                      y1={y1}
+                      y2={y2}
+                      stroke="var(--c-text-bright)"
+                      strokeWidth="1.2"
+                    />
+                  ))}
+                  <text
+                    x={turn ? at - 6 : at + 6}
+                    y={band + NAME_Y + row * BLOCK_ROW}
+                    textAnchor={turn ? 'end' : 'start'}
+                    fontSize={SVG_TEXT.title}
+                    fill="var(--c-text-bright)"
+                  >
+                    {edition.shortName}
+                  </text>
+                  <text
+                    x={turn ? at - 6 : at + 6}
+                    y={band + SUB_Y + row * BLOCK_ROW}
+                    textAnchor={turn ? 'end' : 'start'}
+                    fontSize={SVG_TEXT.note}
+                    fill="var(--c-text-dim)"
+                  >
+                    {sub}
+                  </text>
+                </g>
+              );
+            })}
+            {/* On a phone each lane's header carries its own count. */}
+            {!narrow && (
+              <text
+                x={width}
+                y={top - LIVE_HEAD.over - descentPx(SVG_TEXT.note)}
+                textAnchor="end"
+                fontSize={SVG_TEXT.note}
+                fill="var(--c-text-dim)"
+              >
+                live references
+              </text>
+            )}
+            {LANE_ORDER.map((hashType, i) => {
+              const y = laneTop[hashType];
+              const lane = lanes[i];
+              const pinnedFrom = hashType === 'data1' ? t1 : hashType === 'data2' ? t2 : null;
+              const pinnedBy = hashType === 'data1' ? vm1.shortName : vm2.shortName;
+              const editionOf = pinnedFrom === null ? null : pinnedBy;
+              // data2's note sits between the editions, clear of the Mirana line.
+              const noteFrom = hashType === 'data2' ? t1 : genesisMs;
+              const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
+              const versions = `${lane.knownVersions.toLocaleString('en-US')} known ${countNoun(lane.knownVersions, 'version')}`;
+              const dots = marks[hashType];
+              const rows = rowsOf[hashType];
+              return (
+                <g key={hashType} data-lane={hashType}>
+                  {narrow ? (
+                    <>
                       <text
-                        x={width}
-                        y={y + HEADER2_Y}
-                        textAnchor="end"
-                        fontSize={SVG_TEXT.note}
-                        fill="var(--c-text)"
+                        x="0"
+                        y={y + HEADER_Y}
+                        fontSize={SVG_TEXT.label}
+                        fill="var(--c-text-bright)"
                         stroke="var(--c-base-bg)"
                         strokeWidth="3"
                         paintOrder="stroke"
                       >
-                        {`${live} · ${
-                          lane.knownVersions === 0
-                            ? EMPTY_LANE[hashType]
-                            : formatCount(lane.knownVersions, 'version')
-                        }`}
+                        {LANE_TEXT[hashType]}
                       </text>
-                    </g>
-                  </>
-                ) : (
-                  <>
-                    <text x="0" y={y + HEAD_Y} fontSize={SVG_TEXT.head} fill="var(--c-text-bright)">
-                      {LANE_TEXT[hashType]}
-                    </text>
-                    <text x="0" y={y + NOTE_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
-                      {`hash_type ${hashType}`}
-                    </text>
-                    <g data-lane-count={hashType}>
-                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
                       <text
-                        x={width}
+                        x="0"
+                        y={y + HEADER2_Y}
+                        fontSize={SVG_TEXT.note}
+                        fill="var(--c-text-dim)"
+                        stroke="var(--c-base-bg)"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                      >
+                        {`hash_type ${hashType}`}
+                      </text>
+                      <g data-lane-count={hashType}>
+                        <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
+                        <text
+                          x={width}
+                          y={y + HEADER2_Y}
+                          textAnchor="end"
+                          fontSize={SVG_TEXT.note}
+                          fill="var(--c-text)"
+                          stroke="var(--c-base-bg)"
+                          strokeWidth="3"
+                          paintOrder="stroke"
+                        >
+                          {`${live} · ${
+                            lane.knownVersions === 0
+                              ? EMPTY_LANE[hashType]
+                              : formatCount(lane.knownVersions, 'version')
+                          }`}
+                        </text>
+                      </g>
+                    </>
+                  ) : (
+                    <>
+                      <text
+                        x="0"
                         y={y + HEAD_Y}
-                        textAnchor="end"
                         fontSize={SVG_TEXT.head}
                         fill="var(--c-text-bright)"
                       >
-                        {live}
+                        {LANE_TEXT[hashType]}
                       </text>
+                      <text x="0" y={y + NOTE_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
+                        {`hash_type ${hashType}`}
+                      </text>
+                      <g data-lane-count={hashType}>
+                        <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
+                        <text
+                          x={width}
+                          y={y + HEAD_Y}
+                          textAnchor="end"
+                          fontSize={SVG_TEXT.head}
+                          fill="var(--c-text-bright)"
+                        >
+                          {live}
+                        </text>
+                        <text
+                          x={width}
+                          y={y + NOTE_Y}
+                          textAnchor="end"
+                          fontSize={SVG_TEXT.note}
+                          fill="var(--c-text-dim)"
+                        >
+                          {versions}
+                        </text>
+                      </g>
+                    </>
+                  )}
+                  {pinnedFrom !== null && (
+                    <>
+                      <line
+                        x1={x(genesisMs)}
+                        x2={x(pinnedFrom)}
+                        y1={y + bar.y + bar.h / 2}
+                        y2={y + bar.y + bar.h / 2}
+                        stroke={NOT_YET.stroke}
+                        strokeDasharray={NOT_YET.dash}
+                      />
+                      {!narrow && (
+                        <text
+                          x={(x(noteFrom) + x(pinnedFrom)) / 2}
+                          y={y + bar.y + bar.h / 2 + 4 + lineAscentPx(SVG_TEXT.tick)}
+                          textAnchor="middle"
+                          fontSize={SVG_TEXT.tick}
+                          fill="var(--c-text-dim)"
+                        >
+                          not valid before {pinnedBy}
+                        </text>
+                      )}
+                    </>
+                  )}
+                  {segments[hashType].map(([from, to, vm]) => (
+                    <g key={vm}>
+                      <rect
+                        x={x(from) + 1}
+                        y={y + bar.y}
+                        width={Math.max(0, x(to) - x(from) - 2)}
+                        height={bar.h}
+                        fill={DATA_COLOR}
+                        fillOpacity={VM_OPACITY[vm]}
+                      />
                       <text
-                        x={width}
-                        y={y + NOTE_Y}
-                        textAnchor="end"
+                        x={x(from) + 6}
+                        y={y + bar.y + barLabelY}
                         fontSize={SVG_TEXT.note}
-                        fill="var(--c-text-dim)"
+                        fill={onBar(vm)}
                       >
-                        {versions}
+                        {vm}
                       </text>
                     </g>
-                  </>
-                )}
-                {pinnedFrom !== null && (
-                  <>
-                    <line
-                      x1={x(genesisMs)}
-                      x2={x(pinnedFrom)}
-                      y1={y + bar.y + bar.h / 2}
-                      y2={y + bar.y + bar.h / 2}
-                      stroke={NOT_YET.stroke}
-                      strokeDasharray={NOT_YET.dash}
-                    />
-                    {!narrow && (
-                      <text
-                        x={(x(noteFrom) + x(pinnedFrom)) / 2}
-                        y={y + bar.y + bar.h / 2 + 4 + lineAscentPx(SVG_TEXT.tick)}
-                        textAnchor="middle"
-                        fontSize={SVG_TEXT.tick}
-                        fill="var(--c-text-dim)"
-                      >
-                        not valid before {pinnedBy}
-                      </text>
-                    )}
-                  </>
-                )}
-                {segments[hashType].map(([from, to, vm]) => (
-                  <g key={vm}>
-                    <rect
-                      x={x(from) + 1}
-                      y={y + bar.y}
-                      width={Math.max(0, x(to) - x(from) - 2)}
-                      height={bar.h}
-                      fill={DATA_COLOR}
-                      fillOpacity={VM_OPACITY[vm]}
-                    />
+                  ))}
+                  {/* On a phone the empty lane says so on its header line (PB-02). It stands on
+                    the lane's first bar, in the ink that bar's fill calls for. */}
+                  {lane.knownVersions === 0 && !narrow && (
                     <text
-                      x={x(from) + 6}
+                      x={x(segments[hashType][0][0]) + 40}
                       y={y + bar.y + barLabelY}
                       fontSize={SVG_TEXT.note}
-                      fill={onBar(vm)}
+                      fill={onBar(segments[hashType][0][2])}
                     >
-                      {vm}
+                      {EMPTY_LANE[hashType]}
                     </text>
-                  </g>
-                ))}
-                {/* On a phone the empty lane says so on its header line (PB-02). It stands on
-                    the lane's first bar, in the ink that bar's fill calls for. */}
-                {lane.knownVersions === 0 && !narrow && (
-                  <text
-                    x={x(segments[hashType][0][0]) + 40}
-                    y={y + bar.y + barLabelY}
-                    fontSize={SVG_TEXT.note}
-                    fill={onBar(segments[hashType][0][2])}
-                  >
-                    {EMPTY_LANE[hashType]}
-                  </text>
-                )}
-                {dots.map((mark, k) => {
-                  // a version's dots light together, on every lane (as before)
-                  const active = mark.deployment.versionHash === selected?.deployment.versionHash;
-                  return (
-                    <g
-                      key={mark.key}
-                      {...readout.bind(mark.key)}
-                      data-lane-dot={hashType}
-                      aria-label={laneMarkLabel(mark)}
-                      className="cursor-pointer"
-                    >
-                      <title>{laneMarkTitle(mark)}</title>
-                      <circle
-                        cx={x(mark.atMs)}
-                        cy={y + dotY(rows[k])}
-                        r={DOT.r}
-                        fill={active ? DATA_COLOR : DOT.fill}
-                        stroke={active ? DATA_COLOR : DOT.stroke}
-                        strokeWidth="1"
-                      />
-                    </g>
-                  );
-                })}
-                {/* Lane E6: no dot stands within DOT_GAP of another, so none covers a lit dot;
+                  )}
+                  {dots.map((mark, k) => {
+                    // a version's dots light together, on every lane (as before)
+                    const active = mark.deployment.versionHash === selected?.deployment.versionHash;
+                    return (
+                      <g
+                        key={mark.key}
+                        {...readout.bind(mark.key)}
+                        onFocus={(event) => {
+                          // the binder's focus, then the row's: a dot under it is moved clear
+                          readout.bind(mark.key).onFocus();
+                          keepClear(event.currentTarget);
+                        }}
+                        data-lane-dot={hashType}
+                        aria-label={laneMarkLabel(mark)}
+                        className="cursor-pointer"
+                      >
+                        <title>{laneMarkTitle(mark)}</title>
+                        <circle
+                          cx={x(mark.atMs)}
+                          cy={y + dotY(rows[k])}
+                          r={DOT.r}
+                          fill={active ? DATA_COLOR : DOT.fill}
+                          stroke={active ? DATA_COLOR : DOT.stroke}
+                          strokeWidth="1"
+                        />
+                      </g>
+                    );
+                  })}
+                  {/* Lane E6: no dot stands within DOT_GAP of another, so none covers a lit dot;
                     the copy of the read version's dots drawn over their neighbours (polish lane
                     H3, for two crowded rows) is gone. */}
-                {dots.length > 0 && (
-                  <DotHitArea
-                    lane={hashType}
-                    x={left}
-                    y={y + dotY(0) - (DOT_HIT_PX - DOT_ROW) / 2}
-                    width={w - left - right}
-                    height={dotY(rowCount(hashType) - 1) - dotY(0) + DOT_HIT_PX - DOT_ROW}
-                    dots={dots.map((mark, k) => ({
-                      key: mark.key,
-                      cx: x(mark.atMs),
-                      cy: y + dotY(rows[k]),
-                    }))}
-                    readout={readout}
-                  />
-                )}
-              </g>
-            );
-          })}
-          <text
-            x={width}
-            y={nowY}
-            textAnchor="end"
-            fontSize={SVG_TEXT.label}
-            fill="var(--c-text-bright)"
-          >
-            now · epoch {formatExactDecimal(String(tipEpoch), 'tip epoch')}
-          </text>
-        </svg>
-      )}
-      {unplaced.length > 0 && (
-        <Unplaced
-          deployments={unplaced}
-          domain={[genesisMs, tipMs]}
-          inset={{ left, right }}
-          readout={readout}
-        />
-      )}
-      {DATA_LANES.map(
-        (lane) =>
-          early[lane].length > 0 && (
-            <BeforeItsHashType
-              key={lane}
-              lane={lane}
-              edition={lane === 'data1' ? vm1.shortName : vm2.shortName}
-              deployments={early[lane]}
-            />
-          )
-      )}
+                  {dots.length > 0 && (
+                    <DotHitArea
+                      lane={hashType}
+                      x={left}
+                      y={y + dotY(0) - (DOT_HIT_PX - DOT_ROW) / 2}
+                      width={w - left - right}
+                      height={dotY(rowCount(hashType) - 1) - dotY(0) + DOT_HIT_PX - DOT_ROW}
+                      dots={dots.map((mark, k) => ({
+                        key: mark.key,
+                        cx: x(mark.atMs),
+                        cy: y + dotY(rows[k]),
+                      }))}
+                      readout={readout}
+                      covered={covered}
+                    />
+                  )}
+                </g>
+              );
+            })}
+            <text
+              x={width}
+              y={nowY}
+              textAnchor="end"
+              fontSize={SVG_TEXT.label}
+              fill="var(--c-text-bright)"
+            >
+              now · epoch {formatExactDecimal(String(tipEpoch), 'tip epoch')}
+            </text>
+          </svg>
+        )}
+        {unplaced.length > 0 && (
+          <Unplaced
+            deployments={unplaced}
+            domain={[genesisMs, tipMs]}
+            inset={{ left, right }}
+            readout={readout}
+            covered={covered}
+            onMarkFocus={keepClear}
+          />
+        )}
+        {DATA_LANES.map(
+          (lane) =>
+            early[lane].length > 0 && (
+              <BeforeItsHashType
+                key={lane}
+                lane={lane}
+                edition={lane === 'data1' ? vm1.shortName : vm2.shortName}
+                deployments={early[lane]}
+              />
+            )
+        )}
+        <div
+          ref={frameRef}
+          data-readout-at-foot=""
+          className={READOUT_FRAME}
+          style={{ '--readout-foot': READOUT_FOOT } as CSSProperties}
+        >
+          <DeploymentReadout
+            selected={selected?.deployment ?? null}
+            binding={selected?.binding ?? null}
+            pinned={
+              selected !== null && readout.active !== null && readout.isPinned(readout.active)
+            }
+            measure={measure}
+          />
+        </div>
+      </div>
       <DeploymentEvidence
         selected={selected?.deployment ?? null}
         binding={selected?.binding ?? null}
-        pinned={selected !== null && readout.active !== null && readout.isPinned(readout.active)}
       />
     </div>
   );
@@ -919,11 +1096,15 @@ function Unplaced({
   domain,
   inset,
   readout,
+  covered,
+  onMarkFocus,
 }: {
   deployments: HardforkScriptDeployment[];
   domain: readonly [number, number];
   inset: { left: number; right: number };
   readout: ReturnType<typeof useDeploymentReadout>;
+  covered: (top: number, bottom: number) => boolean;
+  onMarkFocus: (mark: Element) => void;
 }) {
   const [open, setOpen] = useState(false);
   const n = deployments.length;
@@ -943,6 +1124,8 @@ function Unplaced({
             label={`no lane · ${n.toLocaleString('en-US')}`}
             readout={readout}
             hideEvidence
+            covered={covered}
+            onMarkFocus={onMarkFocus}
           />
         </div>
       ) : (
@@ -985,7 +1168,9 @@ function BeforeItsHashType({
  * PB-02: a lane's version dots are read from one transparent band over their rows, DOT_HIT_PX
  * tall over two rows and a row taller for each row more (lane E6: as many rows as the lane
  * stacks): the dot nearest the pointer answers a hover or a tap. The dots keep their own focus,
- * Enter and Space for the keyboard.
+ * Enter and Space for the keyboard. Lane HF7: a dot the readout row covers (it stands at the
+ * window's foot over the plot) is not read, so the row never covers the dot it names; where it
+ * covers them all, a pointer reads none.
  */
 function DotHitArea({
   lane,
@@ -995,6 +1180,7 @@ function DotHitArea({
   height,
   dots,
   readout,
+  covered,
 }: {
   lane: string;
   x: number;
@@ -1003,15 +1189,20 @@ function DotHitArea({
   height: number;
   dots: readonly { key: string; cx: number; cy: number }[];
   readout: ReturnType<typeof useDeploymentReadout>;
+  covered: (top: number, bottom: number) => boolean;
 }) {
   // where a move and a click read the dot under the pointer: a click the move's place (lane E6b)
   const place = usePointerPlace();
-  /** The dot nearest a pointer place over the band (`el`). */
-  const nearest = ({ clientX, clientY }: PointerPlace, el: Element) => {
+  /** The dot nearest a pointer place over the band (`el`), of those the row does not cover. */
+  const nearest = ({ clientX, clientY }: PointerPlace, el: Element): string | null => {
     const svg = el.closest('svg')!.getBoundingClientRect();
     const px = clientX - svg.left;
     const py = clientY - svg.top;
-    return dots.reduce((best, dot) =>
+    const clear = dots.filter(
+      (dot) => !covered(svg.top + dot.cy - DOT_FOOT, svg.top + dot.cy + DOT_FOOT)
+    );
+    if (clear.length === 0) return null;
+    return clear.reduce((best, dot) =>
       Math.hypot(dot.cx - px, dot.cy - py) < Math.hypot(best.cx - px, best.cy - py) ? dot : best
     ).key;
   };
@@ -1024,12 +1215,18 @@ function DotHitArea({
       height={height}
       fill="transparent"
       className="cursor-pointer"
-      onPointerMove={(event) => readout.hover(nearest(place.move(event), event.currentTarget))}
+      onPointerMove={(event) => {
+        const dot = nearest(place.move(event), event.currentTarget);
+        if (dot !== null) readout.hover(dot);
+      }}
       onPointerLeave={() => {
         // the readout is sticky: a hover outlasts the pointer unless a pin is waiting
         if (readout.pinned !== null) readout.hover(null);
       }}
-      onClick={(event) => readout.toggle(nearest(place.click(event), event.currentTarget))}
+      onClick={(event) => {
+        const dot = nearest(place.click(event), event.currentTarget);
+        if (dot !== null) readout.toggle(dot);
+      }}
     />
   );
 }

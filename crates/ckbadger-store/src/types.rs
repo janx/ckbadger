@@ -2326,8 +2326,17 @@ pub struct SyncStatus {
 pub struct LiveCellSummary {
     pub tip_block_number: i64,
     pub tip_block_hash: [u8; 32],
+    /// The live cells in the Nervos DAO lifecycle: deposits and withdrawing
+    /// cells (a Nervos DAO-typed cell of 8 bytes of data, `DaoPhase::Deposit`
+    /// / `Withdrawing`). The indexer holds it equal to its lifecycle's
+    /// status-0/1 records before every live commit.
     pub dao: u64,
+    /// Every other live cell with a type script: a Nervos DAO-typed cell
+    /// whose data is not 8 bytes (`DaoPhase::Unspendable`, in no DAO
+    /// lifecycle, lane X7) included. "Non-DAO" names the DAO lifecycle, not
+    /// the type script.
     pub typed_non_dao: u64,
+    /// The live cells without a type script.
     pub plain: u64,
     pub data_bearing: u64,
 }

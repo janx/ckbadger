@@ -142,7 +142,9 @@ describe.each([358, 1200])('the version dots at %i px (PB-02)', (width) => {
       clientX: Number(dot.getAttribute('cx')),
       clientY: Number(dot.getAttribute('cy')),
     });
-    expect(readout).toHaveTextContent(/^Omni Lock · Omni Lock/);
+    // re-pinned (board 17, lane HF7): a family and a version named alike are named once, here and
+    // in the readings below (they read "Omni Lock · Omni Lock · version …")
+    expect(readout).toHaveTextContent(/^Omni Lock · version /);
   });
 
   // Lane E6b (main's fault, found on these lanes at 390): a dot focused by the keyboard kept the
@@ -153,7 +155,7 @@ describe.each([358, 1200])('the version dots at %i px (PB-02)', (width) => {
     const readout = screen.getByRole('status', { name: 'Script version readout' });
     const typeDot = svg.querySelector('[data-lane-dot="type"]') as SVGElement;
     fireEvent.focus(typeDot);
-    expect(readout).toHaveTextContent(/^Default Lock · Default Lock/);
+    expect(readout).toHaveTextContent(/^Default Lock · version /);
     // the tap: the focus leaves the dot, then the band's click at xUDT's dot
     fireEvent.blur(typeDot);
     const xudt = [...svg.querySelectorAll('[data-lane-dot="data1"] circle')][1];
@@ -161,7 +163,7 @@ describe.each([358, 1200])('the version dots at %i px (PB-02)', (width) => {
       clientX: Number(xudt.getAttribute('cx')),
       clientY: Number(xudt.getAttribute('cy')),
     });
-    expect(readout).toHaveTextContent(/^(selected|tapped) xUDT · xUDT/);
+    expect(readout).toHaveTextContent(/^(selected|tapped) xUDT · version /);
   });
 
   it('reads the strip of unregistered versions from a hit area at least 24 px tall', () => {
@@ -174,6 +176,6 @@ describe.each([358, 1200])('the version dots at %i px (PB-02)', (width) => {
     expect(hit).not.toBeNull();
     expect(Number.parseFloat(hit.style.height)).toBeGreaterThanOrEqual(24);
     fireEvent.pointerMove(hit, { clientX: 0, clientY: 0 });
-    expect(readout).toHaveTextContent(/^Unregistered A · Unregistered A/);
+    expect(readout).toHaveTextContent(/^Unregistered A · version /);
   });
 });

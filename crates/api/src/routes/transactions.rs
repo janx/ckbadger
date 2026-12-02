@@ -871,9 +871,12 @@ pub struct TransactionInputResponse {
 
 /// A Nervos DAO cell's phase, as its own data states it by the DAO's rule
 /// (RFC 0023, `docs/DAO_CALCULATIONS.md`): a deposit cell holds 8 zero bytes;
-/// a withdrawing cell (a withdrawal request, phase 1) holds the block number
-/// of the deposit it withdraws. Serialized as `{"phase":"deposit"}` or
-/// `{"phase":"withdrawing","depositBlock":"…"}`: the page pairs a withdrawing
+/// a withdrawing cell (a withdrawal request, phase 1) holds the block number of
+/// the deposit it withdraws; a Nervos DAO-typed cell of any other data length
+/// is neither, in no DAO lifecycle, and can never be spent (lane X7).
+/// Serialized as `{"phase":"deposit"}`,
+/// `{"phase":"withdrawing","depositBlock":"…"}` or
+/// `{"phase":"unspendable","dataLength":<n>}`: the page pairs a withdrawing
 /// output with the deposit input at its index by it (the DAO's own pairing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
@@ -882,6 +885,10 @@ pub enum DaoPhaseResponse {
     Withdrawing {
         #[serde(rename = "depositBlock")]
         deposit_block: String,
+    },
+    Unspendable {
+        #[serde(rename = "dataLength")]
+        data_length: usize,
     },
 }
 
@@ -922,7 +929,9 @@ pub(crate) enum DaoPhaseSource<'a> {
 /// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
 /// From data: the indexer's one rule (`DaoParser::phase`, which the bulk build,
 /// the live DAO writer, the activity builder and the cell page's data decode
-/// read), any data but 8 bytes refused. From the records: while a bulk build
+/// read), any data but 8 bytes a cell in no DAO lifecycle. From the records
+/// (a consumed cell, always one in the lifecycle: the chain cannot spend one
+/// outside it): while a bulk build
 /// has not finalized, the `initializing` state (503: the records are not
 /// written yet; the page retries behind its "waiting to sync" banner); after
 /// it, a Nervos DAO cell the
@@ -946,15 +955,13 @@ pub(crate) fn dao_phase(
         deposit_block: block.to_string(),
     };
     match source {
-        DaoPhaseSource::Data(data) => match DaoParser::phase(data) {
-            Ok(DaoPhase::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
-            Ok(DaoPhase::Withdrawing { deposit_block }) => Ok(Some(withdrawing(deposit_block))),
-            Err(refused) => Err(ApiError::internal(format!(
-                "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero \
-                 bytes, a withdrawing cell 8 bytes naming its deposit's block",
-                refused.len
-            ))),
-        },
+        DaoPhaseSource::Data(data) => Ok(Some(match DaoParser::phase(data) {
+            DaoPhase::Deposit => DaoPhaseResponse::Deposit,
+            DaoPhase::Withdrawing { deposit_block } => withdrawing(deposit_block),
+            DaoPhase::Unspendable { data_len } => DaoPhaseResponse::Unspendable {
+                data_length: data_len,
+            },
+        })),
         DaoPhaseSource::Recorded {
             store,
             bulk_build_open,
@@ -1040,11 +1047,12 @@ pub struct TransactionOutputResponse {
     pub address: String,
     pub status: Option<String>,
     pub consumed_by_tx: Option<String>,
-    /// Change (TX-22, lane E7): plain CKB given back to a spender that comes
-    /// out of the transaction with no more CKB than it put in. The output
-    /// carries no type script, its lock is a lock of the transaction's own
-    /// inputs, and that lock's outputs hold no more capacity than its inputs.
-    /// Decided once, in [`settle_fee_payers_and_change`].
+    /// Change (TX-22, lanes E7 and E7b): plain CKB given back to a spender
+    /// that comes out of the transaction with less CKB than it put in. The
+    /// output carries no type script, its lock is a lock of the transaction's
+    /// own inputs, and that lock's outputs hold less capacity than its inputs:
+    /// the lock is one of the fee payers. Decided once, in
+    /// [`settle_fee_payers_and_change`].
     pub is_change: bool,
     /// The lock's args decoded by its family's layout (TX-20); `null` for a
     /// lock family without a known layout, and for args that do not fit it.
@@ -1232,13 +1240,14 @@ pub struct FeePayerResponse {
 /// resolved inputs and outputs. A lock's net flow is its outputs' capacity
 /// minus its inputs'; the payers are the locks whose net flow is negative.
 /// Change is plain CKB given back to a spender that comes out of the
-/// transaction with no more CKB than it put in (lane E7): an output is change
-/// when it has no type script and its lock is an input lock whose net flow is
-/// not positive. A lock whose outputs hold more than its inputs also received
-/// CKB here, and nothing on chain says which of its cells (or which part of
-/// one) holds what it received: none of its outputs is change. So a payer's
-/// plain outputs are always change. The cellbase's null input spends no cell
-/// (no lock, no capacity); any other input without both is an error.
+/// transaction with less CKB than it put in (lane E7; lane E7b, the owner's
+/// ruling: a lock exactly even has none): an output is change when it has no
+/// type script and its lock is an input lock whose net flow is negative, so
+/// exactly the plain outputs of the payers. A lock whose outputs hold more
+/// than its inputs also received CKB here, and nothing on chain says which of
+/// its cells (or which part of one) holds what it received: none of its
+/// outputs is change. The cellbase's null input spends no cell (no lock, no
+/// capacity); any other input without both is an error.
 fn settle_fee_payers_and_change(
     inputs: &[TransactionInputResponse],
     outputs: &mut [TransactionOutputResponse],
@@ -1294,7 +1303,7 @@ fn settle_fee_payers_and_change(
         output.is_change = output.r#type.is_none()
             && flows
                 .get(hash)
-                .is_some_and(|(spent, returned, _)| returned <= spent);
+                .is_some_and(|(spent, returned, _)| returned < spent);
     }
     let mut payers: Vec<(u128, String, String)> = flows
         .into_iter()
@@ -4395,13 +4404,14 @@ mod tests {
         );
     }
 
-    /// Lane B7: the detail reads a Nervos DAO cell's phase from its data by
-    /// the indexer's one rule (`DaoParser::phase`): 8 zero bytes a deposit,
-    /// any other 8 bytes a withdrawing cell naming its deposit's block; data
-    /// of any other length is a 500 naming the cell's out point and length
-    /// (as it was before the one rule: this route already refused it).
+    /// Lane X7 (after lane B7's one rule): the detail reads a Nervos DAO
+    /// cell's phase from its data by the indexer's one rule
+    /// (`DaoParser::phase`): 8 zero bytes a deposit, any other 8 bytes a
+    /// withdrawing cell naming its deposit's block; data of any other length
+    /// (0, 7, 9, 16 bytes) `{"phase":"unspendable","dataLength":n}` (lane B7
+    /// answered a 500); a cell of another type none.
     #[test]
-    fn dao_phase_reads_the_data_by_the_one_rule_and_refuses_7_or_9_bytes() {
+    fn dao_phase_reads_the_data_by_the_one_rule_and_another_length_as_unspendable() {
         let dao = Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
         let phase = |data: &[u8]| dao_phase(dao, DaoPhaseSource::Data(data), &[0x7a; 32], 2);
         assert_eq!(phase(&[0u8; 8]).unwrap(), Some(DaoPhaseResponse::Deposit));
@@ -4411,19 +4421,21 @@ mod tests {
                 deposit_block: "123".to_string()
             })
         );
-        for len in [7usize, 9] {
-            let (status, error) = phase(&vec![0u8; len]).unwrap_err();
-            assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-            for named in [
-                format!("0x{}:2", hex::encode([0x7au8; 32])),
-                format!("{len} bytes of data"),
-            ] {
-                assert!(
-                    error.message.contains(&named),
-                    "{len} bytes: {named} in {}",
-                    error.message
-                );
-            }
+        for len in [0usize, 7, 9, 16] {
+            let answer = phase(&vec![0u8; len]).unwrap();
+            assert_eq!(
+                answer,
+                Some(DaoPhaseResponse::Unspendable { data_length: len }),
+                "{len} bytes"
+            );
+            assert_eq!(
+                serde_json::to_value(answer.unwrap()).unwrap(),
+                serde_json::json!({"phase": "unspendable", "dataLength": len})
+            );
         }
+        assert_eq!(
+            dao_phase(None, DaoPhaseSource::Data(&[0u8; 7]), &[0x7a; 32], 2).unwrap(),
+            None
+        );
     }
 }

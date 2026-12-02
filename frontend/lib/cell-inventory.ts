@@ -1,4 +1,5 @@
 import type { Cell, TransactionCellDisplay } from '@/lib/api';
+import { DAO_UNSPENDABLE_DECODE, daoUnspendable } from '@/lib/dao-unspendable';
 import { cellDisplayPage, itemPageHref } from '@/lib/detail-routes';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
@@ -185,7 +186,8 @@ function itemOfDisplay(
  * Spore, the DAS root AccountCell, the `.cell` ring root, a did:ckb cell whose type args are no
  * id) is an ordinary cell, and the page says it by its scripts. The one exception is a Nervos DAO
  * cell, which has no display: a deposit or a withdrawal request by its consensus type script
- * (`protocolScript.type`) and its decoded data. A handled cell whose identifying data is missing or
+ * (`protocolScript.type`) and its decoded data; a Nervos DAO-typed cell outside the DAO lifecycle
+ * (lane X7, `lib/dao-unspendable.ts`) is no item. A handled cell whose identifying data is missing or
  * malformed throws with the out point: the line must never name a wrong item. `size` is the size
  * of the line the item is named in (U-09), for a token named by its type hash.
  */
@@ -196,15 +198,30 @@ export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryIte
   if (cell.display !== null) return itemOfDisplay(at, cell.display, size);
   if (cell.protocolScript.type !== 'nervos-dao') return null;
   const kind = cell.dataAnalysis?.deterministic?.kind;
-  if (kind !== 'dao_deposit_cell' && kind !== 'dao_withdraw_request_cell')
-    throw new Error(
-      `${at}: nervos-dao cell is neither a deposit nor a withdraw request (got ${kind ?? 'none'})`
-    );
+  let stage: Extract<CellInventoryItem, { kind: 'dao' }>['stage'];
+  switch (kind) {
+    case 'dao_deposit_cell':
+      stage = 'deposit';
+      break;
+    case 'dao_withdraw_request_cell':
+      stage = 'withdraw-request';
+      break;
+    // A Nervos DAO-typed cell outside the DAO lifecycle (lane X7: its data not 8 bytes): no deposit,
+    // no withdrawal request, no holding (the holdings route's class `script`), so no item; the page
+    // says what it is by its kind line. Its answer is read, and refused where it contradicts itself.
+    case DAO_UNSPENDABLE_DECODE:
+      daoUnspendable(cell);
+      return null;
+    default:
+      throw new Error(
+        `${at}: nervos-dao cell is neither a deposit nor a withdraw request (got ${kind ?? 'none'})`
+      );
+  }
   if (!/^(0|[1-9][0-9]*)$/.test(cell.capacity))
     throw new Error(`${at}: DAO cell capacity is not a shannon integer: ${cell.capacity}`);
   return {
     kind: 'dao',
-    stage: kind === 'dao_deposit_cell' ? 'deposit' : 'withdraw-request',
+    stage,
     capacity: BigInt(cell.capacity),
     href: '/dao',
   };

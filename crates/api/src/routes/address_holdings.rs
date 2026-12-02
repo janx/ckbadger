@@ -451,18 +451,17 @@ fn classify(
     // The DAO by its consensus pair, the one function (resync fix round,
     // logic NOTE N2).
     if ckbadger_indexer::parser::dao::DaoParser::is_dao_code_hash(network, code, hash_type) {
-        // The data's length by the one rule (`DaoParser`; the payload keeps
-        // the length, not the data); `owner_cell` names the address and the
-        // cell. A length this indexer stored: another one is a broken store,
-        // not a cell of the chain (READ-B7 R2).
+        // The data's length by the length half of the one rule
+        // (`DaoParser::is_lifecycle_len`; the payload keeps the length, not
+        // the data). A cell of another length is in no DAO lifecycle
+        // (`DaoPhase::Unspendable`, lane X7): no deposit and no withdrawal,
+        // so no DAO holding; it is a `script` cell, a cell under a type script
+        // like any other, its capacity counted there.
         let data_len = usize::try_from(info.data_size)
             .map_err(|_| anyhow!("negative DAO cell data size {}", info.data_size))?;
-        ckbadger_indexer::parser::dao::DaoParser::check_data_len(data_len).map_err(|refused| {
-            anyhow!(
-                "{refused}; {}",
-                ckbadger_indexer::parser::dao::DAO_OTHER_LENGTH_STORED
-            )
-        })?;
+        if !ckbadger_indexer::parser::dao::DaoParser::is_lifecycle_len(data_len) {
+            return Ok(result);
+        }
         // the one reading of which DAO record a cell is (`resolve_dao_cell_record`: a deposit by
         // its out point, a request through its withdrawal index, back-checked against the
         // deposit's recorded request tx and index; lane J6, READ-J6 L3)
@@ -1529,21 +1528,22 @@ fn identity_held_since(
 mod tests {
     use super::*;
 
-    /// Lane B7 fix round (READ-B7 B8): the holdings route reads a Nervos DAO
-    /// cell's data length by the one rule (`DaoParser`), not by a second
-    /// statement of the "8": a cell of 7 or 9 data bytes is refused in the
-    /// rule's words (its caller, `owner_cell`, names the address and the
-    /// cell). The length is one this indexer stored, so the refusal says the
-    /// store is broken, never that the chain can hold such a cell (R2).
+    /// Lane X7 (after lane B7's fix round, READ-B7 B8): the holdings route
+    /// reads a Nervos DAO cell's data length by the length half of the one
+    /// rule (`DaoParser::is_lifecycle_len`), not by a second statement of the
+    /// "8". A cell of 0, 7, 9 or 16 data bytes is in no DAO lifecycle: a
+    /// `script` cell, no DAO holding, no record read (lane B7 refused it as a
+    /// broken store). A cell of 8 bytes is a DAO holding, and must have its
+    /// record (this store has none: refused).
     #[test]
-    fn a_dao_cell_of_7_or_9_data_bytes_is_refused_by_the_one_rule() {
+    fn a_dao_cell_of_another_data_length_is_a_script_cell_not_a_dao_holding() {
         let store = CkbadgerStore::open_test_unified_temp().unwrap();
         let dao_code: [u8; 32] =
             hex::decode(ckbadger_indexer::parser::dao::DAO_CODE_HASH.trim_start_matches("0x"))
                 .unwrap()
                 .try_into()
                 .unwrap();
-        for len in [7i32, 9] {
+        let classify_len = |len: i32| {
             let info = PositionedCellInfo::new(
                 ckbadger_store::LiveCellInfo {
                     capacity: 200_00000000,
@@ -1559,7 +1559,7 @@ mod tests {
                 },
                 100,
             );
-            let error = classify(
+            classify(
                 ckbadger_indexer::parser::registry::Network::Mainnet,
                 &store,
                 &[0xd7; 32],
@@ -1567,18 +1567,20 @@ mod tests {
                 &info,
                 [0x11; 32],
             )
-            .err()
-            .expect("a Nervos DAO cell of other than 8 data bytes is refused")
-            .to_string();
-            for named in [
-                format!("{len} bytes of data"),
-                "this indexer reads only 8-byte Nervos DAO data".to_string(),
-                "which this indexer never writes".to_string(),
-                "the store is broken".to_string(),
-            ] {
-                assert!(error.contains(&named), "{named} in {error}");
-            }
-            assert!(!error.contains("valid on chain"), "{error}");
+        };
+        for len in [0i32, 7, 9, 16] {
+            let evidence = classify_len(len).unwrap();
+            assert_eq!(evidence.class, Class::Script, "{len} bytes");
+            assert!(evidence.dao.is_none(), "{len} bytes");
+            assert!(evidence.item.is_none(), "{len} bytes");
         }
+        let error = classify_len(8)
+            .err()
+            .expect("a Nervos DAO cell of 8 bytes needs its record")
+            .to_string();
+        assert!(
+            error.contains("live DAO cell lacks deposit/withdrawal index"),
+            "{error}"
+        );
     }
 }

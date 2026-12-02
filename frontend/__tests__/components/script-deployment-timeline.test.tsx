@@ -2,10 +2,12 @@ import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils'
 import { describe, expect, it } from 'vitest';
 import {
   deploymentReading,
+  markName,
   ScriptDeploymentTimeline,
 } from '@/components/hardforks/script-deployment-timeline';
 import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import { readingShape, unitText } from '@/components/ui/units';
+import { formatUtc8Date } from '@/lib/utils';
 import type { HardforkTypeIdBinding } from '@/lib/api';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 
@@ -69,6 +71,30 @@ describe('ScriptDeploymentTimeline', () => {
     const { container } = render(<p>{unitText(deploymentReading(selected, binding))}</p>);
     expect(container.textContent).toContain('bound to Type ID 0x5ddb4007…1d0eea, one the registry');
     expect(container.querySelector('[data-fact-hold]')).toBeNull();
+  });
+
+  // Board 17 (the owner: "建议开一条小线"): where the script family's name and the version's name
+  // print alike, the reading wrote the name twice ("Godwoken ETH Account Lock · Godwoken ETH Account
+  // Lock · version …"; on mainnet every version's words are its family's, lane I6B). The name is
+  // compared as each is printed (`markName` prints both as given): alike, it is written once; two
+  // names that differ are both written, as before, to the character.
+  it('writes a name once where the family’s and the version’s print alike (board 17)', () => {
+    const [v2] = producer.scriptDeployments;
+    const name = 'Godwoken ETH Account Lock';
+    const alike = { ...v2, versionName: name, familyName: name };
+    expect(markName(alike, 'row')).toBe(`${name} · version 0x33333333…333333`);
+    expect(deploymentReading(alike, null)).toBe(
+      `${name} · version 0x33333333…333333 · deployed ${formatUtc8Date(v2.timestampMs)}`
+    );
+    // two names that print differently stay two, the reading unchanged
+    expect(markName(v2, 'row')).toBe('Known Lock v2 · Known Lock · version 0x33333333…333333');
+    expect(deploymentReading(v2, null)).toBe(
+      `Known Lock v2 · Known Lock · version 0x33333333…333333 · deployed ${formatUtc8Date(v2.timestampMs)}`
+    );
+    // alike as printed, not alike after a trim or a case fold: names that differ by a space or a
+    // letter's case print differently, so both are written
+    const spaced = { ...v2, versionName: `${name} `, familyName: name };
+    expect(markName(spaced, 'row')).toBe(`${name}  · ${name} · version 0x33333333…333333`);
   });
 
   it('shows an explicit empty state when no named deployments exist', () => {

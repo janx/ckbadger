@@ -335,7 +335,9 @@ body * {
 /* The sky (material pass v2, move 1): the ground is a gradient of three stops round the page
    ground (lib/palette.ts: sky-top, sky-mid, sky-bottom — the warm ink by night, paper by day), a
    hair lighter at the top and deeper at the foot; body keeps the void behind it. A page paints no
-   opaque ground of its own over it. */
+   opaque ground of its own over it, but where a row stands over a figure at the window's foot (the
+   hardforks readout, components/hardforks/vm-lane-timeline.tsx): its ground is the sky's own foot,
+   `sky-bottom`. */
 .ambient-glow {
   position: fixed;
   inset: 0;
