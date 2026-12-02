@@ -207,6 +207,15 @@ function committed(): TransactionDetail {
   } as TransactionDetail;
 }
 
+function withdrawingInput(tx: TransactionDetail, address: string) {
+  Object.assign(tx.inputs![0], {
+    cellType: 'nervos-dao',
+    daoPhase: { phase: 'withdrawing', depositBlock: '100' },
+    address,
+    lock: addressScript(address),
+  });
+}
+
 /** The object transfer with the R12 object context on the wire (contracts.md R12). */
 function objectActivity(): GlobalActivity {
   const withContext = (delta: number) => ({
@@ -984,6 +993,7 @@ describe('Transaction variants (D4)', () => {
     const tx = committed();
     tx.inputsCapacity = '2605000000000';
     tx.inputs![0].capacity = '2605000000000';
+    withdrawingInput(tx, feedSamples.daoWithdrawRequest.participants[1].address!);
     tx.outputsCapacity = '2622530633229';
     tx.outputs![0].capacity = '2622530633229';
     tx.fee = '936';
@@ -1028,14 +1038,15 @@ describe('Transaction variants (D4)', () => {
     const inflow = await screen.findByTestId('tx-inflow');
     expect(inflow).toHaveAttribute('data-inflow', 'dao');
     expect(inflow).toHaveTextContent('Nervos DAO compensation175.30634165 CKB');
-    // What moved (v2): the compensation enters the CKB flow first, from the left, in gold
-    const first = screen
-      .getByTestId('tx-what-moved')
-      .querySelector('[data-flow="ckb"] [data-flow-side="from"] [data-flow-end]');
-    expect(first).toHaveAttribute('data-flow-end', 'compensation');
+    // Compensation enters independently; the consumed application cell is its holder's gold end.
+    const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-complete"]')!;
+    expect(
+      flow.querySelector('[data-flow-side="from"] [data-flow-end="compensation"]')
+    ).toHaveTextContent('no holder before');
+    const completed = flow.querySelector('[data-flow-side="from"] [data-flow-end="complete"]');
     // re-pinned on purpose (polish lane L, 6.1): What moved's ends are the summary form; the
     // equation under it keeps the exact operands
-    expect(first).toHaveTextContent('Nervos DAO compensation175.3 CKB');
+    expect(completed).toHaveTextContent('26,050 CKB');
     await screen.findByTestId('tx-capacity-equation');
     expect(screen.getByTestId('tx-capacity-equation')).toHaveTextContent(
       '26,050 CKB in + 175.30634165 CKB compensation = 26,225.30633229 CKB out + 0.00000936 CKB fee'
@@ -1245,8 +1256,11 @@ describe('Transaction variants (D4)', () => {
       const tx = committed();
       tx.inputsCapacity = '2605000000000';
       tx.inputs![0].capacity = '2605000000000';
+      withdrawingInput(tx, feedSamples.daoWithdrawRequest.participants[1].address!);
       tx.outputsCapacity = '2622530633229';
       tx.outputs![0].capacity = '2622530633229';
+      tx.outputs![0].address = feedSamples.daoWithdrawRequest.participants[1].address!;
+      tx.outputs![0].lock = addressScript(tx.outputs![0].address);
       tx.fee = '936';
       readTx = tx;
       readActivity = activityRead({
@@ -1268,10 +1282,16 @@ describe('Transaction variants (D4)', () => {
           { ...feedSamples.daoWithdrawRequest.participants[1], ckbDelta: '17530633229', tags: 8 },
         ],
       });
-      await expectStep(
-        `${row('r4p74p')} withdrew 26,050 CKB from the Nervos DAO, with 175.3 CKB of compensation.`,
-        'Nervos DAO withdrawal 26,050 CKB'
+      render(<TransactionDetailPage />);
+      expect(await screen.findByTestId('tx-summary')).toHaveTextContent(
+        `${row('r4p74p')} withdrew 26,050 CKB from the Nervos DAO, with 175.3 CKB of compensation.`
       );
+      const moved = await screen.findByTestId('tx-what-moved');
+      expect(moved.querySelector('[data-dao-step]')).toBeNull();
+      const flow = moved.querySelector('[data-flow="dao-complete"]')!;
+      expect(flow.querySelector('[data-flow-end="complete"]')).toHaveTextContent('26,050 CKB');
+      expect(flow.querySelector('[data-flow-end="complete"]')).toHaveTextContent(row('r4p74p'));
+      expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
     });
   });
 
@@ -1314,8 +1334,29 @@ describe('Transaction variants (D4)', () => {
     const tx = committed();
     tx.inputsCapacity = '2605000000000';
     tx.inputs![0].capacity = '2605000000000';
+    withdrawingInput(tx, feedSamples.daoWithdrawRequest.participants[1].address!);
+    tx.inputs!.push({
+      ...tx.inputs![0],
+      previousOutput: { txHash: `0x${'ee'.repeat(32)}`, index: 0 },
+      capacity: '12200000000000',
+      cellType: 'ckb',
+      daoPhase: undefined,
+      type: null,
+    });
+    tx.inputsCount = 2;
+    tx.inputsCapacity = '14805000000000';
     tx.outputsCapacity = '2622530633229';
     tx.outputs![0].capacity = '2622530633229';
+    tx.outputs!.push({
+      ...tx.outputs![0],
+      capacity: '12200000000000',
+      cellType: 'nervos-dao',
+      daoPhase: { phase: 'deposit' },
+      address: feedSamples.daoWithdrawRequest.participants[2].address!,
+      lock: addressScript(feedSamples.daoWithdrawRequest.participants[2].address!),
+    });
+    tx.outputsCount = 2;
+    tx.outputsCapacity = '14822530633229';
     tx.fee = '936';
     readTx = tx;
     readActivity = activityRead<GlobalActivity>({
@@ -1362,12 +1403,14 @@ describe('Transaction variants (D4)', () => {
     );
     const moved = await screen.findByTestId('tx-what-moved');
     expect(moved).not.toHaveTextContent('a Nervos DAO step');
-    // re-pinned on purpose (lane W): the withdrawal keeps its step line; the deposit is drawn as
-    // what it is, its holder's end in the one CKB flow (compensation entered beside the withdrawer:
-    // two gave, and whose CKB went into the cell the chain does not say)
+    // The completed input is the gold source; the new deposit is the holder's end of the shared
+    // CKB flow. The chain does not assign an input's CKB to a particular output.
     const steps = [...moved.querySelectorAll('[data-dao-step]')].map((s) => s.textContent);
-    expect(steps).toEqual(['Nervos DAO withdrawal 26,050 CKB']);
+    expect(steps).toEqual([]);
     expect(moved.querySelector('[data-flow="dao-deposit"]')).toBeNull();
+    expect(moved.querySelector('[data-flow="ckb"] [data-flow-end="complete"]')).toHaveTextContent(
+      '26,050 CKB'
+    );
     const cell = moved.querySelector('[data-flow="ckb"] [data-flow-end="deposit"]')!;
     expect(cell).toHaveTextContent(row('hxw6h7'));
     expect(cell).toHaveTextContent('122,000 CKB');

@@ -28,6 +28,7 @@ export type FlowAsset =
    * DAO to the holders of the request cells they created (`nervosDaoRequests`).
    */
   | { kind: 'dao-request' }
+  | { kind: 'dao-complete' }
   | { kind: 'token'; item: Extract<ItemDelta, { kind: 'token' }> }
   | { kind: 'object'; item: Extract<ItemDelta, { kind: 'object' }> }
   | { kind: 'identity'; item: Extract<ItemDelta, { kind: 'identity' }> };
@@ -47,6 +48,7 @@ export type FlowAsset =
  */
 export type FlowEnd =
   | { t: 'party'; party: ParticipantInfo; amount: bigint }
+  | { t: 'complete'; party: ParticipantInfo; amount: bigint; cells: number }
   | { t: 'deposit'; party: ParticipantInfo; amount: bigint; cells: number; still: boolean }
   | {
       t: 'request';
@@ -73,8 +75,8 @@ export interface TxFlow {
   /** What left the givers, terminals included: the flow's volume. */
   total: bigint;
   /**
-   * What left the giving parties: `from`'s party ends, without a giving terminal (compensation,
-   * minted). The figure of a sentence that says what left them.
+   * What left the giving parties: `from`'s ordinary and completed-withdrawal ends, without a
+   * giving terminal (compensation, minted). The figure of a sentence that says what left them.
    */
   sent: bigint;
   /**
@@ -282,6 +284,7 @@ export interface TxCell {
   capacity?: string;
   address?: string | null;
   daoPhase?: DaoPhase;
+  previousOutput?: { txHash: string; index: number } | null;
 }
 
 /** The cells a transaction consumed and created, in its inputs' and its outputs' order. */
@@ -518,6 +521,66 @@ export function nervosDaoRequests(
 }
 
 /**
+ * The completed withdrawal's source is the consumed withdrawing input itself. Completion actions
+ * carry no outpoint, so their owner+capacity multiset only checks that these are the same cells;
+ * it cannot assign an action, its compensation, or an output to an individual input.
+ */
+export interface CompletionSource {
+  index: number;
+  previousOutput: { txHash: string; index: number };
+  party: ParticipantInfo;
+  amount: bigint;
+}
+
+export function nervosDaoCompletionSources(
+  hash: string,
+  activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>,
+  cells: TxCells
+): CompletionSource[] {
+  const sources: CompletionSource[] = [];
+  const sourceKeys: string[] = [];
+  cells.inputs.forEach((cell, i) => {
+    if (daoPhaseOf(hash, 'input', i, cell) !== 'withdrawing') return;
+    const owners = activity.participants.filter(
+      (party) => cell.address !== null && party.address === cell.address
+    );
+    if (owners.length !== 1)
+      throw new Error(
+        `${hash}: ${cellWords('input', i, cell)} identifies ${owners.length} participants, expected one`
+      );
+    const owner = owners[0];
+    if (!owner.lockHash)
+      throw new Error(`${hash}: ${cellWords('input', i, cell)} has a participant without lockHash`);
+    const amount = exactUnsignedInteger(cell.capacity ?? '', `${hash}: input ${i} capacity`);
+    const previousOutput = cell.previousOutput;
+    if (
+      !previousOutput ||
+      !/^0x[0-9a-fA-F]{64}$/.test(previousOutput.txHash) ||
+      !Number.isSafeInteger(previousOutput.index) ||
+      previousOutput.index < 0
+    )
+      throw new Error(`${hash}: ${cellWords('input', i, cell)} has no valid previousOutput`);
+    sources.push({ index: i, previousOutput, party: owner, amount });
+    sourceKeys.push(`${owner.lockHash.toLowerCase()} ${amount}`);
+  });
+  const actionKeys = daoStepOwners({ txHash: hash, ...activity })
+    .filter(({ action }) => action.action === 'withdraw_complete')
+    .map(({ action, owner }) => {
+      const capacity = protocolActionMeta(action).capacity;
+      if (capacity === null)
+        throw new Error(`${hash}: completed Nervos DAO withdrawal has no capacity`);
+      return `${owner.lockHash!.toLowerCase()} ${capacity}`;
+    });
+  sourceKeys.sort();
+  actionKeys.sort();
+  if (sourceKeys.join('|') !== actionKeys.join('|'))
+    throw new Error(
+      `${hash}: consumed withdrawing inputs (${sourceKeys.join(', ') || 'none'}) do not match completed withdrawal actions (${actionKeys.join(', ') || 'none'}) by owner and capacity multiset`
+    );
+  return sources;
+}
+
+/**
  * The flows of a transaction: items first, in order of first appearance (tokens, objects and
  * identities as the participants list them), CKB last — CKB is also the container the items ride
  * in. An item whose receivers got more than its givers gave was minted here (a `minted` giver
@@ -563,6 +626,19 @@ export function txFlows({
   const ckbTo: Entry[] = [];
   const deposits = nervosDaoDeposits(hash, activity);
   const requests = nervosDaoRequests(hash, activity, cells);
+  const completionSources = nervosDaoCompletionSources(hash, activity, cells);
+  const completionMap = new Map<ParticipantInfo, Held>();
+  for (const { party, amount } of completionSources) {
+    const held = completionMap.get(party) ?? {
+      amount: ZERO,
+      cells: 0,
+      index: activity.participants.indexOf(party),
+    };
+    held.amount += amount;
+    held.cells += 1;
+    completionMap.set(party, held);
+  }
+  const completions = largestFirst(completionMap);
   activity.participants.forEach((party, index) => {
     for (const item of party.itemDeltas) {
       const key = flowKey(item);
@@ -582,11 +658,13 @@ export function txFlows({
     const held = deposits.get(party);
     const requested = requests.held.get(party);
     const gave = requests.gave.get(party);
+    const completed = completions.get(party);
     const ckb =
       exact(party.ckbDelta, 'participant ckbDelta', hash) -
       (held ? held.amount : ZERO) -
       (requested ? requested.amount : ZERO) +
-      (gave ? gave.amount : ZERO);
+      (gave ? gave.amount : ZERO) +
+      (completed ? completed.amount : ZERO);
     if (ckb < ZERO) ckbFrom.push({ party, amount: -ckb, index });
     else if (ckb > ZERO) ckbTo.push({ party, amount: ckb, index });
   });
@@ -627,6 +705,16 @@ export function txFlows({
         `${hash}: the Nervos DAO withdrawals' compensation is ${compensation} shannons, below zero (fee ${feeShannons})`
       );
     if (compensation > ZERO) from.unshift({ t: 'compensation', amount: compensation });
+  }
+  if (completions.size > 0) {
+    const completeEnds: FlowEnd[] = [...completions].map(([party, held]) => ({
+      t: 'complete',
+      party,
+      amount: held.amount,
+      cells: held.cells,
+    }));
+    const compensationEnd = from.filter((end) => end.t === 'compensation');
+    from = [...compensationEnd, ...completeEnds, ...from.filter((end) => end.t !== 'compensation')];
   }
   const holders = [...deposits].map(([party, { amount, cells }]) => ({ party, amount, cells }));
   // each holder's deposits, for an error that must locate its fault (READ-W W10)
@@ -692,12 +780,13 @@ export function txFlows({
         `${hash}: the CKB flow does not conserve: ${given} shannons from the givers, ${received} to the receivers (fee ${feeShannons}, compensation ${compensation ?? 0}, Nervos DAO deposits taken out of their holders' changes: ${depositTerms(holders)})`
       );
     flows.push({
-      key: 'ckb',
-      asset: { kind: 'ckb' },
+      key: completions.size > 0 && ckbFrom.length === 0 ? 'dao-complete' : 'ckb',
+      asset:
+        completions.size > 0 && ckbFrom.length === 0 ? { kind: 'dao-complete' } : { kind: 'ckb' },
       from,
       to,
       total: given,
-      sent: sum(parties(from)),
+      sent: sum(from.filter((end) => end.t === 'party' || end.t === 'complete')),
       received: sum(parties(to)),
       whole: splitFrom === null ? given : splitFrom,
     });
@@ -747,7 +836,7 @@ export function feeOnlyFlow(flow: Pick<TxFlow, 'to'>): boolean {
  * none.
  */
 function partiesOf(end: FlowEnd): ParticipantInfo[] {
-  return end.t === 'party' || end.t === 'deposit' || end.t === 'request'
+  return end.t === 'party' || end.t === 'deposit' || end.t === 'request' || end.t === 'complete'
     ? [end.party]
     : end.t === 'more'
       ? end.ends.flatMap(partiesOf)
@@ -807,7 +896,7 @@ const SHOWN_WHEN_FOLDED = PARTICIPANT_LIMIT - 1;
  * (mainnet's 0x206235bf…0465).
  */
 export function foldEnds(ends: readonly FlowEnd[], expanded: boolean): FlowEnd[] {
-  const parties = ends.filter((e) => e.t === 'party' || e.t === 'request');
+  const parties = ends.filter((e) => e.t === 'party' || e.t === 'request' || e.t === 'complete');
   if (expanded || parties.length <= PARTICIPANT_LIMIT) return [...ends];
   const leading = ends.filter(
     (e) => e.t === 'compensation' || e.t === 'minted' || e.t === 'deposit'

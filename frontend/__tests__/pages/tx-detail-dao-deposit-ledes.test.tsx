@@ -124,7 +124,7 @@ describe('the lede beside a Nervos DAO deposit and an item (W1, W5)', () => {
     serve(redeposit);
     render(<TransactionDetailPage />);
     expect(await lede()).toBe(
-      '56,000 iCKB moved from ckb1…eqrvxmvg to ckb1…qs0q3akl. 66,621 CKB moved from ckb1…qset0fn7 and ckb1…qs0q3akl to ckb1…eqrvxmvg. ckb1…qset0fn7 withdrew 117,711 CKB from the Nervos DAO, with 1,252 CKB of compensation. 119,110 CKB went into a Nervos DAO deposit held by ckb1…qs90vtph.'
+      '56,000 iCKB moved from ckb1…eqrvxmvg to ckb1…qs0q3akl. 66,768 CKB also entered from ckb1…qs0q3akl. ckb1…qset0fn7 withdrew 117,711 CKB from the Nervos DAO, with 1,252 CKB of compensation. 119,110 CKB went into a Nervos DAO deposit held by ckb1…qs90vtph.'
     );
   });
 });

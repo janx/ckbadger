@@ -184,7 +184,7 @@ describe('the lede beside a request into another lock’s cell and an item', () 
     serve(ickbBesideWithdrawals);
     render(<TransactionDetailPage />);
     expect(await lede()).toBe(
-      '300,098 iCKB left ckb1…7cskl5zx: 98.17 to ckb1…qs0q3akl, and 299,999 burnt. 837,103 CKB moved from ckb1…qset0fn7 to ckb1…7cskl5zx. ckb1…qset0fn7 asked to withdraw 3 Nervos DAO deposits. ckb1…qset0fn7 withdrew 7 Nervos DAO deposits, each with its compensation.'
+      '300,098 iCKB left ckb1…7cskl5zx: 98.17 to ckb1…qs0q3akl, and 299,999 burnt. ckb1…qset0fn7 asked to withdraw 3 Nervos DAO deposits. ckb1…qset0fn7 withdrew 7 Nervos DAO deposits, each with its compensation.'
     );
   });
 
