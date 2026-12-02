@@ -240,13 +240,24 @@ export function TransactionEvidence({
  * page's rows in its words, named by the transaction (Lane U follow-up: never two bare "Script
  * groups"). A dep's kind leads to its row on the transaction page.
  */
-function TransactionScriptGroups({ hash, label }: { hash: string; label: Role }) {
+function TransactionScriptGroups({
+  hash,
+  label,
+  unspendableOutputId,
+}: {
+  hash: string;
+  label: Role;
+  unspendableOutputId?: string;
+}) {
   const read = useCellTransaction(hash);
   const got = readTransaction(read, hash, label, 'script groups', true);
   const title = `Script groups of the transaction that ${label === 'Created' ? 'created' : 'spent'} it`;
   if ('node' in got)
     return (
-      <DetailSection title={title} actions={<ScriptGroupLegend />}>
+      <DetailSection
+        title={title}
+        actions={<ScriptGroupLegend unspendableOutputId={unspendableOutputId} />}
+      >
         {got.node}
       </DetailSection>
     );
@@ -258,8 +269,11 @@ function TransactionScriptGroups({ hash, label }: { hash: string; label: Role })
     depHref: (i) => `/tx/${hash}#tx-dep-${i}`,
   });
   return (
-    <DetailSection title={title} actions={<ScriptGroupLegend />}>
-      <ScriptGroupMatrix txHash={hash} {...rows} />
+    <DetailSection
+      title={title}
+      actions={<ScriptGroupLegend unspendableOutputId={unspendableOutputId} />}
+    >
+      <ScriptGroupMatrix txHash={hash} {...rows} unspendableOutputId={unspendableOutputId} />
     </DetailSection>
   );
 }
@@ -275,7 +289,11 @@ export function CellScriptGroups({ cell }: { cell: Cell }) {
     );
   return (
     <>
-      <TransactionScriptGroups hash={cell.txHash} label="Created" />
+      <TransactionScriptGroups
+        hash={cell.txHash}
+        label="Created"
+        unspendableOutputId={daoUnspendable(cell) ? `out:${cell.outputIndex}` : undefined}
+      />
       {cell.status === 'dead' && (
         <TransactionScriptGroups hash={cell.consumedByTx!} label="Spent" />
       )}
@@ -401,6 +419,7 @@ export function CellTransactions({
   if (cell.status === 'dead' && (!cell.consumedByTx || cell.consumingInputIndex == null))
     throw new Error(`Consumed cell ${cell.txHash}:${cell.outputIndex} lacks exact spending input`);
   const spent = cell.status === 'dead';
+  const unspendable = daoUnspendable(cell) !== null;
   // this cell's out point: either transaction's page is opened at it
   const outPoint = { txHash: cell.txHash, index: cell.outputIndex };
   return (
@@ -433,7 +452,13 @@ export function CellTransactions({
             the input that spent it, or to the box that says it is not spent yet; not drawn until
             both are (the two transactions, one width and one seam, are read apart). */}
         <Connector
-          relation={spent ? 'this cell, spent by' : 'this cell, not spent yet'}
+          relation={
+            spent
+              ? 'this cell, spent by'
+              : unspendable
+                ? 'this cell, cannot be spent'
+                : 'this cell, not spent yet'
+          }
           from={(frame) =>
             frame.querySelector(
               `[data-cell-evidence="Created"] [data-cell-id="out:${cell.outputIndex}"]`

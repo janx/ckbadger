@@ -81,7 +81,14 @@ const CODE_MIN = 180;
  * note (the transaction page's "2 ran, 1,923,713 cycles"). One legend for the transaction page and
  * the cell page's developer tier (lane D3).
  */
-export function ScriptGroupLegend({ children }: { children?: ReactNode }) {
+export function ScriptGroupLegend({
+  children,
+  unspendableOutputId,
+}: {
+  children?: ReactNode;
+  /** Current cell's output, when this legend is embedded on its unspendable cell page. */
+  unspendableOutputId?: string;
+}) {
   return (
     <span className="text-text-dim text-meta flex flex-wrap items-center gap-x-4 gap-y-1">
       {children}
@@ -94,7 +101,7 @@ export function ScriptGroupLegend({ children }: { children?: ReactNode }) {
           aria-hidden="true"
           className="border-text-dim h-[9px] w-[9px] rounded-full border-[1.2px]"
         />
-        attached, runs when spent
+        {unspendableOutputId ? 'attached to outputs' : 'attached, runs when spent'}
       </span>
     </span>
   );
@@ -209,14 +216,20 @@ function Pressable({
   );
 }
 
-function cyclesLine(g: MatrixGroup, ranText: string): string {
+function cyclesLine(g: MatrixGroup, ranText: string, unspendableOutputId?: string): string {
   return (
     g.status ??
     (g.ran
       ? g.cycles === null
         ? ranText
         : `${BigInt(g.cycles).toLocaleString('en-US')} cycles`
-      : 'attached, runs when spent')
+      : unspendableOutputId
+        ? g.cellIds.includes(unspendableOutputId)
+          ? g.cellIds.length === 1
+            ? 'attached; this cell cannot be spent'
+            : 'attached; this cell cannot be spent; other grouped outputs may be spent'
+          : 'attached to other outputs'
+        : 'attached, runs when spent')
   );
 }
 
@@ -235,6 +248,7 @@ export function ScriptGroupMatrix({
   groups,
   lit = null,
   onHover,
+  unspendableOutputId,
 }: {
   txHash: string;
   inputs: readonly MatrixColumn[];
@@ -242,6 +256,8 @@ export function ScriptGroupMatrix({
   groups: readonly MatrixGroup[];
   lit?: TxLinkSets | null;
   onHover?: (hover: TxHover | null) => void;
+  /** Current cell's output in the creating transaction, only for its unspendable cell page. */
+  unspendableOutputId?: string;
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const order: (MatrixColumn | null)[] = [...inputs, null, ...outputs];
@@ -278,6 +294,7 @@ export function ScriptGroupMatrix({
           lit={lit}
           dim={dim}
           onHover={onHover}
+          unspendableOutputId={unspendableOutputId}
         />
       </div>
     );
@@ -393,7 +410,7 @@ export function ScriptGroupMatrix({
                 </span>
                 <span className="text-text-dim truncate">{unitNode(g.sub('row'))}</span>
                 <span className="text-text-dim">
-                  {unitNode(cyclesLine(g, 'runs here · cycles not available'))}
+                  {unitNode(cyclesLine(g, 'runs here · cycles not available', unspendableOutputId))}
                 </span>
               </span>
               <span role="cell" className="min-w-0 pr-3">
@@ -486,6 +503,7 @@ function GroupList({
   lit,
   dim,
   onHover,
+  unspendableOutputId,
 }: {
   inputs: readonly MatrixColumn[];
   outputs: readonly MatrixColumn[];
@@ -493,6 +511,7 @@ function GroupList({
   lit: TxLinkSets | null;
   dim: (on: boolean) => boolean;
   onHover?: (hover: TxHover | null) => void;
+  unspendableOutputId?: string;
 }) {
   return (
     <ul aria-label="Script groups" className="text-small">
@@ -576,7 +595,15 @@ function GroupList({
                   <span className={g.ran ? 'text-text-bright' : 'text-text'}>
                     {cellsInWords(g.cellIds, inputs, outputs)}
                   </span>
-                  {g.ran ? '' : ' for the next spend'}
+                  {g.ran
+                    ? ''
+                    : unspendableOutputId
+                      ? g.cellIds.includes(unspendableOutputId)
+                        ? g.cellIds.length === 1
+                          ? '; this cell cannot be spent'
+                          : '; this cell cannot be spent; other grouped outputs may be spent'
+                        : '; these are other outputs'
+                      : ' for the next spend'}
                 </Pressable>
                 <Separator />{' '}
                 {g.witness === null ? (

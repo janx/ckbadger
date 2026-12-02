@@ -111,6 +111,7 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
     expect(text).toContain('Cannot be spent');
     expect(text).toContain('Script groups of the transaction that created it');
     expect(text).toContain('DAOout #32');
+    expect(text).toContain('other grouped outputs may be spent');
     expect(text).not.toContain('attached, runs when spent');
     expect(text).not.toContain('for the next spend');
     expect(text).not.toContain('not spent yet');
@@ -120,9 +121,9 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
       'data-connector',
       'this cell, cannot be spent'
     );
-    expect(container.querySelector('[data-connector]')?.getAttribute('aria-label')).not.toContain(
-      'not spent yet'
-    );
+    expect(
+      container.querySelector('[data-connector]')?.getAttribute('aria-label') ?? ''
+    ).not.toContain('not spent yet');
   });
 
   it('keeps a sole attached group visible without claiming its only cell can be spent', () => {
