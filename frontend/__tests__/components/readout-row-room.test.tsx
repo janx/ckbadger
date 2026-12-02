@@ -48,6 +48,56 @@ describe('ReadoutRow keeps the room of its idle words beside its readings (T8)',
   });
 });
 
+// Lane HF7 (board 15, ask 5): a row that stands over its figure at the window's foot keeps there
+// the room of its tallest reading, so a reading never grows over the mark it names; in the flow it
+// keeps its idle line's room alone (L2). The row measures the readings it is given in a layer that
+// keeps no room: drawn as the room's ghosts are, the idle words among them.
+describe('ReadoutRow measures readings it keeps no room for (lane HF7)', () => {
+  const idle = 'a dot reads its script version, its code cell and its block (keyboard: focus it)';
+  it('draws each reading it measures, pinned, and the idle words, in a layer of no room', () => {
+    const readings = ['v1 · 2026-01-01', 'v2 · 2026-02-02 · a longer reading'];
+    // the prop given as a spread (a test written before the prop)
+    const measured = { measure: readings } as object;
+    render(
+      <ReadoutRow label="r" pinned={false} idle={idle} {...measured}>
+        {null}
+      </ReadoutRow>
+    );
+    const row = screen.getByRole('status', { name: 'r' });
+    const layer = row.querySelector('[data-readout-measure]');
+    expect(layer, 'the measuring layer').not.toBeNull();
+    expect(layer).toHaveAttribute('aria-hidden', 'true');
+    expect(layer).toHaveClass('invisible', 'absolute', 'inset-x-0', 'top-0', 'grid');
+    // in the reading's own column, so it breaks where the reading does
+    expect(layer!.parentElement).toHaveAttribute('data-readout-words');
+    const ghosts = [...layer!.children].map((ghost) =>
+      [...ghost.querySelectorAll('[data-ghost-text]')]
+        .map((g) => g.getAttribute('data-ghost-text'))
+        .join('')
+        .replace(/\u00a0/g, ' ')
+    );
+    expect(ghosts).toEqual([...readings.map((r) => `selected ${r}`), idle]);
+    // each with the hint's room, as the reading and the room's ghosts
+    for (const ghost of layer!.children)
+      expect(ghost.firstElementChild).toHaveAttribute('data-hint-room');
+    // words as generated content: no text of the live region's, no name
+    expect(layer!.textContent).toBe('');
+    // the row's own room is unchanged: the idle line's alone
+    expect(roomOf(row)).toEqual([idle]);
+  });
+
+  it('draws no measuring layer when it is given nothing to measure', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} idle={idle}>
+        {null}
+      </ReadoutRow>
+    );
+    expect(
+      screen.getByRole('status', { name: 'r' }).querySelector('[data-readout-measure]')
+    ).toBeNull();
+  });
+});
+
 // lane C6's second fix round, L1 (the lead's): the "tap or hover" hint took a column for the
 // readout's whole height (the reading 245 of 343 px at 390). It stands on the reading's first line
 // only: a room of its words floats at the start of the reading and of every ghost, so all of them

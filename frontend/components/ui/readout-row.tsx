@@ -35,6 +35,15 @@ export interface ReadoutRowProps {
    * the longest in characters is not always the one of the most lines).
    */
   reserve?: readonly Reading[];
+  /**
+   * Readings whose height the row measures and keeps no room for (lane HF7, board 15 ask 5): a
+   * layer of no room in the reading's column (`data-readout-measure`: absolute, invisible,
+   * aria-hidden) draws each, pinned, and the idle words, as the room's ghosts are drawn, so it is
+   * as tall as the tallest of them. A caller that stands the row over its figure (the hardforks
+   * readout at the window's foot) keeps that height covered there, so no reading grows over the
+   * mark it names; the row's own room in the flow is unchanged.
+   */
+  measure?: readonly Reading[];
 }
 
 /**
@@ -50,6 +59,7 @@ export function ReadoutRow({
   children,
   aside,
   reserve,
+  measure,
 }: ReadoutRowProps) {
   const pinWord = usePinWord();
   const empty = children === null || children === undefined || children === false;
@@ -73,6 +83,20 @@ export function ReadoutRow({
     ],
     // the readings by their words: a caller's new array of the same readings keeps the ghosts
     [reserveKey, idleRoom, pinWord]
+  );
+  // the readings it measures and keeps no room for (lane HF7), drawn as the room's ghosts are, the
+  // idle words among them; built once for the same readings, as the room's
+  const measureKey = measure === undefined ? null : JSON.stringify(measure);
+  const measured = useMemo(
+    () =>
+      measureKey === null
+        ? null
+        : [
+            ...(measure ?? []).map((r) => factGhost(r, pinWord)),
+            ...(idleRoom === null ? [] : [factGhost(idleRoom)]),
+          ],
+    // the readings by their words, as the room's
+    [measureKey, idleRoom, pinWord]
   );
   // a reading given as a string is drawn by the one helper: facts joined by " · " as its items, each
   // whole (lane C6's fix round, item 1); a reading given as elements draws its own (`factList`)
@@ -131,6 +155,22 @@ export function ReadoutRow({
             {ghost}
           </span>
         ))}
+        {measured !== null && (
+          // the tallest of the readings it measures (lane HF7): a layer that keeps no room, in the
+          // reading's column, its ghosts drawn as the room's, so it breaks where the reading does
+          <span
+            aria-hidden="true"
+            data-readout-measure=""
+            className="invisible absolute inset-x-0 top-0 grid"
+          >
+            {measured.map((ghost, i) => (
+              <span key={i} className="[grid-area:1/1]">
+                {hintRoom}
+                {ghost}
+              </span>
+            ))}
+          </span>
+        )}
         {hint && (
           // the hint inline at its step in a line box of the reading's size and line height, set
           // over its room: the line's strut puts the hint's baseline on the reading's first one, as

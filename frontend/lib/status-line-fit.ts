@@ -61,6 +61,13 @@ export const CLOCK_FORM = '00:00:00';
 const LINE_PX = fontPx('meta');
 
 /**
+ * The line's height, px: its class `h-[26px]` (components/layout/status-line.tsx) and `body`'s 26 px
+ * of bottom padding (app/globals.css) are this number. What stands at the window's foot stands on it
+ * (lane HF7: the hardforks readout).
+ */
+export const STATUS_LINE_HEIGHT_PX = 26;
+
+/**
  * The insets the line's parts are drawn with, px. components/layout/status-line.tsx draws its
  * parts with these (an inline style, over any class), so the line and its budget are one number
  * each: change one here and the line and the budget move together (review-fb-tests finding 2:

@@ -342,9 +342,10 @@ describe('VmLaneTimeline', () => {
     expect(cx(typeDots[3])).toBeGreaterThan(rule('Mirana'));
     expect(cx(typeDots[3])).toBeLessThan(rule('Meepo'));
     // re-pinned (fix round, READ-H3 H7): a dot says whose Type ID it is, the registry's for the
-    // script or not, so a copy under anyone's Type ID cannot read as the script's own deployment
+    // script or not, so a copy under anyone's Type ID cannot read as the script's own deployment.
+    // Re-pinned (board 17, lane HF7): a family and a version named alike are named once
     expect(typeDots[3]).toHaveAccessibleName(
-      /^Rebound Lock · Rebound Lock · version 0xffffffff…ffffff, type, bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock, at block #13,000,000, 2024-06-01$/
+      /^Rebound Lock · version 0xffffffff…ffffff, type, bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock, at block #13,000,000, 2024-06-01$/
     );
     expect(typeDots[1]).toHaveAccessibleName(
       /, type, bound to Type ID 0x77777777…777777, the registry’s for Rebound Lock, at block #3,000,000, 2021-01-01$/
@@ -362,7 +363,7 @@ describe('VmLaneTimeline', () => {
     fireEvent.click(typeDots[3]);
     const readout = screen.getByRole('status', { name: 'Script version readout' });
     expect(readout).toHaveTextContent(
-      /^selected Rebound Lock · Rebound Lock · version 0xffffffff…ffffff · bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock · 2024-06-01/
+      /^selected Rebound Lock · version 0xffffffff…ffffff · bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock · 2024-06-01/
     );
     const evidence = screen.getByRole('complementary', {
       name: 'Selected script deployment evidence',
@@ -565,9 +566,10 @@ describe('VmLaneTimeline', () => {
       />
     );
     const svg = screen.getByRole('img');
-    // R9 (re-pinned): the dot's accessible name at the row size, as the reading under it
+    // R9 (re-pinned): the dot's accessible name at the row size, as the reading under it.
+    // Re-pinned (board 17, lane HF7): a family and a version named alike are named once
     const xudt = screen.getByRole('button', {
-      name: /^xUDT · xUDT · version 0xbbbbbbbb…bbbbbb, data1/,
+      name: /^xUDT · version 0xbbbbbbbb…bbbbbb, data1/,
     });
     const readout = screen.getByRole('status', { name: 'Script version readout' });
     const evidence = screen.getByRole('complementary', {
@@ -583,21 +585,19 @@ describe('VmLaneTimeline', () => {
     // a hover still names the version and keeps it once the pointer moves on, as before
     fireEvent.mouseEnter(xudt);
     fireEvent.mouseLeave(xudt);
-    expect(readout).toHaveTextContent(
-      /^xUDT · xUDT · version 0xbbbbbbbb…bbbbbb · deployed 2024-01-08/
-    );
+    expect(readout).toHaveTextContent(/^xUDT · version 0xbbbbbbbb…bbbbbb · deployed 2024-01-08/);
     // a tap pins it; hovering another dot reads that one, leaving it shows the pin again
     fireEvent.click(xudt);
-    expect(readout).toHaveTextContent(/^selected xUDT · xUDT/);
+    expect(readout).toHaveTextContent(/^selected xUDT · version /);
     expect(xudt).toHaveAttribute('aria-pressed', 'true');
     // re-pinned (readability plan P4): the strip of the versions under no hash type opens on
     // demand; opening it keeps the pin
     fireEvent.click(screen.getByRole('button', { name: /^all \d+\s+versions? ↓$/ }));
-    expect(readout).toHaveTextContent(/^selected xUDT · xUDT/);
+    expect(readout).toHaveTextContent(/^selected xUDT · version /);
     const strip = screen.getByRole('list', { name: 'Known script-version deployment timeline' });
     const unregistered = within(strip).getByRole('button');
     fireEvent.mouseEnter(unregistered);
-    expect(readout).toHaveTextContent(/^Unregistered · Unregistered/);
+    expect(readout).toHaveTextContent(/^Unregistered · version /);
     fireEvent.mouseLeave(unregistered);
     expect(readout).toHaveTextContent(/^selected xUDT/);
     expect(evidence).toHaveTextContent('Earliest indexed code-cell creation');

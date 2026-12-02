@@ -79,7 +79,10 @@ function wholeDaysAfter(since: number, ms: number): number | null {
   return ms - since >= DAY_MS ? Math.floor((ms - since) / DAY_MS) : null;
 }
 
-/** The sentence an edition's card closes with while the index's tip is before its epoch. */
+/**
+ * The sentence an edition's card closes with while the index's tip is before its epoch: in place of
+ * what cells have referenced with its hash type (board 15, ask 7), which the index cannot know yet.
+ */
 const NOT_REACHED = 'The index has not reached this edition yet.';
 
 /**
@@ -98,25 +101,37 @@ const NOT_REACHED = 'The index has not reached this edition yet.';
  * counts; it read today's live cells (`liveUse`), one block's state. Lane E6 (board 12, ask 5 (2),
  * ruled as recommended): Mirana's card says the same of data1, from the same counter, in the same
  * words ({@link referencedWith}).
+ *
+ * Lane HF7 (board 15, ask 7, the owner: "建议改成到达之前不说引用的事（两张卡片一起改）"; READ-E6 E2):
+ * before its edition is reached (its `status`, the API's one rule: the indexed tip's epoch against
+ * the activation epoch) a card says nothing of references, on both cards. The index cannot know
+ * them yet, a store still syncing as much as a network not yet there, and "No cell has referenced
+ * … yet" read as a fact about the chain. It says what is true then: the index has not reached the
+ * edition. Once reached, what cells have referenced, as before.
  */
-function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  const reached = event.status === 'activated';
-  const notReached = reached ? '' : ` ${NOT_REACHED}`;
+function editionStory(
+  event: Edition,
+  reached: boolean,
+  timeline: Timeline,
+  tipMs: number | null
+): string {
   // reached: the tip is at or past the activation epoch, so the days on are the tip's
   const daysOn =
     reached && tipMs !== null ? wholeDaysAfter(dayStartMs(event.activationDate), tipMs) : null;
+  const referenced = (hashType: 'data1' | 'data2') =>
+    reached ? referencedWith(hashType, timeline, daysOn) : NOT_REACHED;
   if (event.id === 'mirana-2021')
-    return `Added CKB-VM version 1 and the hash type data1 to pin it. ${referencedWith('data1', timeline, daysOn)}${notReached}`;
+    return `Added CKB-VM version 1 and the hash type data1 to pin it. ${referenced('data1')}`;
   if (event.id === 'meepo-2024')
-    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${referencedWith('data2', timeline, daysOn)}${notReached}`;
+    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${referenced('data2')}`;
   return event.summary;
 }
 
 /**
  * What cells have referenced with an edition's hash type, one sentence (READ-H3 H2; lane E6): the
  * known versions some cell, live or spent, has referenced with it (`referencedEver`, exact, never
- * "first"); none is said as "yet", with the whole days since the edition's day once the index has
- * reached it (`daysOn`, null before).
+ * "first"); none is said as "yet", with the whole days since the edition's day (`daysOn`, null on
+ * the edition's own day). Said only of an edition the index has reached (lane HF7).
  */
 function referencedWith(
   hashType: 'data1' | 'data2',
@@ -132,20 +147,53 @@ function referencedWith(
   }.`;
 }
 
+/**
+ * An edition as the page reads it (lane HF7's fix round, READ-HF7 H2): its status one the page
+ * knows, `activated` (reached: the indexed tip at or past its epoch) or `upcoming`, or one it does
+ * not (an API newer than this page). This is the one place the answer's status is read; a status
+ * it does not know is refused here and said on that edition's card alone. It threw in the card's
+ * render and took the whole page to its error boundary.
+ */
+type EditionReading =
+  | { event: Edition; reached: boolean; unknownStatus?: undefined }
+  | { event: Edition; unknownStatus: string };
+
+function readEdition(event: Edition): EditionReading {
+  const status: string = event.status;
+  if (status === 'activated' || status === 'upcoming')
+    return { event, reached: status === 'activated' };
+  return { event, unknownStatus: status };
+}
+
 function EditionCard({
-  event,
+  edition,
   timeline,
   tipMs,
 }: {
-  event: Edition;
+  edition: EditionReading;
   timeline: Timeline;
   tipMs: number | null;
 }) {
+  const { event } = edition;
+  const headingId = `edition-${event.id}`;
+  // A status this page does not know: the card says so, as its heading says a status, and draws
+  // nothing it would read from it (READ-HF7 H2); the other card and the page stand.
+  if (edition.unknownStatus !== undefined)
+    return (
+      <article aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
+        <PromptHeading
+          as="h3"
+          id={headingId}
+          command={event.name}
+          args={`status ${edition.unknownStatus} is not one this page knows`}
+          className="text-section self-start font-medium"
+        />
+      </article>
+    );
   const rfcs = timeline.consensusFeatures.filter(
     (feature) => feature.activationEpoch === event.activationEpoch
   );
   const [overview, ...resources] = event.resources;
-  const headingId = `edition-${event.id}`;
   return (
     <article aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
       {/* Phase 5 (B13): the edition as a command, its status the args (dim: R11, no coloured
@@ -175,7 +223,7 @@ function EditionCard({
         ])}
       </p>
       <p className="text-text text-body max-w-measure leading-relaxed">
-        {editionStory(event, timeline, tipMs)}
+        {editionStory(event, edition.reached, timeline, tipMs)}
       </p>
       {rfcs.length > 0 && (
         <div className="text-small">
@@ -529,7 +577,7 @@ export default function HardforksPage() {
                 {events.map((event) => (
                   <EditionCard
                     key={event.id}
-                    event={event}
+                    edition={readEdition(event)}
                     timeline={ready.data}
                     tipMs={ready.span.tipMs}
                   />
