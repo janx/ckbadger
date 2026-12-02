@@ -158,4 +158,46 @@ describe('the onward panel of a Nervos DAO-typed cell that can never be spent', 
     expect(group).not.toHaveTextContent('for the next spend');
     expect(document.body.textContent).not.toContain('attached, runs when spent');
   });
+
+  it('does not infer spendability when two unspendable outputs share an attached group', () => {
+    stubChartWidth(358);
+    const odd = UNSPENDABLE.tx.outputs![32];
+    expect(odd.daoPhase).toEqual({ phase: 'unspendable', dataLength: 0 });
+    render(
+      <>
+        <ScriptGroupLegend unspendableOutputId="out:0" />
+        <ScriptGroupMatrix
+          txHash={UNSPENDABLE.tx.hash}
+          inputs={[]}
+          outputs={[0, 1].map((index) => ({
+            id: `out:${index}`,
+            top: 'Nervos DAO',
+            label: `out #${index}`,
+            cap: BigInt(odd.capacity),
+          }))}
+          groups={[
+            {
+              id: 'two-unspendable',
+              kind: 'lock',
+              name: 'Default Lock',
+              sub: () => 'args 0x',
+              ran: false,
+              cellIds: ['out:0', 'out:1'],
+              witness: null,
+              code: () => null,
+              cycles: null,
+            },
+          ]}
+          unspendableOutputId="out:0"
+        />
+      </>
+    );
+    const text = document.querySelector('[data-group-row="two-unspendable"]')?.textContent ?? '';
+    expect(text).toContain('guards output 0, 1');
+    expect(text).toContain('this cell cannot be spent');
+    expect(text).toContain('other grouped outputs');
+    expect(text).not.toContain('may be spent');
+    expect(text).not.toContain('for the next spend');
+    expect(document.body.textContent).not.toContain('attached, runs when spent');
+  });
 });
