@@ -452,7 +452,7 @@ const usageQuery = (name: string | null) =>
 const familyCapacityChartQuery = (name: string | null, range: CapacityRangeKey) =>
   queryOptions({
     queryKey: ['script-capacity-chart', 'family', name, range] as const,
-    queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range) ?? undefined),
+    queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range)),
   });
 
 /** The range the capacity history opens on. */

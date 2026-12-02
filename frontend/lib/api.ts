@@ -3521,6 +3521,12 @@ interface StackedAreaChartResponse {
   // greatest used + unused (shannons); null for an empty series.
   totalPeak?: { date: string; value: string } | null;
   /**
+   * Script capacity histories only (lane L7): the history's own first day, whatever window was
+   * asked; before the answer's first day where the window opens inside the history (its first day
+   * is then only the window's edge); null for an empty history.
+   */
+  firstDay?: string | null;
+  /**
    * Lane D1 (the chart-hero board): the bands a chart page draws where it draws fewer than the
    * series (`/charts/hodl-wave`: five ages, young neighbours merged; `/charts/most-utilized-*`:
    * the five largest and `rest`). Each names the series it merges in stack order, and every point
@@ -6155,13 +6161,16 @@ export const api = {
     return fetchApi(`/scripts/${encodeURIComponent(name)}/usage`);
   },
 
+  /**
+   * A script family's capacity history: the whole of it, or a span of the last `days` complete
+   * chain days, which the API ends at its last complete day (lane L7: the page computes no date).
+   */
   getScriptCapacityChart: (
     name: string,
-    range: CapacityChartRangeParams = {}
+    span?: { days: number }
   ): Promise<StackedAreaChartResponse> => {
     const query = new URLSearchParams();
-    if (range.from) query.set('from', range.from);
-    if (range.to) query.set('to', range.to);
+    if (span) query.set('days', String(span.days));
     const suffix = query.toString();
     return fetchApi(
       `/scripts/${encodeURIComponent(name)}/charts/capacity-history${suffix ? `?${suffix}` : ''}`
@@ -6171,13 +6180,12 @@ export const api = {
   getScriptCapacityChartByCodeHash: (
     codeHash: string,
     scriptKind?: 'lock' | 'type' | 'both',
-    range: CapacityChartRangeParams = {}
+    span?: { days: number }
   ): Promise<StackedAreaChartResponse> => {
     const query = new URLSearchParams();
     query.set('code_hash', codeHash);
     if (scriptKind && scriptKind !== 'both') query.set('script_kind', scriptKind);
-    if (range.from) query.set('from', range.from);
-    if (range.to) query.set('to', range.to);
+    if (span) query.set('days', String(span.days));
     return fetchApi(`/scripts/charts/capacity-history?${query}`);
   },
 

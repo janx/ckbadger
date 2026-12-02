@@ -59,6 +59,7 @@ import {
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
 import { assertHeldSeries, heldPoint } from '@/lib/held-point';
+import { opensAtWindowEdge } from '@/lib/capacity-range';
 
 const NUMBER_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
@@ -596,11 +597,13 @@ export function ScriptHistoryFigure({
     date: point.date,
     held: BigInt(helds[i].capacity),
   }));
+  // a ranged answer whose first day is the window's edge, not the history's beginning (lane L7)
+  const opensAtEdge = opensAtWindowEdge(chart, `${family.name} capacity history`);
   return (
     <div className="min-w-0">
       {days.length > 0 && (
         <div className="mb-3">
-          <HeldSentence days={days} />
+          <HeldSentence days={days} opensAtEdge={opensAtEdge} />
         </div>
       )}
       {/* fix round, G2: the cuts said once for the figure, outside its plots */}

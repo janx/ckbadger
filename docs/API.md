@@ -1746,16 +1746,16 @@ disabled or empty state. A point lookup still returns not found.
 
 ### scripts (crates/api/src/routes/scripts.rs)
 
-| Method | Path                                             | Handler                                          | Purpose                                                                                             |
-| ------ | ------------------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/scripts`                                | `list_scripts`                                   | List script families from warmup cache (search/sort/cursor)                                         |
-| POST   | `/api/v1/scripts/lookup`                         | `lookup_scripts`                                 | Bulk-resolve up to 100 scripts by their pairs (optional `tx_hash` per-tx resolution)                |
-| GET    | `/api/v1/scripts/code-cell`                      | `get_code_cell`                                  | Resolve a code-cell outpoint for a `code_hash`                                                      |
-| GET    | `/api/v1/scripts/code-cells`                     | `get_code_cells`                                 | List all code cells (live+consumed) for a `code_hash`, with ambiguity info                          |
-| GET    | `/api/v1/scripts/charts/capacity-history`        | `get_script_capacity_history_chart_by_code_hash` | Capacity history chart for a script identified by `code_hash` (range + `script_kind`)               |
-| GET    | `/api/v1/scripts/{name}`                         | `get_script`                                     | Get script family detail with all versions                                                          |
-| GET    | `/api/v1/scripts/{name}/usage`                   | `get_script_usage`                               | Aggregate cell/capacity usage for a script family, broken down by deployment                        |
-| GET    | `/api/v1/scripts/{name}/charts/capacity-history` | `get_script_capacity_history_chart`              | Capacity history chart for a script by `{name}` (optional `code_hash` filter, range, `script_kind`) |
+| Method | Path                                             | Handler                                          | Purpose                                                                                              |
+| ------ | ------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/scripts`                                | `list_scripts`                                   | List script families from warmup cache (search/sort/cursor)                                          |
+| POST   | `/api/v1/scripts/lookup`                         | `lookup_scripts`                                 | Bulk-resolve up to 100 scripts by their pairs (optional `tx_hash` per-tx resolution)                 |
+| GET    | `/api/v1/scripts/code-cell`                      | `get_code_cell`                                  | Resolve a code-cell outpoint for a `code_hash`                                                       |
+| GET    | `/api/v1/scripts/code-cells`                     | `get_code_cells`                                 | List all code cells (live+consumed) for a `code_hash`, with ambiguity info                           |
+| GET    | `/api/v1/scripts/charts/capacity-history`        | `get_script_capacity_history_chart_by_code_hash` | Capacity history chart for a script identified by `code_hash` (window + `script_kind`)               |
+| GET    | `/api/v1/scripts/{name}`                         | `get_script`                                     | Get script family detail with all versions                                                           |
+| GET    | `/api/v1/scripts/{name}/usage`                   | `get_script_usage`                               | Aggregate cell/capacity usage for a script family, broken down by deployment                         |
+| GET    | `/api/v1/scripts/{name}/charts/capacity-history` | `get_script_capacity_history_chart`              | Capacity history chart for a script by `{name}` (optional `code_hash` filter, window, `script_kind`) |
 
 **Params**
 
@@ -1771,8 +1771,31 @@ disabled or empty state. A point lookup still returns not found.
   `hash_type` the lookup resolves the exact observed reference form (a data-family form only
   resolves when a code cell with that data hash exists on chain); without it the whole deployment
   family is resolved. An unrecognized `hash_type` is a 400.
-- `ScriptCapacityHistoryQuery` — `code_hash` (Option), `script_kind`, `from`, `to` (used with `{name}` path)
-- `ScriptCapacityHistoryByCodeHashQuery` — required `code_hash`, plus `script_kind`/`from`/`to`
+- `ScriptCapacityHistoryQuery` — `code_hash` (Option), `script_kind`, and the window: `days`, or `from`/`to` (used with `{name}` path)
+- `ScriptCapacityHistoryByCodeHashQuery` — required `code_hash`, plus `script_kind` and the window: `days`, or `from`/`to`
+- The capacity history's window (both routes, lane L7). Every answer is complete chain days only and
+  ends at ONE last complete day: the day before the sync tip's chain day (UTC+8, by the tip's chain
+  time, `latest_complete_script_chart_date`), the tip's own day never (it is not complete). The
+  window is asked one way of two, never both:
+  - `days=N` (a whole number from 1 to 50000): the last `N` complete days, ending at the last
+    complete day. A page asks for a span this way and computes no date (the script pages' 30 d,
+    90 d and 1 y are `days=30|90|365`);
+  - `from` / `to` (`YYYY-MM-DD` or `YYYYMMDD`, each optional): no `from` is the history's first
+    day, no `to` the last complete day; none of the three is the whole history.
+
+  Refused with a 400 (`bad_request`, its message says why), never clamped or repaired: a `to`
+  after the last complete day (the tip's own day included: a day not complete has no daily value,
+  a day not begun has none at all), a `from` alone after it, a `from` after `to`, a malformed
+  date, a `days` that is not a whole number from 1 to 50000, a `days` beside `from` or `to`. With
+  no block indexed, the whole history is empty and a window is a 503 `initializing`.
+
+  A window that opens before the history's first day answers from that first day: there is
+  nothing to say of days before it existed, so no rows of zero stand before it (they made a 1 y
+  sentence say "rose from 0 CKB on" the window's first day of a family that began nine months
+  later); a window wholly before it answers no day. Every day a window answers
+  is the whole history's same day, exactly: the holding on the window's first day is the sum of
+  every day before it.
+
 - `Path(name): Path<String>`
 
 **Responses**
@@ -1834,6 +1857,7 @@ disabled or empty state. A point lookup still returns not found.
   among the live cells), and one with no live code cell is `retired` (several
   data hashes among its non-code cells made it `ambiguous`).
 - `ScriptUsageResponse` — totals + `by_deployment: Vec<DeploymentUsage>`
+- `ScriptCapacityHistoryChartResponse` for the two capacity history routes: the `StackedAreaChartResponse` below, `totalPeak` (the first day of the window holding the greatest CKB, exact; `null` for no day) and `firstDay`: the history's own first day, whatever window was asked (`null` for an answer of no day). It is the answer's first day where the window opens at or before it, and an earlier day where the window opens inside the history, so a reader knows whether the answer's first day is the history's beginning or only the window's edge.
 - `StackedAreaChartResponse` (from statistics) for capacity history charts. Each day's `values` carry `occupiedCapacity`, `freeCapacity` and `capacity`, the whole its cells hold, all three stated by the route (`held_point` in `asset_calendar.rs`, the free part by the one helper `utils::assets::free_part`, which refuses an occupied part under zero or above the whole, the day failing with its date and its operands), so a page sums nothing; the series are `occupiedCapacity` ("Occupied") and `freeCapacity` ("Free"), from one helper (`held_series`). They were `used` and `unused` (part B, the third read's S4: one name for a held point's parts on every route, as the token history and the cell versions name them).
 
 ---
