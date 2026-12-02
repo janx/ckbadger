@@ -3,7 +3,9 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
 import mnft from '@/__tests__/fixtures/scripts/mnft-family-history.json';
+import hands from '@/__tests__/fixtures/objects/hands-of-community-history.json';
 import { AssetHistory, HISTORY_PLOT_HEIGHT } from '@/components/asset/asset-history';
+import { CapacityHistory } from '@/components/asset/capacity-history';
 import { ScriptHistoryFigure } from '@/components/scripts/script-family-board';
 
 // Readability plan 2026-11-18, ruling R7 (lane p-assets): the "CKB held" history stays in tier 1,
@@ -326,5 +328,34 @@ describe('a history sentence says no move between two figures that print the sam
       'title',
       '2,679.99986527 CKB'
     );
+  });
+});
+
+// Lane A7b (board 18, ask 3; the owner's word of 2026-12-01: "只有那一天的变化从数字上看得出来时才写
+// “unchanged since”；看不出来就不写日期。不加新词。"): the Hands of Community class said "rose from
+// 8,040 CKB on 2022-03-18 to 20,101 CKB; unchanged since 2024-12-20", a day whose change (a fall of
+// 0.00001423 CKB) prints "20,101" before and after, so a reader took it for the day 20,101 was
+// reached (2022-08-21). Its own series, as main's preview sent it (the fixture names the request
+// and when), its sentence asserted whole. A sentence whose day's change prints apart keeps its
+// clause word for word: the M-NFT family's above ("…; unchanged since 2025-09-15.", 6,168,276 CKB
+// the day before).
+describe('a history sentence names the day its last value began only where its figures show it', () => {
+  it('says the Hands of Community class’s history without a day no figure shows', () => {
+    stubChartWidth(1248);
+    render(
+      <CapacityHistory
+        history={hands.history as never}
+        subject="Hands of Community"
+        weekly={{ unavailable: 'not in this test' }}
+        assetClass="objects"
+      />
+    );
+    expect(sentence().textContent!.replace(/\s+/g, ' ')).toBe(
+      'CKB held: rose from 8,040 CKB on 2022-03-18 to 20,101 CKB.'
+    );
+    // the last figure is the last day's, its exact value its title
+    const figures = sentence().querySelectorAll('[data-ckb-amount]');
+    expect(figures).toHaveLength(2);
+    expect(figures[1]).toHaveAttribute('title', '20,101.9932795 CKB');
   });
 });

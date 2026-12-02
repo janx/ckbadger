@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { seriesShape, type ShapeDay } from '@/lib/series-shape';
 import { ckbAmountText } from '@/lib/amount-form';
+import hands from '@/__tests__/fixtures/objects/hands-of-community-history.json';
+import mnft from '@/__tests__/fixtures/scripts/mnft-family-history.json';
 
 /**
  * Polish 2026-11-26, finding 3.4: one function reads a series' shape for the sentence over a
@@ -200,7 +202,9 @@ describe('the turns a sentence can say: only where their printed figures differ'
         ],
         summary
       )
-    ).toEqual({ kind: 'moved', turns: [first, last], since: '2024-01-03' });
+      // re-pinned on purpose (lane A7b, board 18, ask 3): the change on 2024-01-03, 3,000.9 to
+      // 3,000.2, prints "3,000" on both days, so no day is named (it was `since: '2024-01-03'`)
+    ).toEqual({ kind: 'moved', turns: [first, last], since: null });
   });
 
   it('keeps a turn that prints apart from both its neighbours, beside one that does not', () => {
@@ -264,5 +268,106 @@ describe('the turns a sentence can say: only where their printed figures differ'
         summary
       )
     ).toEqual({ kind: 'flat', value: BigInt('267999995509'), since: '2024-01-01' });
+  });
+});
+
+/**
+ * Lane A7b (board 18, ask 3; the owner's word of 2026-12-01, "只有那一天的变化从数字上看得出来时才写
+ * “unchanged since”；看不出来就不写日期。不加新词。"): the Hands of Community class said "rose from
+ * 8,040 CKB on 2022-03-18 to 20,101 CKB; unchanged since 2024-12-20". 20,101 first printed on
+ * 2022-08-21; the change on 2024-12-20 was a fall of 0.00001423 CKB, "20,101" on both days, and a
+ * reader dates the rise by it. The day the last value began is said only where that day's change
+ * prints apart: the figure printed for the day before and the figure printed for that day differ,
+ * by the sentence's own print. Where they print alike no day is said, and no other in its place.
+ */
+describe('the day a sentence says its last value began: only where that day’s change prints apart', () => {
+  /** The page's print of a CKB figure in prose: the summary form, cut (R5). */
+  const summary = (shannons: bigint) => ckbAmountText(shannons, 'summary');
+  /** A recorded series' days, each day's whole as the route states it. */
+  const recorded = (data: readonly { date: string; values: { capacity: string } }[]) =>
+    data.map((d) => day(d.date, BigInt(d.values.capacity)));
+
+  it('names no day whose change prints alike (the Hands of Community class, as recorded)', () => {
+    const days = recorded(hands.history.data);
+    const at = days.findIndex((d) => d.date === '2024-12-20');
+    // the recorded change on that day: 20,101.99329373 → 20,101.9932795, both "20,101"
+    expect(days[at - 1].value).toBe(BigInt('2010199329373'));
+    expect(days[at].value).toBe(BigInt('2010199327950'));
+    expect(days.slice(at).every((d) => d.value === days[at].value)).toBe(true);
+    expect(summary(days[at - 1].value)).toBe(summary(days[at].value));
+    expect(seriesShape(days, summary)).toEqual({
+      kind: 'moved',
+      turns: [day('2022-03-18', BigInt('804000000000')), days[days.length - 1]],
+      since: null,
+    });
+  });
+
+  it('names the day where its change prints apart (the M-NFT family, as recorded)', () => {
+    const days = recorded(mnft.chart.data);
+    const at = days.findIndex((d) => d.date === '2025-09-15');
+    // 6,168,276 CKB on 2025-09-14, 6,168,389 CKB from 2025-09-15
+    expect(summary(days[at - 1].value)).toBe('6,168,276');
+    expect(summary(days[at].value)).toBe('6,168,389');
+    const shape = seriesShape(days, summary);
+    expect(shape.kind === 'moved' && shape.since).toBe('2025-09-15');
+  });
+
+  /**
+   * Every series of two to five days over each alphabet: values a hair apart across each band of
+   * the summary print (a step of 1 CKB from 1,000 up, 0.01 from 1, a shannon under 1), the ask's
+   * own figures among them.
+   */
+  const ALPHABETS: readonly (readonly string[])[] = [
+    // "1,999", "2,000", "2,000", "2,000", "2,001"
+    ['199999999999', '200000000000', '200000001423', '200099999999', '200100000000'],
+    // "0.99999999", "1", "1", "1", "1.01"
+    ['99999999', '100000000', '100000001', '100999999', '101000000'],
+    // the class: "8,040", then "20,101" three times, "20,102"
+    ['804000000000', '2010199327950', '2010199329373', '2010199785519', '2010200000000'],
+    // "0", "0.00000001", "1", "1,000", "1,000"
+    ['0', '1', '100000000', '100000000000', '100000000001'],
+  ];
+  function* series(alphabet: readonly string[]): Generator<ShapeDay[]> {
+    for (let length = 2; length <= 5; length++)
+      for (let n = 0; n < alphabet.length ** length; n++) {
+        const days: ShapeDay[] = [];
+        for (let i = 0, rest = n; i < length; i++, rest = Math.floor(rest / alphabet.length))
+          days.push(day(`2024-01-0${i + 1}`, BigInt(alphabet[rest % alphabet.length])));
+        yield days;
+      }
+  }
+
+  it('names the day exactly where the figures of that day and the day before differ', () => {
+    let named = 0;
+    let unnamed = 0;
+    for (const alphabet of ALPHABETS)
+      for (const days of series(alphabet)) {
+        const shape = seriesShape(days, summary);
+        // the first day of the last run of one exact value
+        let start = days.length - 1;
+        while (start > 0 && days[start - 1].value === days[days.length - 1].value) start--;
+        if (shape.kind !== 'moved') continue;
+        const held = start < days.length - 1;
+        const apart = summary(days[start - 1].value) !== summary(days[start].value);
+        expect(shape.since, days.map((d) => d.value).join(' → ')).toBe(
+          held && apart ? days[start].date : null
+        );
+        if (held && apart) named++;
+        if (held && !apart) unnamed++;
+      }
+    // both sides of the rule are met, many times over
+    expect(named).toBeGreaterThan(100);
+    expect(unnamed).toBeGreaterThan(100);
+  });
+
+  it('names the day its last value began wherever every value prints apart, as before', () => {
+    for (const alphabet of ALPHABETS)
+      for (const days of series(alphabet)) {
+        const shape = seriesShape(days, whole);
+        if (shape.kind !== 'moved') continue;
+        let start = days.length - 1;
+        while (start > 0 && days[start - 1].value === days[days.length - 1].value) start--;
+        expect(shape.since).toBe(start < days.length - 1 ? days[start].date : null);
+      }
   });
 });
