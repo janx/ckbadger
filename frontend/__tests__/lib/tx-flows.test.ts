@@ -89,6 +89,122 @@ const token = (delta: string): ItemDelta => ({
   symbol: 'iCKB',
   decimals: 8,
 });
+
+// G7: a consumed withdrawing cell identifies its own holder. The action is an independent
+// owner+capacity multiset check; neither it nor an output identifies which input paid whom.
+describe('completed Nervos DAO withdrawals as sources', () => {
+  const complete = (owner: WrittenParty, capacity: string, compensation: string) => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action: 'withdraw_complete',
+    metadata: { capacity, compensation, lockHash: owner.lockHash },
+  });
+  const input = (owner: WrittenParty, capacity: string): TxCell => ({
+    ...withdrawingCell(owner, capacity, '100'),
+  });
+  const draw = (
+    people: WrittenParty[],
+    requests: { owner: WrittenParty; capacity: string; compensation: string }[],
+    fee: string,
+    outputs: TxCell[] = []
+  ) => {
+    const actions = requests.map(({ owner, capacity, compensation }) =>
+      complete(owner, capacity, compensation)
+    ) as GlobalActivity['protocolActions'];
+    const compensation = requests.reduce((n, r) => n + BigInt(r.compensation), BigInt(0));
+    return txFlows({
+      hash: HASH,
+      activity: { participants: withRouteMovements(people), protocolActions: actions },
+      fee,
+      compensation,
+      cells: { inputs: requests.map((r) => input(r.owner, r.capacity)), outputs },
+    });
+  };
+  const conservation = (flows: TxFlow[]) =>
+    flows.forEach((flow) =>
+      expect(flow.from.reduce((n, e) => n + e.amount, BigInt(0))).toBe(
+        flow.to.reduce((n, e) => n + e.amount, BigInt(0))
+      )
+    );
+
+  it('draws a same-lock pure completion through one DAO node, with principal and compensation separate', () => {
+    const holder = party('aaaaaa', '896220520127');
+    const flows = draw(
+      [holder],
+      [{ owner: holder, capacity: '40000000000000', compensation: '896220521063' }],
+      '936'
+    );
+    conservation(flows);
+    expect(flows.map((f) => [f.key, f.asset.kind])).toEqual([['dao-complete', 'dao-complete']]);
+    expect(flows[0].from.map((e) => [e.t, e.amount.toString()])).toEqual([
+      ['compensation', '896220521063'],
+      ['complete', '40000000000000'],
+    ]);
+    expect(flows[0].to.map((e) => [e.t, e.amount.toString()])).toEqual([
+      ['party', '40896220520127'],
+      ['miner', '936'],
+    ]);
+  });
+
+  it('uses each consumed holder and repeated equal-capacity inputs without pairing them to recipients', () => {
+    const a = party('aaaaaa', '-200');
+    const b = party('bbbbbb', '-200');
+    const recipient = party('cccccc', '399');
+    const requests = [a, a, b, b].map((owner) => ({ owner, capacity: '100', compensation: '0' }));
+    const flows = draw([a, b, recipient], requests, '1');
+    conservation(flows);
+    expect(flows).toHaveLength(1);
+    expect(
+      flows[0].from.map((e) => [
+        e.t,
+        (e as { party?: ParticipantInfo }).party?.lockHash ?? null,
+        e.amount,
+      ])
+    ).toEqual([
+      ['complete', a.lockHash, BigInt(200)],
+      ['complete', b.lockHash, BigInt(200)],
+    ]);
+    expect(flows[0].to.map((e) => [e.t, e.amount])).toEqual([
+      ['party', BigInt(399)],
+      ['miner', BigInt(1)],
+    ]);
+  });
+
+  it('keeps an ordinary giver and completed inputs in one CKB flow, with no attribution to either recipient', () => {
+    const holder = party('aaaaaa', '-1000000000000');
+    const giver = party('bbbbbb', '-9000000000');
+    const first = party('cccccc', '1013413292376');
+    const second = party('dddddd', '8999928600');
+    const flows = draw(
+      [holder, giver, first, second],
+      [{ owner: holder, capacity: '1000000000000', compensation: '13413292376' }],
+      '71400'
+    );
+    conservation(flows);
+    expect(flows.map((f) => f.asset.kind)).toEqual(['ckb']);
+    expect(flows[0].from.map((e) => [e.t, e.amount])).toEqual([
+      ['compensation', BigInt('13413292376')],
+      ['complete', BigInt('1000000000000')],
+      ['party', BigInt('9000000000')],
+    ]);
+    expect(flows[0].to.map((e) => [e.t, e.amount])).toEqual([
+      ['party', BigInt('1013413292376')],
+      ['party', BigInt('8999928600')],
+      ['miner', BigInt(71400)],
+    ]);
+  });
+
+  it('rejects missing or unequal completion input/action multisets with the transaction hash', () => {
+    const holder = party('aaaaaa', '100');
+    const action = complete(holder, '100', '0') as GlobalActivity['protocolActions'][number];
+    const activity = { participants: withRouteMovements([holder]), protocolActions: [action] };
+    const base = { hash: HASH, activity, fee: '0', compensation: BigInt(0) };
+    expect(() => txFlows({ ...base, cells: { inputs: [], outputs: [] } })).toThrow(HASH);
+    expect(() =>
+      txFlows({ ...base, cells: { inputs: [input(holder, '99')], outputs: [] } })
+    ).toThrow(HASH);
+  });
+});
 // re-pinned (lane P1, third round): an activity with no protocol step, as onlyFeeMoved reads it
 // its parties' items with their movement, as the route states it
 const activity = (

@@ -156,6 +156,92 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('completed Nervos DAO shape A', () => {
+  const completed = (owner: WrittenParty, capacity: string, compensation: string) => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action: 'withdraw_complete',
+    metadata: { lockHash: owner.lockHash, capacity, compensation },
+  });
+  const consumed = (owner: WrittenParty, capacity: string): TxCell => ({
+    cellType: 'nervos-dao',
+    capacity,
+    address: owner.address,
+    daoPhase: { phase: 'withdrawing', depositBlock: '100' },
+  });
+  const show = (
+    width: number,
+    people: WrittenParty[],
+    requests: { owner: WrittenParty; capacity: string; compensation: string }[],
+    fee: string,
+    onHover?: (h: WhatMovedHover | null) => void
+  ) => {
+    stubChartWidth(width);
+    const a = activityRead({
+      ...activity(people),
+      protocolActions: requests.map((r) => completed(r.owner, r.capacity, r.compensation)),
+      recognizedTypes: [ITEM_TYPE.dao],
+    });
+    return render(
+      <WhatMoved
+        hash={HASH}
+        activity={a}
+        fee={fee}
+        compensation={requests.reduce((n, r) => n + BigInt(r.compensation), BigInt(0))}
+        cells={{ inputs: requests.map((r) => consumed(r.owner, r.capacity)), outputs: [] }}
+        onHover={onHover}
+      />
+    );
+  };
+
+  it.each([1000, 390])(
+    'draws one DAO node and a distinct compensation source at width %i',
+    (width) => {
+      const holder = party('holder', '25');
+      show(width, [holder], [{ owner: holder, capacity: '100', compensation: '26' }], '1');
+      const frame = screen.getByTestId('tx-what-moved');
+      expect(frame.querySelectorAll('[data-flow]')).toHaveLength(1);
+      expect(frame.querySelector('[data-flow="dao-complete"] [data-flow-plate]')).toHaveTextContent(
+        'Nervos DAO'
+      );
+      expect(frame.querySelector('[data-flow-end="complete"]')).toHaveTextContent(row('holder'));
+      expect(frame.querySelector('[data-flow-end="compensation"]')).toHaveTextContent(
+        'no holder before'
+      );
+      expect(frame.querySelector('[data-flow-end="compensation"]')).toHaveTextContent(
+        'compensation'
+      );
+      expect(frame.querySelector('[data-flow="dao-complete"]')).toHaveAccessibleName(
+        /Nervos DAO.*compensation/
+      );
+      expect(frame.querySelectorAll('[data-dao-step]')).toHaveLength(0);
+    }
+  );
+
+  it('marks the consumed source gold in the mixed CKB flow and hovers it as that source', () => {
+    const holder = party('holder', '-100');
+    const giver = party('giver', '-9');
+    const recipient = party('receiver', '109');
+    const hovered = vi.fn();
+    show(
+      1000,
+      [holder, giver, recipient],
+      [{ owner: holder, capacity: '100', compensation: '1' }],
+      '1',
+      hovered
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame.querySelector('[data-flow="ckb"] [data-flow-end="complete"] > span')).toHaveStyle({
+      background: CLASS_COLORS.dao,
+    });
+    fireEvent.mouseEnter(frame.querySelector('[data-flow-end="complete"]')!);
+    expect(hovered).toHaveBeenLastCalledWith({
+      t: 'complete',
+      party: expect.objectContaining({ lockHash: holder.lockHash }),
+    });
+  });
+});
+
 /**
  * `stubChartWidth`, and an end's lines measured as a browser lays them: each of its lines one row
  * line, and the 4 px of its padding (jsdom has no layout).
