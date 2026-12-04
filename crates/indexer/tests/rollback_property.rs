@@ -14433,3 +14433,448 @@ async fn a_spent_dao_cell_of_another_length_stops_every_path() {
         assert!(line.contains(&hex::encode(tx_hash(0x0301))), "{line}");
     }
 }
+
+// ── Code review 2026-12-04, lane D (D1), option B: a withdrawing cell no deposit stands behind ──
+//
+// A Nervos DAO-typed output of 8 non-zero bytes is a withdrawing cell by RFC
+// 0023's data and by the DAO script, which will spend it in phase 2 and pay it
+// compensation from the block its data names. A transaction can make one where
+// it spends no deposit at the output's index: `dao.c` v0.5.4 marks the outputs
+// it checked with `1 << index` on a 32-bit int, so output 32 shares output 0's
+// mark (lane X7 stage 1, case 08). Today's node refuses it
+// (`DaoScriptSizeVerifier`: in the pool always, in blocks from rfc0044); a
+// block the script alone checked (mainnet before epoch 8,651, testnet before
+// 5,711) could hold one. Reading it exactly needs a re-sync (lane D's
+// DESIGN.md, option A, the owner's to rule); until then both sync paths refuse
+// it at the block that creates it, in the same words, naming it (option B, the
+// lead's decision). On af28b081 the live path stopped at the lifecycle
+// invariant (naming the block, blaming a writer) and the bulk build read the
+// cell as a withdrawal request of no deposit.
+
+/// A, who deposits and asks to withdraw; B, who holds the withdrawing cell no
+/// deposit stands behind.
+const D1_DEPOSITOR: u8 = 0x51;
+const D1_HOLDER: u8 = 0x52;
+const D1_DEPOSIT_TX: u16 = 0x2d01;
+const D1_REQUEST_TX: u16 = 0x2d02;
+const D1_PLAIN_TX: u16 = 0x2d03;
+const D1_SPEND_TX: u16 = 0x2d04;
+/// B's cell is output 32 of A's request: 32 places from the deposit A
+/// withdraws at input and output 0. The transaction has two inputs, so no
+/// deposit is spent at index 32.
+const D1_UNPAIRED_INDEX: u32 = 32;
+
+/// `WitnessArgs { lock: None, input_type: <header_dep_index as u64 LE>,
+/// output_type: None }`: where a phase-2 Nervos DAO input names the header dep
+/// of the block its data names.
+fn dao_withdraw_witness(header_dep_index: u64) -> String {
+    let input_type = header_dep_index.to_le_bytes();
+    let total = 16 + 4 + input_type.len();
+    let mut witness = Vec::with_capacity(total);
+    witness.extend_from_slice(&(total as u32).to_le_bytes());
+    witness.extend_from_slice(&16u32.to_le_bytes());
+    witness.extend_from_slice(&16u32.to_le_bytes());
+    witness.extend_from_slice(&(total as u32).to_le_bytes());
+    witness.extend_from_slice(&(input_type.len() as u32).to_le_bytes());
+    witness.extend_from_slice(&input_type);
+    data(&witness)
+}
+
+/// 0: the genesis funds six cells of 0x30's.
+/// 1: A deposits 1,000 CKB (output 0).
+/// 2: A asks to withdraw it (input 0 → output 0, naming block 1, the deposit's
+///    block as a header dep); outputs 1 to 31 are B's plain cells, and output
+///    32, B's 200 CKB, holds 8 bytes naming block 1 too.
+/// 3: plain.
+/// 4 (`spend`): B spends output 32 as a phase-2 withdrawal (header deps: block
+///    1, the block its data names, and block 2, its own; the witness names
+///    header dep 0) into one 200 CKB cell, so the whole compensation the
+///    Nervos DAO pays for it is the fee. The indexer checks no `since`, so the
+///    synthetic chain leaves the 180-epoch lock out.
+fn d1_chain(spend: bool) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..6).map(|_| plain(FUND, 0x30)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            D1_DEPOSIT_TX,
+            vec![funding(0)],
+            vec![
+                typed(1_000, D1_DEPOSITOR, dao_type(), &[0u8; 8]),
+                plain(FUND - 1_001, D1_DEPOSITOR),
+            ],
+            vec![],
+        )],
+    );
+    let mut outputs = vec![typed(1_000, D1_DEPOSITOR, dao_type(), &1u64.to_le_bytes())];
+    outputs.extend((1..D1_UNPAIRED_INDEX).map(|_| plain(100, D1_HOLDER)));
+    outputs.push(typed(200, D1_HOLDER, dao_type(), &1u64.to_le_bytes()));
+    outputs.push(plain(FUND - 3_100 - 200 - 1, D1_HOLDER));
+    let mut request = tx(
+        D1_REQUEST_TX,
+        vec![input(tx_hash(D1_DEPOSIT_TX), 0), funding(1)],
+        outputs,
+        vec![],
+    );
+    request.header_deps = vec![hex32(block_hash(1))];
+    chain.push(t(2), vec![request]);
+    chain.push(
+        t(3),
+        vec![tx(
+            D1_PLAIN_TX,
+            vec![funding(2)],
+            vec![plain(FUND - 1, 0x53)],
+            vec![],
+        )],
+    );
+    if spend {
+        let mut spend_tx = tx(
+            D1_SPEND_TX,
+            vec![input(tx_hash(D1_REQUEST_TX), D1_UNPAIRED_INDEX)],
+            vec![plain(200, D1_HOLDER)],
+            vec![dao_withdraw_witness(0)],
+        );
+        spend_tx.header_deps = vec![hex32(block_hash(1)), hex32(block_hash(2))];
+        chain.push(t(4), vec![spend_tx]);
+    }
+    chain.blocks
+}
+
+/// THE refusal of B's cell, word for word, as both paths must stop with it:
+/// the cell's out point, the block that creates it, the block its data names,
+/// and why.
+fn d1_refusal() -> String {
+    format!(
+        "Nervos DAO cell 0x{}:32, created in block 2, holds 8 bytes naming block 1, the data of a withdrawing cell (RFC 0023), but its transaction spends no Nervos DAO deposit at input 32, so no deposit stands behind it. This indexer does not read such a cell yet. Nothing in the store is wrong: the chain holds a cell this build refuses, and this build cannot sync past block 2",
+        hex::encode(tx_hash(D1_REQUEST_TX))
+    )
+}
+
+/// The live path refuses B's cell at block 2, the block that creates it,
+/// with [`d1_refusal`], and writes nothing of the refused batch: the domain
+/// rows and the cell payloads are those of block 1. The chain in one batch
+/// stops at the same cell in the same words.
+///
+/// Red on 4ba680ba: the live path stops at the pre-commit lifecycle invariant
+/// ("DAO lifecycle disagrees with the live DAO cells at block 2 … a DAO
+/// transition was lost or duplicated"), which names the block and no cell.
+#[tokio::test]
+async fn live_sync_refuses_a_withdrawing_cell_no_deposit_stands_behind_where_it_is_created_naming_it_and_writes_nothing(
+) {
+    let chain = d1_chain(false);
+    let live = open_stores_on(NETWORK);
+    sync_prefix(&live, &chain, &single_block_plan(chain.len()), 0, 1).await;
+    let rows_before = dump_domain(&live.domain);
+    let cells_before = cell_payloads(&live._append);
+    let error = match write_live_batch(&live.indexer, vec![chain[2].clone()]).await {
+        Ok(()) => panic!("the live path wrote block 2"),
+        Err(error) => error,
+    };
+    assert_eq!(error.root_cause().to_string(), d1_refusal(), "{error:#}");
+    compare_dumps(
+        &dump_domain(&live.domain),
+        &rows_before,
+        "the store after the refused batch vs at block 1",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(
+        cell_payloads(&live._append),
+        cells_before,
+        "CF_CELLS after the refused batch vs at block 1"
+    );
+
+    let one_batch = open_stores_on(NETWORK);
+    let error = match write_live_batch(&one_batch.indexer, chain.clone()).await {
+        Ok(()) => panic!("the live path wrote the chain in one batch"),
+        Err(error) => error,
+    };
+    assert_eq!(error.root_cause().to_string(), d1_refusal(), "{error:#}");
+}
+
+/// The bulk build refuses B's cell at the same block in the same words as the
+/// live path: the two paths' refusals are one text, [`d1_refusal`]. It stops
+/// at block 2, though the chain goes on to the cell's spend, and no
+/// `dao:withdraw_request` names B's lock.
+///
+/// Red on 4ba680ba: the bulk build passes block 2, recording B's cell as a
+/// second `dao:withdraw_request`, and stops only at the spend (block 4), "missing
+/// DAO compensation ARs while building bulk DAO activity input".
+#[tokio::test]
+async fn the_bulk_build_refuses_a_withdrawing_cell_no_deposit_stands_behind_at_the_same_block_in_the_same_words(
+) {
+    let chain = d1_chain(true);
+    let bulk = open_fixture_stores();
+    let bulk_error = match ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &bulk.domain,
+        &bulk._append,
+        &chain,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    ) {
+        Ok(()) => panic!("the bulk build completed over B's cell"),
+        Err(error) => error,
+    };
+    let live = open_stores_on(NETWORK);
+    let mut live_error = None;
+    for block in &chain {
+        if let Err(error) = write_live_batch(&live.indexer, vec![block.clone()]).await {
+            live_error = Some(error);
+            break;
+        }
+    }
+    let live_error = live_error.expect("the live path refuses B's cell");
+    assert_eq!(
+        bulk_error.root_cause().to_string(),
+        live_error.root_cause().to_string(),
+        "the two paths' refusals: bulk {bulk_error:#}\nlive {live_error:#}"
+    );
+    assert_eq!(
+        bulk_error.root_cause().to_string(),
+        d1_refusal(),
+        "{bulk_error:#}"
+    );
+    if let Some(actions) = bulk
+        .domain
+        .get_tx_actions(2, 1, &tx_hash(D1_REQUEST_TX))
+        .unwrap()
+    {
+        let b_lock = hex::encode(lock_hash_of(D1_HOLDER));
+        let b_requests: Vec<_> = actions
+            .protocol_actions
+            .iter()
+            .filter(|a| a.protocol == "dao" && a.action == "withdraw_request")
+            .filter(|a| a.metadata.to_value().unwrap()["lockHash"] == b_lock.as_str())
+            .collect();
+        assert!(
+            b_requests.is_empty(),
+            "the refused bulk build recorded B's cell as a withdrawal request: {b_requests:?}"
+        );
+    }
+}
+
+/// A store the bulk build wrote to block 1, the block before B's cell, taken
+/// over by a restarted indexer: its first live batch refuses at the cell in
+/// [`d1_refusal`]'s words (not at the lifecycle invariant) and writes nothing.
+///
+/// Red on 4ba680ba: the first live batch stops at the pre-commit lifecycle
+/// invariant, naming block 2 and no cell.
+#[tokio::test]
+async fn the_first_live_batch_after_a_bulk_build_refuses_a_withdrawing_cell_no_deposit_stands_behind_at_the_cell(
+) {
+    let chain = d1_chain(false);
+    let FixtureStores {
+        domain,
+        _append: append,
+        _dirs,
+    } = open_fixture_stores();
+    startup_label_import(&domain, NETWORK).unwrap();
+    ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &domain,
+        &append,
+        &chain[..=1],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap_or_else(|e| panic!("bulk build to block 1: {e:#}"));
+    let indexer = restart(domain.clone(), append.clone(), NETWORK)
+        .unwrap_or_else(|e| panic!("restart after the bulk build to block 1: {e:#}"));
+    let rows_before = dump_domain(&domain);
+    let cells_before = cell_payloads(&append);
+    let error = match write_live_batch(&indexer, vec![chain[2].clone()]).await {
+        Ok(()) => panic!("the first live batch after the bulk build wrote block 2"),
+        Err(error) => error,
+    };
+    assert_eq!(error.root_cause().to_string(), d1_refusal(), "{error:#}");
+    compare_dumps(
+        &dump_domain(&domain),
+        &rows_before,
+        "the store after the refused batch vs as the bulk build left it",
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+    assert_eq!(cell_payloads(&append), cells_before);
+}
+
+/// A guard that stays green: a withdrawal request at its deposit's index (2),
+/// beside a plain output and a new deposit at output 0 (8 zero bytes) in the
+/// same transaction, is paired on both sync paths, which write one store: A's
+/// deposit requested by output 2, C's new deposit live.
+#[tokio::test]
+async fn a_withdrawal_request_at_its_deposits_index_beside_other_outputs_is_paired_alike_by_both_sync_paths(
+) {
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..4).map(|_| plain(FUND, 0x30)).collect(),
+    );
+    chain.push(
+        t(1),
+        vec![tx(
+            0x2e01,
+            vec![funding(0)],
+            vec![
+                plain(100, D1_DEPOSITOR),
+                plain(100, D1_DEPOSITOR),
+                typed(1_000, D1_DEPOSITOR, dao_type(), &[0u8; 8]),
+                plain(FUND - 1_201, D1_DEPOSITOR),
+            ],
+            vec![],
+        )],
+    );
+    let mut request = tx(
+        0x2e02,
+        vec![funding(1), funding(2), input(tx_hash(0x2e01), 2)],
+        vec![
+            typed(500, 0x54, dao_type(), &[0u8; 8]),
+            plain(100, 0x54),
+            typed(1_000, D1_DEPOSITOR, dao_type(), &1u64.to_le_bytes()),
+            plain(2 * FUND - 601, 0x54),
+        ],
+        vec![],
+    );
+    request.header_deps = vec![hex32(block_hash(1))];
+    chain.push(t(2), vec![request]);
+    let tip = chain.blocks.len() - 1;
+    let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain.blocks, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
+    for (way, store) in [
+        ("the bulk build", &bulk.domain),
+        ("a block a batch", &per_block.domain),
+        ("one batch", &one_batch.domain),
+    ] {
+        let deposit = store
+            .get_dao_deposit(&keys::encode_outpoint(&tx_hash(0x2e01), 2))
+            .unwrap()
+            .unwrap_or_else(|| panic!("{way}: A's deposit"));
+        assert_eq!(
+            (
+                deposit.status,
+                deposit.withdraw_request_tx.as_deref(),
+                deposit.withdraw_request_output_index
+            ),
+            (1, Some(tx_hash(0x2e02).as_slice()), Some(2)),
+            "{way}: A's deposit is requested by output 2"
+        );
+        let new_deposit = store
+            .get_dao_deposit(&keys::encode_outpoint(&tx_hash(0x2e02), 0))
+            .unwrap()
+            .unwrap_or_else(|| panic!("{way}: the new deposit at output 0"));
+        assert_eq!(new_deposit.status, 0, "{way}");
+    }
+}
+
+/// A guard that stays green: one transaction withdraws 62 deposits, each
+/// request at its own deposit's index, so outputs 32 to 61 share `dao.c`'s
+/// marks with outputs 0 to 29 and every one of them is paired. Both sync paths
+/// pair all 62 and write one store.
+#[tokio::test]
+async fn sixty_two_withdrawal_requests_in_one_transaction_are_each_paired_alike_by_both_sync_paths()
+{
+    const REQUESTS: u32 = 62;
+    let t = |n: u64| T_EVENING + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        (0..2).map(|_| plain(FUND, 0x30)).collect(),
+    );
+    let mut deposits: Vec<_> = (0..REQUESTS)
+        .map(|_| typed(200, D1_DEPOSITOR, dao_type(), &[0u8; 8]))
+        .collect();
+    deposits.push(plain(FUND - 200 * u64::from(REQUESTS) - 1, D1_DEPOSITOR));
+    chain.push(t(1), vec![tx(0x2f01, vec![funding(0)], deposits, vec![])]);
+    let mut inputs: Vec<_> = (0..REQUESTS).map(|i| input(tx_hash(0x2f01), i)).collect();
+    inputs.push(funding(1));
+    let mut outputs: Vec<_> = (0..REQUESTS)
+        .map(|_| typed(200, D1_DEPOSITOR, dao_type(), &1u64.to_le_bytes()))
+        .collect();
+    outputs.push(plain(FUND - 1, D1_DEPOSITOR));
+    let mut request = tx(0x2f02, inputs, outputs, vec![]);
+    request.header_deps = vec![hex32(block_hash(1))];
+    chain.push(t(2), vec![request]);
+    let tip = chain.blocks.len() - 1;
+    let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain.blocks, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
+    for (way, store) in [
+        ("the bulk build", &bulk.domain),
+        ("a block a batch", &per_block.domain),
+        ("one batch", &one_batch.domain),
+    ] {
+        assert_eq!(
+            (
+                store.count_dao_deposits_by_status(0).unwrap(),
+                store.count_dao_deposits_by_status(1).unwrap()
+            ),
+            (0, u64::from(REQUESTS)),
+            "{way}: every deposit is requested"
+        );
+        for i in 0..REQUESTS {
+            let deposit = store
+                .get_dao_deposit(&keys::encode_outpoint(&tx_hash(0x2f01), i as i16))
+                .unwrap()
+                .unwrap_or_else(|| panic!("{way}: deposit {i}"));
+            assert_eq!(
+                deposit.withdraw_request_output_index,
+                Some(i as i16),
+                "{way}: deposit {i} is requested by output {i}"
+            );
+        }
+    }
+}
+
+/// A cellbase spends no deposit, so a withdrawing cell of one has no deposit
+/// behind it. A dev chain's genesis can issue one; mainnet's and testnet's
+/// genesis hold no Nervos DAO cell. Both sync paths refuse it at block 0 in the
+/// same words, through the live DAO writer's cellbase branch and the bulk
+/// sequencer.
+///
+/// Red with the fix reverse-applied (the base 4ba680ba's source): the live
+/// path stops at the lifecycle invariant at block 0, naming no cell; the bulk
+/// build completes.
+#[tokio::test]
+async fn a_genesis_withdrawing_cell_is_refused_alike_by_both_sync_paths() {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        vec![
+            plain(FUND, 0x30),
+            plain(FUND, 0x30),
+            typed(300, 0x55, dao_type(), &7u64.to_le_bytes()),
+        ],
+    );
+    chain.push(T_EVENING, vec![]);
+    let expected = format!(
+        "Nervos DAO cell 0x{}:2, created in block 0, holds 8 bytes naming block 7, the data of a withdrawing cell (RFC 0023), but its transaction spends no Nervos DAO deposit at input 2, so no deposit stands behind it. This indexer does not read such a cell yet. Nothing in the store is wrong: the chain holds a cell this build refuses, and this build cannot sync past block 0",
+        hex::encode(tx_hash(0xc000))
+    );
+    let bulk = open_fixture_stores();
+    let bulk_error = match ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &bulk.domain,
+        &bulk._append,
+        &chain.blocks,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    ) {
+        Ok(()) => panic!("the bulk build completed over a genesis withdrawing cell"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        bulk_error.root_cause().to_string(),
+        expected,
+        "{bulk_error:#}"
+    );
+    let live = open_stores_on(NETWORK);
+    let live_error = match write_live_batch(&live.indexer, vec![chain.blocks[0].clone()]).await {
+        Ok(()) => panic!("the live path wrote a genesis withdrawing cell"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        live_error.root_cause().to_string(),
+        expected,
+        "{live_error:#}"
+    );
+}

@@ -1,4 +1,5 @@
 import type { Cell } from '@/lib/api';
+import { daoPhaseOf, type TxCell } from '@/lib/tx-flows';
 
 /**
  * A Nervos DAO-typed cell outside the Nervos DAO lifecycle (lane X7): its data is any length but 8,
@@ -8,8 +9,10 @@ import type { Cell } from '@/lib/api';
  * with no `daoInfo` (no lifecycle holds it), and as `daoPhase: {phase: 'unspendable', dataLength}`
  * on the transaction detail. The chain admits one beside a withdrawal request: the Nervos DAO script
  * marks the outputs it has checked with a 32-bit shift, so output k and output k ± 32 share a mark
- * and the second is passed over (executed on a CKB dev chain, lane X7 stage 1). The script will not
- * spend it (it refuses data that is not 8 bytes), so its CKB cannot move again.
+ * and the second is passed over (executed on a CKB dev chain, lane X7 stage 1). A chain's genesis
+ * block can issue one too: no script checks block 0, and it is the only block whose cellbase may
+ * carry a type script (code review 2026-12-04, U2). The script will not spend it (it refuses data
+ * that is not 8 bytes), so its CKB cannot move again.
  *
  * Its words, the owner's (BRIEF-X7-STAGE2, decision 6), the page's kind line and its short form on
  * a transaction's tile, each the parts of one separator-joined list. Every place that says what such
@@ -79,4 +82,17 @@ export function daoUnspendable(
 export function daoMarkPartner(index: number): number | null {
   if (!Number.isSafeInteger(index) || index < 0 || index >= 64) return null;
   return index < 32 ? index + 32 : index - 32;
+}
+
+/**
+ * A transaction's outputs that are such cells, by their ids on the transaction page (`out:<i>`, its
+ * script groups' and tiles' ids): the outputs whose phase the transaction's detail states
+ * `unspendable`, read by `daoPhaseOf` (the page's one reading of a cell's Nervos DAO phase, which
+ * refuses a Nervos DAO cell that states none). Empty where it creates none (code review 2026-12-04,
+ * U3: the page's script groups said of such an output's lock group "attached, runs when spent").
+ */
+export function daoUnspendableOutputIds(hash: string, outputs: readonly TxCell[]): string[] {
+  return outputs.flatMap((output, i) =>
+    daoPhaseOf(hash, 'output', i, output) === 'unspendable' ? [`out:${i}`] : []
+  );
 }

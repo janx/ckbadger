@@ -33,6 +33,7 @@ import {
   holderParts,
   retiredLineageEnd,
   signingText,
+  versionNumbers,
   type CodeHolder,
 } from '@/lib/script-lineage';
 import type { ShortSize } from '@/lib/shorten';
@@ -387,35 +388,53 @@ function ckbDecimal(shannons: string, context: string): string {
   return cutScaledInteger(exactUnsignedInteger(shannons, context), SHANNONS_PER_CKB, 8);
 }
 
-/** The history's time axis: where a chart day falls (% of the plot) and the upgrade days on it. */
-function historyAxis(
+/** A day the code was deployed on, as the plot draws it: its versions and where it falls (%). */
+interface UpgradeDay {
+  day: string;
+  versions: number[];
+  at: number;
+}
+
+/**
+ * The code's deployment days the history draws, each where its day falls (% of the plot), and
+ * whether one of them replaced the code (a deployment after the lineage's first), which is what
+ * "Dashed lines mark the days its code was replaced" says of them. Only a day the plot draws is
+ * on its axis (code review 2026-12-04, S2): a deployment before the plot's first day — before a
+ * window, or before the history's own first day (M-NFT's first, Quantum-Resistant Lock's) — or
+ * after its last is no mark, never one at the plot's edge, a day nothing happened to the code.
+ */
+function historyUpgradeDays(
   chart: StackedAreaChartResponse,
   lineage: readonly ScriptHistoryMarkerApi[] | null,
   numbers: ReadonlyMap<string, number>
-) {
+): { upgradeDays: UpgradeDay[]; replaced: boolean } {
+  const first = chart.data[0]?.date;
+  const last = chart.data.at(-1)?.date;
   const scale = Math.max(chart.data.length - 1, 1);
-  const position = (day: string) => {
-    const at = chart.data.findIndex((p) => p.date >= day);
-    return at < 0 ? null : (at / scale) * 100;
-  };
-  const upgradeDays = new Map<string, number[]>();
-  for (const marker of lineage ?? []) {
+  const position = (day: string) =>
+    first === undefined || last === undefined || day < first || day > last
+      ? null
+      : (chart.data.findIndex((p) => p.date >= day) / scale) * 100;
+  const days = new Map<string, UpgradeDay>();
+  let replaced = false;
+  (lineage ?? []).forEach((marker, index) => {
     const n = marker.versionHash ? numbers.get(marker.versionHash) : undefined;
-    if (n === undefined) continue;
-    upgradeDays.set(marker.indexedDay, [...(upgradeDays.get(marker.indexedDay) ?? []), n]);
-  }
-  return { position, upgradeList: [...upgradeDays] };
+    const at = position(marker.indexedDay);
+    if (n === undefined || at === null) return;
+    const day = days.get(marker.indexedDay) ?? { day: marker.indexedDay, versions: [], at };
+    days.set(marker.indexedDay, { ...day, versions: [...day.versions, n] });
+    if (index > 0) replaced = true;
+  });
+  return { upgradeDays: [...days.values()], replaced };
 }
 
 /** Dashed upgrade lines over a panel, on the plot's x: from the plots' value gutter (`left`). */
 function UpgradeLines({
-  upgradeList,
-  position,
+  upgradeDays,
   attribute,
   left,
 }: {
-  upgradeList: readonly [string, number[]][];
-  position: (day: string) => number | null;
+  upgradeDays: readonly UpgradeDay[];
   attribute: 'data-upgrade-line' | 'data-upgrade-tick';
   left: number;
 }) {
@@ -425,17 +444,14 @@ function UpgradeLines({
       className="pointer-events-none absolute inset-y-0 right-[10px]"
       style={{ left: `${left}px` }}
     >
-      {upgradeList.map(([day]) => {
-        const at = position(day);
-        return at === null ? null : (
-          <span
-            key={day}
-            {...{ [attribute]: day }}
-            className="absolute inset-y-0 border-l border-dashed"
-            style={{ left: `${at}%`, borderColor: BOARD_INKS.quiet }}
-          />
-        );
-      })}
+      {upgradeDays.map(({ day, at }) => (
+        <span
+          key={day}
+          {...{ [attribute]: day }}
+          className="absolute inset-y-0 border-l border-dashed"
+          style={{ left: `${at}%`, borderColor: BOARD_INKS.quiet }}
+        />
+      ))}
     </div>
   );
 }
@@ -453,14 +469,12 @@ const LABEL_GAP = 8;
  * its versions are the timeline's ticks and the versions table's rows.
  */
 function UpgradeLabels({
-  upgradeList,
-  position,
+  upgradeDays,
   width,
   plotName,
   left,
 }: {
-  upgradeList: readonly [string, number[]][];
-  position: (day: string) => number | null;
+  upgradeDays: readonly UpgradeDay[];
   width: number | null;
   plotName: string;
   /** The plots' value gutter: the plot, and these labels, start after it. */
@@ -470,10 +484,7 @@ function UpgradeLabels({
   const plot = width - 10 - left;
   const taken: [number, number][] = [[0, LABEL_PAD * 2 + plotName.length * LABEL_ADVANCE]];
   const placed: { day: string; text: string; at: number; right: boolean }[] = [];
-  const days = upgradeList
-    .map(([day, versions]) => ({ day, versions, at: position(day) }))
-    .filter((d): d is { day: string; versions: number[]; at: number } => d.at !== null)
-    .sort((a, b) => b.at - a.at);
+  const days = [...upgradeDays].sort((a, b) => b.at - a.at);
   for (const { day, versions, at } of days) {
     const text = versions.map((n) => `v${n}`).join(' · ');
     const w = text.length * LABEL_ADVANCE;
@@ -579,7 +590,7 @@ export function ScriptHistoryFigure({
     const plotLeft = alignedPlotLeft([held, occupied]);
     return { data, held, occupied, plotLeft, helds };
   }, [chart, family.name]);
-  const { position, upgradeList } = historyAxis(chart, lineage, numbers);
+  const { upgradeDays } = historyUpgradeDays(chart, lineage, numbers);
   // The token and collection plots' name: the same stack (occupied, free above it) in the same
   // unit; the page's h1 says which script, and a script's name has no length bound (lane A5).
   const plotName = HELD_PLOT_NAME;
@@ -614,15 +625,9 @@ export function ScriptHistoryFigure({
         ]}
       />
       <div ref={ref} data-testid="script-history" className="relative min-w-0">
-        <UpgradeLines
-          upgradeList={upgradeList}
-          position={position}
-          attribute="data-upgrade-line"
-          left={plotLeft}
-        />
+        <UpgradeLines upgradeDays={upgradeDays} attribute="data-upgrade-line" left={plotLeft} />
         <UpgradeLabels
-          upgradeList={upgradeList}
-          position={position}
+          upgradeDays={upgradeDays}
           width={width}
           plotName={plotName}
           left={plotLeft}
@@ -799,7 +804,9 @@ export function ScriptHistoryReading({
 
 /**
  * How to read the history (tier 2 since hierarchy v3, C2): what occupied and free mean, the dashed
- * upgrade days, and the peak of CKB held with the occupied part now.
+ * upgrade days, and the script's peak of CKB held with the occupied part now. The peak is the
+ * history's, the same at every range (code review 2026-12-04, S1: it was the window's peak, said
+ * as the script's; at 30 d a flat window "peaked" on its first day).
  */
 export function ScriptHistoryNotes({
   family,
@@ -813,9 +820,14 @@ export function ScriptHistoryNotes({
   /** Spans inside a paragraph (table-rows L1-5) instead of two paragraphs. */
   inline?: boolean;
 }) {
-  if (chart && chart.totalPeak === undefined)
-    throw new Error(`${family.name} capacity history has no totalPeak`);
-  const peak = chart?.totalPeak;
+  if (chart && chart.historyPeak === undefined)
+    throw new Error(`${family.name} capacity history has no historyPeak`);
+  const peak = chart?.historyPeak;
+  // the dashed lines are said where the figure draws one that replaced the code (code review
+  // 2026-12-04, S2: the sentence stood beside a window that drew none)
+  const replacedDrawn = chart
+    ? historyUpgradeDays(chart, lineage, versionNumbers(family)).replaced
+    : false;
   const capacity = BigInt(family.ownedCapacitySum);
   const occupiedNow = BigInt(family.ownedKnowledgeSum);
   return (
@@ -824,7 +836,7 @@ export function ScriptHistoryNotes({
         A cell must hold enough CKB to pay for its own bytes.{' '}
         <span style={{ color: DATA_COLOR }}>Occupied</span> is that cost for every cell{' '}
         {family.name} guards; <span className="text-text">free</span> is CKB its owners keep there.
-        {lineage && lineage.length > 1 ? ' Dashed lines mark the days its code was replaced.' : ''}
+        {replacedDrawn ? ' Dashed lines mark the days its code was replaced.' : ''}
       </NoteSentence>
       {inline && peak && ' '}
       {peak && (

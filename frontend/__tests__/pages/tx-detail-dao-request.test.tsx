@@ -179,12 +179,15 @@ describe('the lede beside a request into another lock’s cell and an item', () 
 
   // main: "… 837,103 CKB moved from ckb1…qset0fn7 and ckb1…qs90vtph to ckb1…7cskl5zx. …" iCKB
   // Logic's three deposit cells became WR Owned-Owner's request cells; what reached the user is the
-  // seven completed withdrawals' CKB and their compensation, which WR Owned-Owner's cells gave
-  it('an iCKB request beside completed withdrawals: who gave what reached the party (0xc5e0032f…0daf)', async () => {
+  // seven completed withdrawals' CKB and their compensation, which WR Owned-Owner's cells gave.
+  // Lane G7 drew those withdrawals as the CKB's sources (the `dao-complete` flow, no ordinary giver)
+  // and the lede lost what reached the user (code review 2026-12-04, G1): it says what arrived, and
+  // names no giver; the withdrawals' own sentence says whose cells they were
+  it('an iCKB request beside completed withdrawals: what reached the party, no giver named (0xc5e0032f…0daf)', async () => {
     serve(ickbBesideWithdrawals);
     render(<TransactionDetailPage />);
     expect(await lede()).toBe(
-      '300,098 iCKB left ckb1…7cskl5zx: 98.17 to ckb1…qs0q3akl, and 299,999 burnt. ckb1…qset0fn7 asked to withdraw 3 Nervos DAO deposits. ckb1…qset0fn7 withdrew 7 Nervos DAO deposits, each with its compensation.'
+      '300,098 iCKB left ckb1…7cskl5zx: 98.17 to ckb1…qs0q3akl, and 299,999 burnt. 837,103 CKB arrived at ckb1…7cskl5zx. ckb1…qset0fn7 asked to withdraw 3 Nervos DAO deposits. ckb1…qset0fn7 withdrew 7 Nervos DAO deposits, each with its compensation.'
     );
   });
 

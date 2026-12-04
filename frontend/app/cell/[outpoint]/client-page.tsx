@@ -527,16 +527,26 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
             </p>
             {unspendable && (
               // Lane X7: why the chain accepted a Nervos DAO-typed cell outside the DAO lifecycle,
-              // in one sentence, with the transaction's own indices where the page has them
+              // in one sentence, with the transaction's own indices where the page has them. A cell
+              // of the genesis block (by the block the API states created it) was checked by no
+              // script: the node stores block 0 at its init and verifies none of its transactions,
+              // and no later cellbase may carry a type script (code review 2026-12-04, U2), so every
+              // other such cell's transaction ran the Nervos DAO script and the mark is the cause
               <p
                 data-testid="cell-dao-unspendable-why"
                 className="text-text text-body max-w-measure"
               >
-                The chain accepted it because the Nervos DAO script marks the outputs it has checked
-                with a 32-bit shift, so{' '}
-                {partner === null
-                  ? 'an output and the output 32 places from it share a mark.'
-                  : `output ${cell.outputIndex} and output ${partner} share a mark.`}
+                {cell.createdAtBlock === 0 ? (
+                  "The chain accepted it because the genesis block issued it, and no script runs on the genesis block's transactions."
+                ) : (
+                  <>
+                    The chain accepted it because the Nervos DAO script marks the outputs it has
+                    checked with a 32-bit shift, so{' '}
+                    {partner === null
+                      ? 'an output and the output 32 places from it share a mark.'
+                      : `output ${cell.outputIndex} and output ${partner} share a mark.`}
+                  </>
+                )}
               </p>
             )}
             <CellMicroscope

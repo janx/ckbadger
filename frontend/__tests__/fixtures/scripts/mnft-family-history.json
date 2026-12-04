@@ -2,7 +2,8 @@
   "source": {
     "api": "http://localhost:8193, local main 295bd545's API on the live mainnet store",
     "family": "GET /api/v1/scripts/M-NFT at 2026-12-01T10:27:25+08:00",
-    "chart": "GET /api/v1/scripts/M-NFT/charts/capacity-history at 2026-12-01T10:18:52+08:00"
+    "chart": "GET /api/v1/scripts/M-NFT/charts/capacity-history at 2026-12-01T10:18:52+08:00",
+    "renamed": "the chart's totalPeak is named historyPeak, as the route now names it (code review 2026-12-04, S1); an unranged answer's peak is the history's, the same value"
   },
   "family": {
     "familyId": "m-nft",
@@ -17051,6 +17052,6 @@
       "freeCapacity": { "date": "2023-04-21", "value": "4744261608491" },
       "occupiedCapacity": { "date": "2023-04-21", "value": "624697600000000" }
     },
-    "totalPeak": { "date": "2023-04-21", "value": "629441861608491" }
+    "historyPeak": { "date": "2023-04-21", "value": "629441861608491" }
   }
 }

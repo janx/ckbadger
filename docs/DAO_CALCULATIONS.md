@@ -232,9 +232,29 @@ another length is valid only in a block the script alone checked (mainnet
 before epoch 8,651, testnet before 5,711), read, not executed. A count of every
 Nervos DAO-typed cell on mainnet found none, to block 21,155,237.
 
-A withdrawing-shaped cell (8 non-zero bytes) with no deposit at its input index
-is a withdrawing cell by the rule and stays one; today's node refuses it, and
-mainnet has none.
+A withdrawing cell (8 non-zero bytes) whose transaction spends no Nervos DAO
+deposit at its index has no deposit behind it:
+
+- **How it gets onto a chain.** `dao.c` checks a deposit's withdrawing cell at
+  the deposit's own index, and the same 32-bit mark passes over an output 32
+  places from a request. A block the script alone checked can therefore hold
+  one beside a request.
+- **The pairing.** It is by index and decided once, from the transaction that
+  creates the cell: `DaoParser::first_unpaired_withdrawing_output`.
+- **What the script does with it.** It spends such a cell in phase 2 when the
+  block its data names comes before its own. It pays compensation out of `S`
+  with no deposit behind it.
+- **What reading it would take.** Reading it exactly would put that
+  compensation into the partition below: frozen while the cell lives, claimed
+  when it is spent. That needs the named block's AR in the bulk build and a
+  store change.
+- **What the indexer does until then.** Both sync paths refuse it at the block
+  that creates it, before anything of that block is written. They stop with one
+  sentence naming the cell, its block and the block its data names
+  (`UnpairedWithdrawingCellError`).
+- **Where it can exist.** Today's node refuses to create one
+  (`DaoScriptSizeVerifier`). Mainnet has none to block 21,155,237. Testnet's
+  history before epoch 5,711 has not been counted.
 
 ### Lifecycle aggregation
 

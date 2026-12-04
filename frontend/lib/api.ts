@@ -3531,9 +3531,14 @@ interface StackedAreaChartResponse {
   title: string;
   /** F2 charts group (R8 contract): each series' peak, by series key. */
   peaks?: Record<string, ChartPeakF2>;
-  // group scripts (F2-4), R2b-b: script capacity histories only — the first day with the
-  // greatest used + unused (shannons); null for an empty series.
-  totalPeak?: { date: string; value: string } | null;
+  /**
+   * Script capacity histories only: the history's peak, whatever day the window opens (code review
+   * 2026-12-04, S1) — the first day of the history holding the greatest CKB (`capacity`,
+   * shannons), from its first day through the answer's last day; for every window a page asks
+   * (it ends at the last complete day) the unranged history's peak; null for an answer of no day.
+   * It was `totalPeak`, the window's own first greatest day, which the page stated as the script's.
+   */
+  historyPeak?: { date: string; value: string } | null;
   /**
    * Script capacity histories only (lane L7): the history's own first day, whatever window was
    * asked; before the answer's first day where the window opens inside the history (its first day

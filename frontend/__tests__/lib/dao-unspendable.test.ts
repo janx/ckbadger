@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Cell, TransactionDetailWithActivity } from '@/lib/api';
 import { cellInventoryItem } from '@/lib/cell-inventory';
+import { daoUnspendableOutputIds } from '@/lib/dao-unspendable';
 import { nervosDaoDeposits, nervosDaoRequestPairs, txFlows, type TxCells } from '@/lib/tx-flows';
 import unspendable from '@/__tests__/fixtures/cell-inventory/dao-unspendable.json';
 import case02 from '@/__tests__/fixtures/tx-dao-unspendable-case02.json';
@@ -87,5 +88,25 @@ describe('a Nervos DAO-typed cell outside the DAO lifecycle on the transaction p
     expect(() =>
       nervosDaoRequestPairs(tx.hash, activity, { inputs: cells.inputs, outputs } as TxCells)
     ).toThrow(/output 0 \(nervos-dao, unspendable \(0 bytes\), 100100000000 shannons, /);
+  });
+});
+
+// Code review 2026-12-04, U3: the transaction page names its outputs that can never be spent in its
+// script groups, by their ids there, read from each output's phase as the detail states it
+describe('the transaction page’s outputs that can never be spent', () => {
+  it('are the outputs whose phase is unspendable, by their ids on the page', () => {
+    expect(daoUnspendableOutputIds(tx.hash, cells.outputs)).toEqual(['out:32']);
+  });
+
+  it('are none where no output is such a cell: the request cell is no such cell', () => {
+    expect(daoUnspendableOutputIds(tx.hash, cells.outputs.slice(0, 32))).toEqual([]);
+  });
+
+  // the one reading of a phase (`daoPhaseOf`): a Nervos DAO cell that states none is refused
+  it('refuses a Nervos DAO output that states no phase, naming it', () => {
+    const outputs = cells.outputs.map((o, i) => (i === 32 ? { ...o, daoPhase: undefined } : o));
+    expect(() => daoUnspendableOutputIds(tx.hash, outputs)).toThrow(
+      /: output 32 \(nervos-dao, no phase, 20000000000 shannons, .*\) is a Nervos DAO cell that states no phase$/
+    );
   });
 });

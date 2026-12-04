@@ -62,6 +62,7 @@ import {
   registeredNameBy,
 } from '@/components/transaction/transaction-cell-tiles';
 import { ScriptGroupLegend, ScriptGroupMatrix } from '@/components/transaction/script-group-matrix';
+import { daoUnspendableOutputIds } from '@/lib/dao-unspendable';
 import {
   groupCells,
   groupHref,
@@ -595,8 +596,9 @@ function TxSummary({
   const feeOnly = onlyFeeMoved(activity, flows);
   // the CKB leg beside the items (lane P1, third round; review p-logic-chain NOTE 2: an NFT sale
   // said the NFT and not the payment): where an item moved, the CKB that reached parties is said
-  // after it, from the CKB flow's parties
-  const ckbFlow = flows.find((f) => f.key === 'ckb');
+  // after it, from the CKB flow's parties. The CKB flow is the one What moved draws: keyed
+  // `dao-complete` where completed Nervos DAO withdrawals are its only sources (`txFlows`)
+  const ckbFlow = flows.find((f) => f.asset.kind === 'ckb' || f.asset.kind === 'dao-complete');
   const partiesOf = (ends: readonly FlowEnd[]) =>
     ends.flatMap((e) => (e.t === 'party' ? [e.party] : []));
   const completedInCkb = ckbFlow?.from.some((end) => end.t === 'complete') ?? false;
@@ -607,14 +609,26 @@ function TxSummary({
         BigInt(0)
       )
     : BigInt(0);
+  // beside completed withdrawals the leg names no giver ("… arrived at B"; code review 2026-12-04,
+  // G1): the withdrawal's sentence says its holder, compensation entered from no holder before,
+  // an ordinary giver is said by its own sentence, and no source is paired with a receiver
   const moves: TxMovement[] =
-    items.some((m) => m.item !== null) && ckbFlow && !completedInCkb && ckbFlow.received > BigInt(0)
-      ? [...items, { item: null, from: partiesOf(ckbFlow.from), to: partiesOf(ckbFlow.to) }]
+    items.some((m) => m.item !== null) && ckbFlow && ckbFlow.received > BigInt(0)
+      ? [
+          ...items,
+          {
+            item: null,
+            from: completedInCkb ? [] : partiesOf(ckbFlow.from),
+            to: partiesOf(ckbFlow.to),
+          },
+        ]
       : items;
   const flowOf = (item: ItemDelta | null) => {
-    const key = item ? flowKey(item) : 'ckb';
-    const flow = flows.find((f) => f.key === key);
-    if (!flow) throw new Error(`${activity.txHash}: no flow ${key} for a movement it states`);
+    const flow = item ? flows.find((f) => f.key === flowKey(item)) : ckbFlow;
+    if (!flow)
+      throw new Error(
+        `${activity.txHash}: no flow ${item ? flowKey(item) : 'of CKB'} for a movement it states`
+      );
     return flow;
   };
   const mark = activityClassMark(activity);
@@ -2178,7 +2192,9 @@ export default function TransactionDetailPage() {
         <DetailSection
           title="Script groups"
           actions={
-            <ScriptGroupLegend>
+            <ScriptGroupLegend
+              unspendableOutputIds={daoUnspendableOutputIds(hash, tx.outputs ?? [])}
+            >
               <span data-testid="tx-groups-ran">
                 {isProvisional
                   ? 'will run when committed'
@@ -2201,6 +2217,7 @@ export default function TransactionDetailPage() {
             groups={matrix.groups}
             lit={lit}
             onHover={setHover}
+            unspendableOutputIds={daoUnspendableOutputIds(hash, tx.outputs ?? [])}
           />
         </DetailSection>
 

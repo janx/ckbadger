@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import {
   cellsInWords,
+  ScriptGroupLegend,
   ScriptGroupMatrix,
   type MatrixGroup,
 } from '@/components/transaction/script-group-matrix';
@@ -586,5 +587,106 @@ describe('the matrix head keeps the word that tells two names apart (polish 6.4)
       '.bit Time Info',
       'plain',
     ]);
+  });
+});
+
+/**
+ * Code review 2026-12-04, U3: the transaction page passes its outputs that can never be spent (Nervos
+ * DAO-typed cells outside the DAO lifecycle, by each output's stated phase), and an attached group
+ * names, per output, which of its outputs cannot be spent: never the whole group where only some
+ * are such cells, and nothing of whether the others can be. A page that knows of none, main's words.
+ */
+describe('ScriptGroupMatrix on a transaction that creates outputs that can never be spent', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const four = [0, 1, 2, 3].map((i) => ({
+    id: `out:${i}`,
+    top: i === 1 || i === 2 ? 'DAO' : 'plain',
+    label: `out #${i}`,
+    cap: BigInt(20000000000),
+  }));
+  const attached = (cellIds: string[]): MatrixGroup => ({
+    id: 'lock:attached:0xa1',
+    kind: 'lock',
+    name: 'Default Lock',
+    sub: () => 'args 0x',
+    ran: false,
+    cellIds,
+    witness: null,
+    code: () => null,
+    cycles: null,
+  });
+  const draw = (width: number, cellIds: string[], ids: readonly string[]) => {
+    stubChartWidth(width);
+    return render(
+      <>
+        <ScriptGroupLegend unspendableOutputIds={ids} />
+        <ScriptGroupMatrix
+          txHash="0xtx"
+          inputs={[]}
+          outputs={four}
+          groups={[attached(cellIds)]}
+          unspendableOutputIds={ids}
+        />
+      </>
+    );
+  };
+  /** The group's text, a count's no-break space read as a space. */
+  const row = () =>
+    document
+      .querySelector('[data-group-row="lock:attached:0xa1"]')!
+      .textContent!.replace(/\s+/g, ' ');
+
+  it('names the two such outputs of a group of four, in the matrix and in the list', () => {
+    const ids = ['out:1', 'out:2'];
+    const { unmount } = draw(4000, ['out:0', 'out:1', 'out:2', 'out:3'], ids);
+    expect(screen.getByRole('table', { name: 'Script groups' })).toBeInTheDocument();
+    expect(row()).toContain(
+      'attached; output 1, 2 cannot be spent; other grouped outputs share this group'
+    );
+    expect(document.body.textContent).toContain('attached to outputs');
+    expect(document.body.textContent).not.toContain('runs when spent');
+    unmount();
+    draw(358, ['out:0', 'out:1', 'out:2', 'out:3'], ids);
+    expect(row()).toContain(
+      'guards 4 outputs: 0 to 3; output 1, 2 cannot be spent; other grouped outputs share this group'
+    );
+    expect(document.body.textContent).not.toContain('for the next spend');
+  });
+
+  it('says a group of such outputs alone cannot be spent, with no other output to name', () => {
+    draw(4000, ['out:1', 'out:2'], ['out:1', 'out:2']);
+    expect(row()).toContain('attached; output 1, 2 cannot be spent');
+    expect(row()).not.toContain('other grouped outputs');
+  });
+
+  it('keeps main’s words for a group that guards none of them, and where there are none', () => {
+    const { unmount } = draw(4000, ['out:0', 'out:3'], ['out:1']);
+    expect(row()).toContain('attached, runs when spent');
+    expect(row()).not.toContain('cannot be spent');
+    unmount();
+    draw(4000, ['out:0', 'out:1', 'out:2', 'out:3'], []);
+    expect(row()).toContain('attached, runs when spent');
+    expect(document.body.textContent).toContain('attached, runs when spent');
+    expect(document.body.textContent).not.toContain('attached to outputs');
+  });
+
+  it('refuses an output said to be unspendable that the transaction does not have', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => draw(4000, ['out:0'], ['out:7'])).toThrow(
+      '0xtx: the output out:7 said to be unspendable is no output of it'
+    );
+    quiet.mockRestore();
+  });
+
+  it('refuses a cell page’s one output and a transaction’s together', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(<ScriptGroupLegend unspendableOutputId="out:1" unspendableOutputIds={['out:1']} />)
+    ).toThrow("script groups: given both a cell page's unspendable output and a transaction's");
+    quiet.mockRestore();
   });
 });

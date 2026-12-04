@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) use ckbadger_common::dao::calculate_dao_compensation_from_ar;
 
+use crate::parser::dao::UnpairedWithdrawingCellError;
 use crate::parser::{DaoParser, DaoPhase, ParsedDaoDeposit};
 use crate::sync::dao_helpers::{DaoConsumedMap, DaoConsumedRow};
 use crate::sync::types::TxData;
@@ -137,9 +138,11 @@ pub struct DaoTransition {
 
 /// The outputs of one transaction as the DAO lifecycle sees them.
 struct DaoTxOutputs {
-    /// Per output index: the DAO cell carrying a deposit block number there,
-    /// if any. RFC-0023 puts the withdraw request for the deposit at input
-    /// index `i` at output index `i`, so this is indexed, never searched.
+    /// Per output index: the withdrawing DAO cell there (8 bytes naming a
+    /// block), if any. RFC-0023 puts the withdraw request for the deposit at
+    /// input index `i` at output index `i`, so this is indexed, never
+    /// searched; one no deposit stands behind is refused
+    /// (`refuse_an_unpaired_withdrawing_output`).
     requests: Vec<Option<NewDaoOutput>>,
     /// Non-DAO outputs, as `(output_index, lock_hash)`: withdraw-to candidates.
     withdraw_to_candidates: Vec<(i16, Vec<u8>)>,
@@ -167,17 +170,20 @@ impl LiveDaoBatch {
             if tx.is_cellbase {
                 // A cellbase makes no DAO transition. A DAO-typed output of one
                 // (a dev chain's genesis can issue it) is still read here by the
-                // one rule, as every transaction's is (READ-B7 B5): a deposit or
-                // a withdrawing cell of a cellbase starts no lifecycle, and a
-                // cell outside the lifecycle (`DaoPhase::Unspendable`) is in
-                // none. The phases read are not used.
-                dao_tx_outputs(network, tx).with_context(|| {
+                // one rule, as every transaction's is (READ-B7 B5): a deposit of
+                // a cellbase starts no lifecycle, and a cell outside the
+                // lifecycle (`DaoPhase::Unspendable`) is in none. A cellbase
+                // spends no deposit, so a withdrawing cell of one has no deposit
+                // behind it: the one pairing refuses it, as the bulk sequencer
+                // does.
+                let outputs = dao_tx_outputs(network, tx).with_context(|| {
                     format!(
                         "reading a cellbase's DAO outputs: block={}, tx=0x{}",
                         tx.block_number,
                         hex::encode(tx.hash)
                     )
                 })?;
+                refuse_an_unpaired_withdrawing_output(tx, &outputs, |_| false)?;
                 continue;
             }
             batch
@@ -359,6 +365,9 @@ impl LiveDaoBatch {
             .get(&tx.block_number)
             .ok_or_else(|| anyhow!("missing DAO AR for live batch block {}", tx.block_number))?;
         let outputs = dao_tx_outputs(network, tx)?;
+        // The inputs this transaction spends as Nervos DAO deposits, by index:
+        // the one pairing's other half (after the inputs, below).
+        let mut deposit_inputs: Vec<usize> = Vec::new();
 
         for (input_index, input) in tx.inputs.iter().enumerate() {
             let output_index = i16::try_from(input.previous_output_index).map_err(|_| {
@@ -411,15 +420,18 @@ impl LiveDaoBatch {
             let as_deposit = self.lookup_deposit(store, &outpoint_key)?;
             let as_request = self.lookup_request(store, &outpoint_key)?;
             match (as_deposit, as_request) {
-                (Some(entry), None) => self.apply_withdraw_request(
-                    tx,
-                    block_ar,
-                    input_index,
-                    outpoint,
-                    outpoint_key,
-                    entry,
-                    &outputs,
-                )?,
+                (Some(entry), None) => {
+                    deposit_inputs.push(input_index);
+                    self.apply_withdraw_request(
+                        tx,
+                        block_ar,
+                        input_index,
+                        outpoint,
+                        outpoint_key,
+                        entry,
+                        &outputs,
+                    )?
+                }
                 (None, Some(deposit_key)) => self.apply_withdraw_completion(
                     store,
                     tx,
@@ -445,6 +457,13 @@ impl LiveDaoBatch {
                 }
             }
         }
+
+        // THE pairing: every withdrawing output is the request of the deposit
+        // spent at its index (each was consumed above), else it is refused
+        // before anything of its block is written.
+        refuse_an_unpaired_withdrawing_output(tx, &outputs, |index| {
+            deposit_inputs.contains(&index)
+        })?;
 
         // Outputs after inputs, as the chain applies them: a transaction can
         // never spend a cell it creates.
@@ -676,6 +695,31 @@ impl LiveDaoBatch {
         self.entries.insert(deposit_key, entry);
         self.withdrawals_completed += 1;
         Ok(())
+    }
+}
+
+/// THE pairing on the live path ([`DaoParser::first_unpaired_withdrawing_output`]):
+/// the first withdrawing output of `tx` whose input at its index is no Nervos
+/// DAO deposit (`input_is_deposit`) is refused
+/// ([`UnpairedWithdrawingCellError`]), in the words the bulk sequencer uses.
+fn refuse_an_unpaired_withdrawing_output(
+    tx: &TxData,
+    outputs: &DaoTxOutputs,
+    input_is_deposit: impl Fn(usize) -> bool,
+) -> Result<()> {
+    let withdrawing = outputs
+        .requests
+        .iter()
+        .enumerate()
+        .filter_map(|(index, output)| output.as_ref().map(|output| (index, output.deposit_block)));
+    match DaoParser::first_unpaired_withdrawing_output(withdrawing, input_is_deposit) {
+        None => Ok(()),
+        Some((index, named_block)) => {
+            Err(
+                UnpairedWithdrawingCellError::new(&tx.hash, index, tx.block_number, named_block)
+                    .into(),
+            )
+        }
     }
 }
 
