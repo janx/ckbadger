@@ -598,9 +598,14 @@ function flowName(
           `${end.cells === 1 ? 'a' : end.cells.toLocaleString('en-US')} Nervos DAO withdrawal ${end.cells === 1 ? 'cell' : 'cells'}`
         );
       } else if (end.t === 'deposit') {
-        // whose cell it is: the one giver's own ("it still holds"), one of the givers', another's
+        // whose cell it is: the one giver's own ("it still holds"), one of the givers', another's.
+        // The givers are the flow's parties that gave, a completed withdrawal's holder among them
+        // (code review 2026-12-04, G2: a renew's deposit read "another party holds"), whether or
+        // not the side is folded: the name counts a fold's parties too
         const cells = end.cells === 1 ? 'a Nervos DAO cell' : `${end.cells} Nervos DAO cells`;
-        const givers = from.flatMap((e) => (e.t === 'party' ? [e.party] : []));
+        const givers = flow.from.flatMap((e) =>
+          e.t === 'party' || e.t === 'complete' ? [e.party] : []
+        );
         parts.push(
           `${cells} ${end.still ? 'it still holds' : givers.includes(end.party) ? 'one of them holds' : 'another party holds'}`
         );
