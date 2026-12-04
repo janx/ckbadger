@@ -1046,6 +1046,14 @@ mod tests {
         );
     }
 
+    /// Code review 2026-12-04 (D2): a cell of one byte is named "(1 byte)" in
+    /// the result line, not "(1 bytes)".
+    #[test]
+    fn the_result_line_names_a_cell_of_one_byte_in_the_singular() {
+        let outside = BTreeMap::from([(outpoint_key("0xdd", 32), (200, 1))]);
+        assert_eq!(outside_list(&outside), ": 0xdd:32 (1 byte)");
+    }
+
     /// The DAO-032 shape: ckbadger keeps a request the chain has spent.
     #[test]
     fn a_spent_request_still_pending_in_the_lifecycle_is_a_finding() {
