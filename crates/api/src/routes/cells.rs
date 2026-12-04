@@ -6072,6 +6072,9 @@ mod tests {
     /// bytes, the lengths a dev chain committed, and 7 non-zero bytes) is a
     /// cell in no DAO lifecycle, `dao_unspendable_cell`: one `data` segment
     /// over its bytes, none for 0 bytes. Lane B7 refused it as a broken store.
+    /// One byte (the dev chain's case 12, one zero byte at output 32) is
+    /// "1 byte", in the summary and the segment alike (code review
+    /// 2026-12-04, U1: its page read "data · 1 zero bytes").
     #[test]
     fn test_analyze_cell_data_reads_a_dao_cell_of_another_length_as_unspendable() {
         let info = positioned(LiveCellInfo {
@@ -6083,20 +6086,22 @@ mod tests {
             ),
             ..make_payload()
         });
-        for (data, words) in [
-            (vec![0u8; 0], None),
-            (vec![0u8; 7], Some("7 zero bytes")),
-            (vec![0u8; 9], Some("9 zero bytes")),
-            (vec![0u8; 16], Some("16 zero bytes")),
-            (vec![0x11u8; 7], Some("7 bytes")),
+        for (data, count, words) in [
+            (vec![0u8; 0], "0 bytes of data", None),
+            (vec![0u8; 1], "1 byte of data", Some("1 zero byte")),
+            (vec![0x11u8; 1], "1 byte of data", Some("1 byte")),
+            (vec![0u8; 7], "7 bytes of data", Some("7 zero bytes")),
+            (vec![0u8; 9], "9 bytes of data", Some("9 zero bytes")),
+            (vec![0u8; 16], "16 bytes of data", Some("16 zero bytes")),
+            (vec![0x11u8; 7], "7 bytes of data", Some("7 bytes")),
         ] {
             let analysis = analyze(&info, &data).expect("cell data analysis");
             let decode = analysis.deterministic.expect("a Nervos DAO cell's decode");
             assert_eq!(decode.kind, "dao_unspendable_cell", "{} bytes", data.len());
             assert!(
-                decode
-                    .summary
-                    .contains(&format!("{} bytes of data", data.len())),
+                decode.summary.starts_with(&format!(
+                    "Nervos DAO type, neither a deposit nor a withdrawal request: {count}, "
+                )),
                 "{}",
                 decode.summary
             );
