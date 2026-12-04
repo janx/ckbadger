@@ -14,8 +14,13 @@ pub const DAO_CODE_HASH: &str =
 pub enum DaoPhase {
     /// A deposit cell: 8 zero bytes.
     Deposit,
-    /// A withdrawing cell (phase 1's output): 8 bytes naming the block of the
-    /// deposit it withdraws, never 0.
+    /// A withdrawing cell: 8 bytes naming a block, never 0.
+    ///
+    /// Phase 1's output names the block of the deposit it withdraws. Whether a
+    /// deposit stands behind a withdrawing cell is the creating transaction's
+    /// fact ([`DaoParser::first_unpaired_withdrawing_output`]), not the data's.
+    /// One that no deposit stands behind is refused
+    /// ([`UnpairedWithdrawingCellError`]).
     Withdrawing { deposit_block: u64 },
     /// A Nervos DAO-typed cell whose data is not 8 bytes, whatever its bytes
     /// (lane X7): neither a deposit nor a withdrawing cell, in no DAO
@@ -65,6 +70,58 @@ impl DaoPhase {
 /// The data length of a Nervos DAO cell in the DAO lifecycle (RFC 0023).
 const DAO_DATA_LEN: usize = 8;
 
+/// THE refusal of a withdrawing Nervos DAO cell that no deposit stands behind
+/// (code review 2026-12-04, D1, option B), in the same words on both sync
+/// paths. Such a cell holds 8 non-zero bytes ([`DaoPhase::Withdrawing`]) at an
+/// output index where its transaction spends no Nervos DAO deposit
+/// ([`DaoParser::first_unpaired_withdrawing_output`]).
+///
+/// How a chain can hold one:
+/// - `dao.c` marks the outputs it has checked with `1 << index` on a 32-bit
+///   `int`, so outputs `k` and `k ± 32` share a mark.
+/// - A block that the script alone checked passes such a cell: mainnet before
+///   epoch 8,651, testnet before 5,711.
+/// - Today's node refuses it (`DaoScriptSizeVerifier`; lane X7 stage 1, case
+///   08).
+/// - Mainnet holds none, to block 21,155,237. Testnet's history before epoch
+///   5,711 has never been counted.
+///
+/// What the chain does with it: the Nervos DAO script spends it as a phase-2
+/// withdrawal when the block its data names comes before its own. It is then
+/// paid compensation out of the DAO's `S`, with no deposit behind it.
+///
+/// Why this indexer refuses it: reading it exactly needs a store change and a
+/// re-sync (lane D's DESIGN.md, option A), which the owner rules on. Until
+/// then, both paths stop at the block that creates it, before anything of that
+/// block is written: the live DAO writer (`LiveDaoBatch`) and the bulk
+/// sequencer. A cellbase is refused the same way: it spends no deposit.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "Nervos DAO cell 0x{tx_hash}:{output_index}, created in block {block}, holds 8 bytes naming block {named_block}, the data of a withdrawing cell (RFC 0023), but its transaction spends no Nervos DAO deposit at input {output_index}, so no deposit stands behind it. This indexer does not read such a cell yet. Nothing in the store is wrong: the chain holds a cell this build refuses, and this build cannot sync past block {block}"
+)]
+pub struct UnpairedWithdrawingCellError {
+    /// The creating transaction's hash, lower-case hex without `0x`.
+    tx_hash: String,
+    output_index: usize,
+    /// The block that creates the cell.
+    block: i64,
+    /// The block its 8 bytes name.
+    named_block: u64,
+}
+
+impl UnpairedWithdrawingCellError {
+    /// The refusal of output `output_index` of transaction `tx_hash`, created
+    /// in `block`, whose data names `named_block`.
+    pub fn new(tx_hash: &[u8], output_index: usize, block: i64, named_block: u64) -> Self {
+        Self {
+            tx_hash: hex::encode(tx_hash),
+            output_index,
+            block,
+            named_block,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedDaoDeposit {
     pub tx_hash: Vec<u8>,
@@ -110,10 +167,22 @@ impl DaoParser {
     /// that reads one (the live DAO writer, the activity builder, the daily
     /// DAO deltas, the live-cell summary, the bulk facts builder, verify, and
     /// the API's transaction detail, cell page, holdings and tx-pool mirror),
-    /// by the data's length alone: 8 zero bytes are a deposit, any other 8
-    /// bytes a withdrawing cell naming its deposit's block (u64 little-endian),
-    /// any other length, whatever its bytes, [`DaoPhase::Unspendable`]. The
-    /// caller has identified the cell as the DAO's ([`Self::is_dao_code_hash`]).
+    /// by the data's length alone:
+    /// - 8 zero bytes: a deposit;
+    /// - any other 8 bytes: a withdrawing cell naming a block (u64
+    ///   little-endian);
+    /// - any other length, whatever its bytes: [`DaoPhase::Unspendable`].
+    ///
+    /// The named block is its deposit's when a deposit stands behind it. That
+    /// is the creating transaction's fact, which the live DAO writer and the
+    /// bulk sequencer decide with [`Self::first_unpaired_withdrawing_output`]
+    /// before any other site reads the cell. They refuse a withdrawing cell no
+    /// deposit stands behind, so every later indexer site, and every API site
+    /// that reads the store, meets only paired ones. The exception is the
+    /// API's provisional detail of a transaction the node has committed and
+    /// the store has not indexed: it reads such an output by its data alone.
+    /// The caller has identified the cell as the DAO's
+    /// ([`Self::is_dao_code_hash`]).
     pub fn phase(data: &[u8]) -> DaoPhase {
         if !Self::is_lifecycle_len(data.len()) {
             return DaoPhase::Unspendable {
@@ -135,6 +204,32 @@ impl DaoParser {
     /// [`DaoPhase::Unspendable`].
     pub fn is_lifecycle_len(data_len: usize) -> bool {
         data_len == DAO_DATA_LEN
+    }
+
+    /// THE Nervos DAO pairing (RFC 0023; `dao.c` v0.5.4, lines 518-533 and
+    /// 591-604): output `k` of a transaction is the withdrawing cell of a
+    /// deposit exactly when its input `k` is a Nervos DAO deposit cell. The
+    /// script checks a deposit's withdrawing cell at the deposit's own index,
+    /// and nowhere else.
+    ///
+    /// [`Self::phase`] reads a withdrawing cell by its data alone, 8 bytes
+    /// naming a block. Whether a deposit stands behind it is a fact of the
+    /// transaction that creates it, and this function is where every sync
+    /// path decides it: the live DAO writer and the bulk sequencer.
+    ///
+    /// `withdrawing_outputs` holds the transaction's withdrawing outputs, as
+    /// `(output index, what the caller keeps of it)`, in output order.
+    /// `input_is_deposit` answers whether the input at an index is a Nervos DAO
+    /// deposit cell (a cellbase spends none). The result is the first
+    /// withdrawing output no deposit stands behind, if any. Both paths refuse
+    /// it ([`UnpairedWithdrawingCellError`]).
+    pub fn first_unpaired_withdrawing_output<T>(
+        withdrawing_outputs: impl IntoIterator<Item = (usize, T)>,
+        input_is_deposit: impl Fn(usize) -> bool,
+    ) -> Option<(usize, T)> {
+        withdrawing_outputs
+            .into_iter()
+            .find(|(index, _)| !input_is_deposit(*index))
     }
 
     /// The deposits `cells` (the outputs of transaction `tx_hash`) create:
@@ -201,6 +296,65 @@ impl DaoParser {
 mod tests {
     use super::*;
     use crate::rpc::parse_hex_to_bytes;
+
+    /// THE pairing (code review 2026-12-04, D1): a withdrawing output is paired
+    /// exactly when its input at the same index is a deposit. The first that
+    /// is not comes back, with what the caller keeps of it.
+    #[test]
+    fn the_pairing_finds_the_first_withdrawing_output_no_deposit_stands_behind() {
+        fn deposits_at(indices: &[usize]) -> impl Fn(usize) -> bool + '_ {
+            move |k| indices.contains(&k)
+        }
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output(Vec::<(usize, u64)>::new(), |_| false),
+            None,
+            "no withdrawing output"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output([(0, 12u64)], deposits_at(&[0])),
+            None,
+            "a request at its deposit's index"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output([(0, 12u64), (32, 12)], deposits_at(&[0])),
+            Some((32, 12)),
+            "dao.c's 32-bit mark: output 32 beside the request at 0, no deposit at input 32"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output([(1, 7u64)], deposits_at(&[0])),
+            Some((1, 7)),
+            "a deposit at another index stands behind nothing else"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output([(0, 5u64)], |_| false),
+            Some((0, 5)),
+            "a cellbase spends no deposit"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output((0..62).map(|k| (k, 1u64)), |k| k < 62),
+            None,
+            "62 requests, outputs 32 to 61 sharing dao.c's marks with 0 to 29, each paired"
+        );
+        assert_eq!(
+            DaoParser::first_unpaired_withdrawing_output([(3, 1u64), (5, 2)], |_| false),
+            Some((3, 1)),
+            "the first of two, in output order"
+        );
+    }
+
+    /// THE refusal names the cell's out point, the block that creates it, the
+    /// block its data names and why, and blames no writer.
+    #[test]
+    fn the_refusal_names_the_cell_its_block_the_block_its_data_names_and_why() {
+        let error = UnpairedWithdrawingCellError::new(&[0xab; 32], 32, 2, 1);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Nervos DAO cell 0x{}:32, created in block 2, holds 8 bytes naming block 1, the data of a withdrawing cell (RFC 0023), but its transaction spends no Nervos DAO deposit at input 32, so no deposit stands behind it. This indexer does not read such a cell yet. Nothing in the store is wrong: the chain holds a cell this build refuses, and this build cannot sync past block 2",
+                "ab".repeat(32)
+            )
+        );
+    }
 
     #[test]
     fn test_is_dao_code_hash() {
