@@ -5,7 +5,8 @@
  * `days` ends there; `from`/`to` are taken where `to` is not after it, refused (the route's 400)
  * where it is; a window answers the whole history's days inside it, from the history's own first
  * day where the window opens before it, and says where the history began (`firstDay`); its
- * `totalPeak` is the window's first greatest day.
+ * `historyPeak` is the history's first greatest day from its first day through the window's last
+ * (code review 2026-12-04, S1: it was `totalPeak`, the window's own).
  */
 interface Day {
   date: string;
@@ -47,15 +48,14 @@ export function windowOfHistory<T extends WholeHistory>(whole: T, asked: Asked) 
   );
   const held = (day: Day) =>
     whole.series.reduce((sum, series) => sum + BigInt(day.values[series.key]), BigInt(0));
-  const peak = data.reduce<Day | null>(
-    (best, day) => (!best || held(day) > held(best) ? day : best),
-    null
-  );
+  const peak = whole.data
+    .filter((day) => day.date <= to)
+    .reduce<Day | null>((best, day) => (!best || held(day) > held(best) ? day : best), null);
   return {
     ...whole,
     data,
     firstDay: data.length ? firstDay : null,
-    totalPeak: peak ? { date: peak.date, value: held(peak).toString() } : null,
+    historyPeak: peak ? { date: peak.date, value: held(peak).toString() } : null,
   };
 }
 

@@ -2,7 +2,8 @@
   "source": {
     "api": "http://localhost:8190, lane L7's API (polish/l7-ranged-history) on the live mainnet store",
     "whole": "GET /api/v1/scripts/Cells%20Account/charts/capacity-history at 2026-12-02T06:21:06+08:00",
-    "year": "GET /api/v1/scripts/Cells%20Account/charts/capacity-history?days=365 at 2026-12-02T06:21:06+08:00"
+    "year": "GET /api/v1/scripts/Cells%20Account/charts/capacity-history?days=365 at 2026-12-02T06:21:06+08:00",
+    "renamed": "each answer's totalPeak is named historyPeak, as the route now names it (code review 2026-12-04, S1); both answers hold the whole 72-day history, so the window's peak is the history's, the same value"
   },
   "whole": {
     "data": [
@@ -606,7 +607,7 @@
         "value": "2000400000000"
       }
     },
-    "totalPeak": {
+    "historyPeak": {
       "date": "2026-11-25",
       "value": "2419200000000"
     },
@@ -1214,7 +1215,7 @@
         "value": "2000400000000"
       }
     },
-    "totalPeak": {
+    "historyPeak": {
       "date": "2026-11-25",
       "value": "2419200000000"
     },
