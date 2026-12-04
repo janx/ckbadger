@@ -906,9 +906,10 @@ fn maybe_parse_dao_decode(
         DaoPhase::Unspendable { data_len } => CellDeterministicDecode {
             kind: "dao_unspendable_cell".to_string(),
             summary: format!(
-                "Nervos DAO type, neither a deposit nor a withdrawal request: {data_len} bytes of \
+                "Nervos DAO type, neither a deposit nor a withdrawal request: {data_len} {} of \
                  data, where a deposit and a withdrawing cell hold 8 (RFC 0023); the Nervos DAO \
-                 script will not spend it"
+                 script will not spend it",
+                bytes_word(data_len)
             ),
             segments: if data_len == 0 {
                 Vec::new()
@@ -928,14 +929,25 @@ fn maybe_parse_dao_decode(
                               no Nervos DAO lifecycle"
                         .to_string(),
                     human_value: if data.iter().all(|byte| *byte == 0) {
-                        format!("{data_len} zero bytes")
+                        format!("{data_len} zero {}", bytes_word(data_len))
                     } else {
-                        format!("{data_len} bytes")
+                        format!("{data_len} {}", bytes_word(data_len))
                     },
                 }]
             },
         },
     }))
+}
+
+/// "byte" for one, "bytes" for any other count (0 included): the noun of a
+/// Nervos DAO-typed cell's data length in its decode (code review
+/// 2026-12-04, U1: a one-byte cell read "1 zero bytes").
+fn bytes_word(count: usize) -> &'static str {
+    if count == 1 {
+        "byte"
+    } else {
+        "bytes"
+    }
 }
 
 fn detect_udt_standard_from_code_hash(
@@ -6072,6 +6084,9 @@ mod tests {
     /// bytes, the lengths a dev chain committed, and 7 non-zero bytes) is a
     /// cell in no DAO lifecycle, `dao_unspendable_cell`: one `data` segment
     /// over its bytes, none for 0 bytes. Lane B7 refused it as a broken store.
+    /// One byte (the dev chain's case 12, one zero byte at output 32) is
+    /// "1 byte", in the summary and the segment alike (code review
+    /// 2026-12-04, U1: its page read "data · 1 zero bytes").
     #[test]
     fn test_analyze_cell_data_reads_a_dao_cell_of_another_length_as_unspendable() {
         let info = positioned(LiveCellInfo {
@@ -6083,20 +6098,22 @@ mod tests {
             ),
             ..make_payload()
         });
-        for (data, words) in [
-            (vec![0u8; 0], None),
-            (vec![0u8; 7], Some("7 zero bytes")),
-            (vec![0u8; 9], Some("9 zero bytes")),
-            (vec![0u8; 16], Some("16 zero bytes")),
-            (vec![0x11u8; 7], Some("7 bytes")),
+        for (data, count, words) in [
+            (vec![0u8; 0], "0 bytes of data", None),
+            (vec![0u8; 1], "1 byte of data", Some("1 zero byte")),
+            (vec![0x11u8; 1], "1 byte of data", Some("1 byte")),
+            (vec![0u8; 7], "7 bytes of data", Some("7 zero bytes")),
+            (vec![0u8; 9], "9 bytes of data", Some("9 zero bytes")),
+            (vec![0u8; 16], "16 bytes of data", Some("16 zero bytes")),
+            (vec![0x11u8; 7], "7 bytes of data", Some("7 bytes")),
         ] {
             let analysis = analyze(&info, &data).expect("cell data analysis");
             let decode = analysis.deterministic.expect("a Nervos DAO cell's decode");
             assert_eq!(decode.kind, "dao_unspendable_cell", "{} bytes", data.len());
             assert!(
-                decode
-                    .summary
-                    .contains(&format!("{} bytes of data", data.len())),
+                decode.summary.starts_with(&format!(
+                    "Nervos DAO type, neither a deposit nor a withdrawal request: {count}, "
+                )),
                 "{}",
                 decode.summary
             );

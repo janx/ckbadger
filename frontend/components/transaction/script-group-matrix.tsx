@@ -84,11 +84,15 @@ const CODE_MIN = 180;
 export function ScriptGroupLegend({
   children,
   unspendableOutputId,
+  unspendableOutputIds,
 }: {
   children?: ReactNode;
   /** Current cell's output, when this legend is embedded on its unspendable cell page. */
   unspendableOutputId?: string;
+  /** The transaction page's: its outputs that can never be spent (`daoUnspendableOutputIds`). */
+  unspendableOutputIds?: readonly string[];
 }) {
+  const unspendable = unspendableOf(unspendableOutputId, unspendableOutputIds, 'script groups');
   return (
     <span className="text-text-dim text-meta flex flex-wrap items-center gap-x-4 gap-y-1">
       {children}
@@ -101,7 +105,7 @@ export function ScriptGroupLegend({
           aria-hidden="true"
           className="border-text-dim h-[9px] w-[9px] rounded-full border-[1.2px]"
         />
-        {unspendableOutputId ? 'attached to outputs' : 'attached, runs when spent'}
+        {unspendable ? 'attached to outputs' : 'attached, runs when spent'}
       </span>
     </span>
   );
@@ -216,21 +220,76 @@ function Pressable({
   );
 }
 
-function cyclesLine(g: MatrixGroup, ranText: string, unspendableOutputId?: string): string {
+/**
+ * The outputs a page knows can never be spent (Nervos DAO-typed cells outside the DAO lifecycle,
+ * lane X7): on a cell page its own output, `self` ("this cell"); on the transaction page each such
+ * output of the transaction, named by its index (code review 2026-12-04, U3). Null where the page
+ * knows of none: every group is said in main's words.
+ */
+interface Unspendable {
+  ids: ReadonlySet<string>;
+  self: string | null;
+}
+
+/** The page's outputs that can never be spent, from the cell page's one id or the transaction's. */
+function unspendableOf(
+  one: string | undefined,
+  many: readonly string[] | undefined,
+  where: string
+): Unspendable | null {
+  if (one !== undefined && many !== undefined)
+    throw new Error(`${where}: given both a cell page's unspendable output and a transaction's`);
+  if (one !== undefined) return { ids: new Set([one]), self: one };
+  return many !== undefined && many.length > 0 ? { ids: new Set(many), self: null } : null;
+}
+
+/**
+ * What a group only attached says of its outputs that can never be spent: "this cell cannot be
+ * spent" on the cell's page, "output 32 cannot be spent" on the transaction's, each such output
+ * named and never the whole group where only some of its outputs are such cells; and that the group
+ * holds other outputs too, with no word on whether those can be spent. Null where it guards none.
+ */
+function unspendableClause(
+  g: MatrixGroup,
+  outputs: readonly MatrixColumn[],
+  unspendable: Unspendable | null
+): string | null {
+  if (unspendable === null) return null;
+  const members = g.cellIds.filter((id) => unspendable.ids.has(id));
+  if (members.length === 0) return null;
+  const who = unspendable.self !== null ? 'this cell' : cellsInWords(members, [], outputs);
+  return members.length < g.cellIds.length
+    ? `${who} cannot be spent; other grouped outputs share this group`
+    : `${who} cannot be spent`;
+}
+
+function cyclesLine(
+  g: MatrixGroup,
+  ranText: string,
+  attached = 'attached, runs when spent'
+): string {
   return (
     g.status ??
     (g.ran
       ? g.cycles === null
         ? ranText
         : `${BigInt(g.cycles).toLocaleString('en-US')} cycles`
-      : unspendableOutputId
-        ? g.cellIds.includes(unspendableOutputId)
-          ? g.cellIds.length === 1
-            ? 'attached; this cell cannot be spent'
-            : 'attached; this cell cannot be spent; other grouped outputs share this group'
-          : 'attached to other outputs'
-        : 'attached, runs when spent')
+      : attached)
   );
+}
+
+/** The matrix's line under a group only attached: what its ○ means for its outputs. */
+function attachedLine(
+  g: MatrixGroup,
+  outputs: readonly MatrixColumn[],
+  unspendable: Unspendable | null
+): string {
+  const clause = unspendableClause(g, outputs, unspendable);
+  return clause !== null
+    ? `attached; ${clause}`
+    : unspendable !== null && unspendable.self !== null
+      ? 'attached to other outputs'
+      : 'attached, runs when spent';
 }
 
 /**
@@ -249,6 +308,7 @@ export function ScriptGroupMatrix({
   lit = null,
   onHover,
   unspendableOutputId,
+  unspendableOutputIds,
 }: {
   txHash: string;
   inputs: readonly MatrixColumn[];
@@ -258,6 +318,8 @@ export function ScriptGroupMatrix({
   onHover?: (hover: TxHover | null) => void;
   /** Current cell's output in the creating transaction, only for its unspendable cell page. */
   unspendableOutputId?: string;
+  /** The transaction page's: its outputs that can never be spent (`daoUnspendableOutputIds`). */
+  unspendableOutputIds?: readonly string[];
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const order: (MatrixColumn | null)[] = [...inputs, null, ...outputs];
@@ -280,6 +342,10 @@ export function ScriptGroupMatrix({
       if (!index.has(id))
         throw new Error(`${txHash}: script group ${g.id} references unknown cell ${id}`);
   }
+  const unspendable = unspendableOf(unspendableOutputId, unspendableOutputIds, txHash);
+  for (const id of unspendable?.ids ?? [])
+    if (!outputs.some((c) => c.id === id))
+      throw new Error(`${txHash}: the output ${id} said to be unspendable is no output of it`);
   const dim = (on: boolean) => lit !== null && !on;
   // The matrix only where every cell column fits (docs/RESPONSIVE_LAYOUT.md rule 4): it is never
   // scrolled or shrunk. Until the box is measured (before the first layout) the matrix is assumed.
@@ -294,7 +360,7 @@ export function ScriptGroupMatrix({
           lit={lit}
           dim={dim}
           onHover={onHover}
-          unspendableOutputId={unspendableOutputId}
+          unspendable={unspendable}
         />
       </div>
     );
@@ -410,7 +476,13 @@ export function ScriptGroupMatrix({
                 </span>
                 <span className="text-text-dim truncate">{unitNode(g.sub('row'))}</span>
                 <span className="text-text-dim">
-                  {unitNode(cyclesLine(g, 'runs here · cycles not available', unspendableOutputId))}
+                  {unitNode(
+                    cyclesLine(
+                      g,
+                      'runs here · cycles not available',
+                      attachedLine(g, outputs, unspendable)
+                    )
+                  )}
                 </span>
               </span>
               <span role="cell" className="min-w-0 pr-3">
@@ -503,7 +575,7 @@ function GroupList({
   lit,
   dim,
   onHover,
-  unspendableOutputId,
+  unspendable,
 }: {
   inputs: readonly MatrixColumn[];
   outputs: readonly MatrixColumn[];
@@ -511,12 +583,13 @@ function GroupList({
   lit: TxLinkSets | null;
   dim: (on: boolean) => boolean;
   onHover?: (hover: TxHover | null) => void;
-  unspendableOutputId?: string;
+  unspendable: Unspendable | null;
 }) {
   return (
     <ul aria-label="Script groups" className="text-small">
       {groups.map((g) => {
         const on = lit?.groups.has(g.id) ?? false;
+        const clause = g.ran ? null : unspendableClause(g, outputs, unspendable);
         return (
           <li
             key={g.id}
@@ -597,13 +670,11 @@ function GroupList({
                   </span>
                   {g.ran
                     ? ''
-                    : unspendableOutputId
-                      ? g.cellIds.includes(unspendableOutputId)
-                        ? g.cellIds.length === 1
-                          ? '; this cell cannot be spent'
-                          : '; this cell cannot be spent; other grouped outputs share this group'
-                        : '; these are other outputs'
-                      : ' for the next spend'}
+                    : clause !== null
+                      ? `; ${clause}`
+                      : unspendable !== null && unspendable.self !== null
+                        ? '; these are other outputs'
+                        : ' for the next spend'}
                 </Pressable>
                 <Separator />{' '}
                 {g.witness === null ? (

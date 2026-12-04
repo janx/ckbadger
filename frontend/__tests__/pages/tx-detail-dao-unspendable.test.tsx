@@ -6,13 +6,14 @@
 //
 // The page says what the cell is on its tile (the cell page's kind line, short); the summary says
 // the request, and does not call the cell a deposit; What moved draws the request and the fee.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import TransactionDetailPage from '@/app/tx/[hash]/client-page';
 import { api, type TransactionDetailWithActivity } from '@/lib/api';
 import case02 from '@/__tests__/fixtures/tx-dao-unspendable-case02.json';
 import transfer from '@/__tests__/fixtures/tx-plain-transfer.json';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 let mockTxHash = '';
 
@@ -225,5 +226,108 @@ describe('the summary’s clause in its other forms', () => {
     // rule for the full stop); the clause flows after it
     const units = [...summary.querySelectorAll('[data-nobreak]')].map(text);
     expect(units.filter((unit) => unit.startsWith('to '))).toEqual(['to ckb1…9qm83gxr;']);
+  });
+});
+
+// Code review 2026-12-04, U3: the transaction page's script groups said of the lock group that
+// guards output 32 "attached, runs when spent" (the matrix and its legend) and "… for the next
+// spend" (the list, a phone's form), though the same transaction detail states output 32's phase
+// `unspendable` and the cell's own page says "this cell cannot be spent". The page reads its outputs'
+// phases and says, per output, which of a group's outputs cannot be spent, in the cell page's words:
+// in case 02 the one lock guards all 33 outputs, so its group is mixed (output 32 the one such
+// cell); in main's transfer re-typed, the group guards that one cell alone. A transaction that
+// creates no such cell keeps main's words.
+describe('the script groups of a transaction that creates a cell that can never be spent', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** The page's attached lock groups (a lock group of outputs only), once drawn. */
+  async function attachedGroups(count: number): Promise<Element[]> {
+    render(<TransactionDetailPage />);
+    await screen.findByTestId('tx-groups-ran');
+    let rows: Element[] = [];
+    await waitFor(() => {
+      rows = [...document.querySelectorAll('[data-group-row^="lock:attached:"]')];
+      expect(rows).toHaveLength(count);
+    });
+    return rows;
+  }
+  /** The section's legend's last entry: what a ○ (a group only attached) means. */
+  const hollow = () => text(screen.getByTestId('tx-groups-ran').parentElement!.lastElementChild!);
+  const page = () => document.body.textContent!;
+  /** Main's transfer with its one output re-typed as such a cell, its lock guarding it alone. */
+  const soleTransfer = () => {
+    const daoGroup = case02.scriptGroups.find((g) => g.kind === 'type')!;
+    return {
+      ...transfer,
+      outputs: transfer.outputs.map((o) => ({
+        ...o,
+        commonKnowledgeSize: '94',
+        cellType: 'nervos-dao',
+        type: case02.outputs[32].type,
+        daoPhase: { phase: 'unspendable', dataLength: 0 },
+      })),
+      scriptGroups: [
+        ...transfer.scriptGroups,
+        { ...daoGroup, inputIndices: [], outputIndices: [0], witnessIndex: null, cycles: null },
+      ],
+    };
+  };
+
+  it('says in the matrix which output of a mixed group cannot be spent, and no spend of it', async () => {
+    const [group] = await attachedGroups(1);
+    expect(screen.getByRole('table', { name: 'Script groups' })).toBeInTheDocument();
+    expect(text(group)).toContain(
+      'attached; output 32 cannot be spent; other grouped outputs share this group'
+    );
+    expect(hollow()).toBe('attached to outputs');
+    expect(page()).not.toContain('runs when spent');
+    expect(page()).not.toContain('for the next spend');
+    // the group is the whole lock's still: a ○ on each of its 33 outputs
+    expect(group.querySelectorAll('[data-dot="attached"]')).toHaveLength(33);
+  });
+
+  it('says it in the list, a phone’s form, too', async () => {
+    stubChartWidth(358);
+    const [group] = await attachedGroups(1);
+    expect(screen.queryByRole('table', { name: 'Script groups' })).toBeNull();
+    expect(text(group)).toContain(
+      'guards 33 outputs: 0 to 32; output 32 cannot be spent; other grouped outputs share this group'
+    );
+    expect(hollow()).toBe('attached to outputs');
+    expect(page()).not.toContain('runs when spent');
+    expect(page()).not.toContain('for the next spend');
+  });
+
+  it('says a group that guards that cell alone cannot be spent, in both forms', async () => {
+    serve(soleTransfer());
+    const [group] = await attachedGroups(1);
+    expect(text(group)).toContain('attached; output 0 cannot be spent');
+    expect(text(group)).not.toContain('other grouped outputs');
+    expect(hollow()).toBe('attached to outputs');
+    expect(page()).not.toContain('runs when spent');
+    cleanup();
+    stubChartWidth(358);
+    serve(soleTransfer());
+    const [listed] = await attachedGroups(1);
+    expect(text(listed)).toContain('guards output 0; output 0 cannot be spent');
+    expect(text(listed)).not.toContain('other grouped outputs');
+    expect(page()).not.toContain('for the next spend');
+  });
+
+  // a guard: a transaction that creates no such cell says main's words, in both forms
+  it('keeps main’s words where no output is such a cell', async () => {
+    serve(transfer);
+    const [group] = await attachedGroups(1);
+    expect(text(group)).toContain('attached, runs when spent');
+    expect(hollow()).toBe('attached, runs when spent');
+    cleanup();
+    stubChartWidth(358);
+    serve(transfer);
+    const [listed] = await attachedGroups(1);
+    expect(text(listed)).toContain('guards output 0 for the next spend');
+    expect(page()).not.toContain('cannot be spent');
   });
 });
