@@ -14826,3 +14826,55 @@ async fn sixty_two_withdrawal_requests_in_one_transaction_are_each_paired_alike_
         }
     }
 }
+
+/// A cellbase spends no deposit, so a withdrawing cell of one has no deposit
+/// behind it. A dev chain's genesis can issue one; mainnet's and testnet's
+/// genesis hold no Nervos DAO cell. Both sync paths refuse it at block 0 in the
+/// same words, through the live DAO writer's cellbase branch and the bulk
+/// sequencer.
+///
+/// Red with the fix reverse-applied (the base 4ba680ba's source): the live
+/// path stops at the lifecycle invariant at block 0, naming no cell; the bulk
+/// build completes.
+#[tokio::test]
+async fn a_genesis_withdrawing_cell_is_refused_alike_by_both_sync_paths() {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(
+        T_EVENING - 10 * MINUTE,
+        vec![
+            plain(FUND, 0x30),
+            plain(FUND, 0x30),
+            typed(300, 0x55, dao_type(), &7u64.to_le_bytes()),
+        ],
+    );
+    chain.push(T_EVENING, vec![]);
+    let expected = format!(
+        "Nervos DAO cell 0x{}:2, created in block 0, holds 8 bytes naming block 7, the data of a withdrawing cell (RFC 0023), but its transaction spends no Nervos DAO deposit at input 2, so no deposit stands behind it. This indexer does not read such a cell yet. Nothing in the store is wrong: the chain holds a cell this build refuses, and this build cannot sync past block 0",
+        hex::encode(tx_hash(0xc000))
+    );
+    let bulk = open_fixture_stores();
+    let bulk_error = match ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
+        &bulk.domain,
+        &bulk._append,
+        &chain.blocks,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    ) {
+        Ok(()) => panic!("the bulk build completed over a genesis withdrawing cell"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        bulk_error.root_cause().to_string(),
+        expected,
+        "{bulk_error:#}"
+    );
+    let live = open_stores_on(NETWORK);
+    let live_error = match write_live_batch(&live.indexer, vec![chain.blocks[0].clone()]).await {
+        Ok(()) => panic!("the live path wrote a genesis withdrawing cell"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        live_error.root_cause().to_string(),
+        expected,
+        "{live_error:#}"
+    );
+}
