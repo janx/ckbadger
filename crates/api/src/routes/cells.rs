@@ -906,9 +906,10 @@ fn maybe_parse_dao_decode(
         DaoPhase::Unspendable { data_len } => CellDeterministicDecode {
             kind: "dao_unspendable_cell".to_string(),
             summary: format!(
-                "Nervos DAO type, neither a deposit nor a withdrawal request: {data_len} bytes of \
+                "Nervos DAO type, neither a deposit nor a withdrawal request: {data_len} {} of \
                  data, where a deposit and a withdrawing cell hold 8 (RFC 0023); the Nervos DAO \
-                 script will not spend it"
+                 script will not spend it",
+                bytes_word(data_len)
             ),
             segments: if data_len == 0 {
                 Vec::new()
@@ -928,14 +929,25 @@ fn maybe_parse_dao_decode(
                               no Nervos DAO lifecycle"
                         .to_string(),
                     human_value: if data.iter().all(|byte| *byte == 0) {
-                        format!("{data_len} zero bytes")
+                        format!("{data_len} zero {}", bytes_word(data_len))
                     } else {
-                        format!("{data_len} bytes")
+                        format!("{data_len} {}", bytes_word(data_len))
                     },
                 }]
             },
         },
     }))
+}
+
+/// "byte" for one, "bytes" for any other count (0 included): the noun of a
+/// Nervos DAO-typed cell's data length in its decode (code review
+/// 2026-12-04, U1: a one-byte cell read "1 zero bytes").
+fn bytes_word(count: usize) -> &'static str {
+    if count == 1 {
+        "byte"
+    } else {
+        "bytes"
+    }
 }
 
 fn detect_udt_standard_from_code_hash(
