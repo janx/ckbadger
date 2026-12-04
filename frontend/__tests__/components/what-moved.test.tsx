@@ -366,6 +366,43 @@ describe('completed Nervos DAO shape A', () => {
     });
   });
 
+  // Code review 2026-12-04, G3: a folded giving side shows its five largest ends. txFlows draws the
+  // completed withdrawals' ends first; five 102 CKB completions kept both 1,000 CKB givers folded
+  it.each([1000, 390])(
+    'folds the smallest ends, keeping the two 1,000 CKB givers beside three completions, at width %i',
+    (width) => {
+      const tails = ['cmpl00', 'cmpl01', 'cmpl02', 'cmpl03', 'cmpl04', 'giver0', 'giver1'];
+      const holders = tails.slice(0, 5).map((tail) => party(tail, '-10200000000'));
+      const givers = tails.slice(5).map((tail) => party(tail, '-100000000000'));
+      show(
+        width,
+        [...holders, ...givers, party('receiver', '250999999000')],
+        holders.map((owner) => ({ owner, capacity: '10200000000', compensation: '0' })),
+        '1000'
+      );
+      // the completed cells beside ordinary givers: the mixed CKB flow
+      const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
+      const from = flow.querySelector('[data-flow-side="from"]')!;
+      const shown = [...from.querySelectorAll('[data-flow-end]')];
+      expect(shown.map((end) => end.getAttribute('data-flow-end'))).toEqual([
+        'complete',
+        'complete',
+        'complete',
+        'party',
+        'party',
+        'more',
+      ]);
+      ['cmpl00', 'cmpl01', 'cmpl02', 'giver0', 'giver1'].forEach((tail, i) =>
+        expect(shown[i]).toHaveTextContent(row(tail))
+      );
+      expect(shown[3]).toHaveTextContent('1,000 CKB');
+      expect(shown[4]).toHaveTextContent('1,000 CKB');
+      expect(shown[5]).toHaveTextContent('2 more parties');
+      expect(shown[5]).toHaveTextContent('204 CKB');
+      expect(flow).toHaveAccessibleName(/5\sNervos\sDAO\swithdrawal\scells of 5\sholders/);
+    }
+  );
+
   it('names two equal request inputs held by one owner as two cells and one holder', () => {
     const holder = party('holder', '-200');
     const recipient = party('receiver', '199');

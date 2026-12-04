@@ -719,6 +719,106 @@ describe('foldEnds', () => {
       'miner',
     ]);
   });
+
+  // Code review 2026-12-04, G3: the ends kept are the five largest by exact amount, equal amounts
+  // in drawing order, whatever order the side is drawn in; they stay in that order, and the fold
+  // carries the rest, their count and their exact sum
+  it('keeps the five largest of a side drawn in another order, in the side’s order', () => {
+    const side = [1, 50, 2, 40, 3, 30, 3].map(
+      (amount, i): FlowEnd => ({
+        t: 'party',
+        party: withRouteMovements([party(`fold0${i}`, '-1')])[0],
+        amount: BigInt(amount),
+      })
+    );
+    const folded = foldEnds(side, false);
+    // 50, 40, 30 and the two 3s are the five largest (the 3s equal, both kept before the 2 and 1)
+    expect(folded.map((e) => [e.t, e.amount])).toEqual([
+      ['party', BigInt(50)],
+      ['party', BigInt(40)],
+      ['party', BigInt(3)],
+      ['party', BigInt(30)],
+      ['party', BigInt(3)],
+      ['more', BigInt(3)],
+    ]);
+    expect(folded.slice(0, 5)).toEqual([side[1], side[3], side[4], side[5], side[6]]);
+    const more = folded[5];
+    if (more.t !== 'more') throw new Error('unreachable');
+    expect(more.count).toBe(2);
+    expect(more.ends).toEqual([side[0], side[2]]);
+    // equal amounts keep the drawing order: of three 3s beside three larger, the first two are kept
+    const ties = [3, 9, 3, 5, 3, 4, 1].map(
+      (amount, i): FlowEnd => ({
+        t: 'party',
+        party: withRouteMovements([party(`tie00${i}`, '-1')])[0],
+        amount: BigInt(amount),
+      })
+    );
+    expect(foldEnds(ties, false)).toEqual([
+      ties[0],
+      ties[1],
+      ties[2],
+      ties[3],
+      ties[5],
+      { t: 'more', count: 2, amount: BigInt(4), ends: [ties[4], ties[6]] },
+    ]);
+  });
+
+  it('folds small completed withdrawals before larger ordinary givers on a CKB flow’s giving side', () => {
+    // five holders complete 102 CKB cells; two ordinary givers give 1,000 CKB each; txFlows draws
+    // the completed ends first
+    const holders = Array.from({ length: 5 }, (_, i) => party(`c0000${i}`, '-10200000000'));
+    const givers = [party('b00000', '-100000000000'), party('b00001', '-100000000000')];
+    const receiver = party('d00000', '250999999000');
+    const [ckb] = txFlows({
+      hash: HASH,
+      activity: {
+        participants: withRouteMovements([...holders, ...givers, receiver]),
+        protocolActions: holders.map((h) => ({
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_complete',
+          metadata: { capacity: '10200000000', compensation: '0', lockHash: h.lockHash },
+        })) as GlobalActivity['protocolActions'],
+      },
+      fee: '1000',
+      compensation: BigInt(0),
+      cells: {
+        inputs: holders.map((h, i) => ({
+          ...withdrawingCell(h, '10200000000', '100'),
+          previousOutput: { txHash: `0x${'ab'.repeat(32)}`, index: i },
+        })),
+        outputs: [],
+      },
+    });
+    expect(ckb.from.map((e) => e.t)).toEqual([
+      'complete',
+      'complete',
+      'complete',
+      'complete',
+      'complete',
+      'party',
+      'party',
+    ]);
+    const lock = (e: FlowEnd) =>
+      e.t === 'more' ? null : (e as { party: ParticipantInfo }).party.lockHash;
+    const folded = foldEnds(ckb.from, false);
+    expect(folded.map((e) => [e.t, lock(e), e.amount])).toEqual([
+      ['complete', holders[0].lockHash, BigInt('10200000000')],
+      ['complete', holders[1].lockHash, BigInt('10200000000')],
+      ['complete', holders[2].lockHash, BigInt('10200000000')],
+      ['party', givers[0].lockHash, BigInt('100000000000')],
+      ['party', givers[1].lockHash, BigInt('100000000000')],
+      ['more', null, BigInt('20400000000')],
+    ]);
+    const more = folded[5];
+    if (more.t !== 'more') throw new Error('unreachable');
+    expect(more.count).toBe(2);
+    expect(more.ends.map(lock)).toEqual([holders[3].lockHash, holders[4].lockHash]);
+    // the receiving side keeps its order, and opened, every end is drawn as it was
+    expect(foldEnds(ckb.to, false)).toEqual(ckb.to);
+    expect(foldEnds(ckb.from, true)).toEqual(ckb.from);
+  });
 });
 
 describe('ribbonWeight', () => {
