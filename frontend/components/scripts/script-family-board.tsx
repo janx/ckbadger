@@ -799,7 +799,9 @@ export function ScriptHistoryReading({
 
 /**
  * How to read the history (tier 2 since hierarchy v3, C2): what occupied and free mean, the dashed
- * upgrade days, and the peak of CKB held with the occupied part now.
+ * upgrade days, and the script's peak of CKB held with the occupied part now. The peak is the
+ * history's, the same at every range (code review 2026-12-04, S1: it was the window's peak, said
+ * as the script's; at 30 d a flat window "peaked" on its first day).
  */
 export function ScriptHistoryNotes({
   family,
@@ -813,9 +815,9 @@ export function ScriptHistoryNotes({
   /** Spans inside a paragraph (table-rows L1-5) instead of two paragraphs. */
   inline?: boolean;
 }) {
-  if (chart && chart.totalPeak === undefined)
-    throw new Error(`${family.name} capacity history has no totalPeak`);
-  const peak = chart?.totalPeak;
+  if (chart && chart.historyPeak === undefined)
+    throw new Error(`${family.name} capacity history has no historyPeak`);
+  const peak = chart?.historyPeak;
   const capacity = BigInt(family.ownedCapacitySum);
   const occupiedNow = BigInt(family.ownedKnowledgeSum);
   return (

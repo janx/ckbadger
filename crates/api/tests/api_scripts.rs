@@ -4167,9 +4167,10 @@ async fn test_script_capacity_chart_aggregates_deployments() {
     assert_eq!(data[2]["date"], "2024-01-17");
     assert_eq!(data[2]["values"]["occupiedCapacity"], "85");
     assert_eq!(data[2]["values"]["freeCapacity"], "55");
-    // SC-S8: the peak of total CKB held (used + unused), the first greatest day.
+    // SC-S8: the peak of total CKB held (used + unused), the first greatest day; re-pinned by
+    // its name (code review 2026-12-04, S1: `totalPeak` became `historyPeak`, the history's)
     assert_eq!(
-        json["totalPeak"],
+        json["historyPeak"],
         serde_json::json!({ "date": "2024-01-15", "value": "150" })
     );
 
@@ -4591,6 +4592,116 @@ async fn script_capacity_history_window_opening_before_the_family_starts_at_its_
         serde_json::json!({"occupiedCapacity": "650", "freeCapacity": "550", "capacity": "1200"})
     );
     assert_eq!(old["firstDay"], "2024-01-05", "{old}");
+}
+
+/// Code review 2026-12-04, S1: a script page's note "CKB held peaked at X on DATE" read the
+/// answer's `totalPeak`, the window's first greatest day, as the script's: at 30 d it named a day
+/// of the window, and each range named another. `historyPeak` is the history's: its first
+/// greatest day of CKB held from its first day through the answer's last day, whatever day the
+/// window opens. Every window ending at the last complete day (`days`, or no `to`: every window a
+/// page asks) states the unranged answer's peak; no field states the window's.
+#[tokio::test]
+async fn script_capacity_history_states_the_history_peak_whatever_day_the_window_opens() {
+    let (store, old_reference, young_reference) = windowed_history_store();
+    let app = create_router(test_config(store)).await;
+    // Old holds 1,000 from 2024-01-05, 1,500 from 2024-01-10, 1,200 from 2024-01-16; Young 200
+    // from 2024-01-15, 240 from 2024-01-17; the last complete day is 2024-01-19
+    for (whole_uri, ranged_base, peak) in [
+        (
+            "/api/v1/scripts/Old/charts/capacity-history".to_string(),
+            "/api/v1/scripts/Old/charts/capacity-history?".to_string(),
+            serde_json::json!({ "date": "2024-01-10", "value": "1500" }),
+        ),
+        (
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type",
+                hex::encode(&old_reference)
+            ),
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type&",
+                hex::encode(&old_reference)
+            ),
+            serde_json::json!({ "date": "2024-01-10", "value": "1500" }),
+        ),
+        (
+            "/api/v1/scripts/Young/charts/capacity-history".to_string(),
+            "/api/v1/scripts/Young/charts/capacity-history?".to_string(),
+            serde_json::json!({ "date": "2024-01-17", "value": "240" }),
+        ),
+        (
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type",
+                hex::encode(&young_reference)
+            ),
+            format!(
+                "/api/v1/scripts/charts/capacity-history?code_hash=0x{}&hash_type=type&",
+                hex::encode(&young_reference)
+            ),
+            serde_json::json!({ "date": "2024-01-17", "value": "240" }),
+        ),
+    ] {
+        let whole = get_ok(&app, &whole_uri).await;
+        assert_eq!(whole["historyPeak"], peak, "{whole_uri}: {whole}");
+        assert!(whole.get("totalPeak").is_none(), "{whole_uri}: {whole}");
+        for query in [
+            "days=1",
+            "days=2",
+            "days=3",
+            "days=5",
+            "days=10",
+            "days=365",
+            "from=2024-01-12",
+            "from=2024-01-17",
+        ] {
+            let uri = format!("{ranged_base}{query}");
+            let ranged = get_ok(&app, &uri).await;
+            assert_eq!(
+                ranged["historyPeak"], whole["historyPeak"],
+                "{uri}: {ranged}"
+            );
+            assert!(ranged.get("totalPeak").is_none(), "{uri}: {ranged}");
+        }
+    }
+
+    // at three days Old's window holds 1,200 on each of its days: the history's peak is a day
+    // before it, never the window's first day
+    let three = get_ok(&app, "/api/v1/scripts/Old/charts/capacity-history?days=3").await;
+    assert_eq!(three["data"][0]["date"], "2024-01-17", "{three}");
+    assert_eq!(three["data"][0]["values"]["capacity"], "1200", "{three}");
+    assert_eq!(
+        three["historyPeak"],
+        serde_json::json!({ "date": "2024-01-10", "value": "1500" })
+    );
+
+    // a window ending before the last complete day: the history through its last day, the days
+    // after it unread
+    for (query, peak) in [
+        (
+            "to=2024-01-09",
+            serde_json::json!({ "date": "2024-01-05", "value": "1000" }),
+        ),
+        (
+            "from=2024-01-12&to=2024-01-14",
+            serde_json::json!({ "date": "2024-01-10", "value": "1500" }),
+        ),
+        (
+            "from=2024-01-16&to=2024-01-17",
+            serde_json::json!({ "date": "2024-01-10", "value": "1500" }),
+        ),
+    ] {
+        let uri = format!("/api/v1/scripts/Old/charts/capacity-history?{query}");
+        let ranged = get_ok(&app, &uri).await;
+        assert_eq!(ranged["historyPeak"], peak, "{uri}: {ranged}");
+    }
+
+    // a window wholly before the history has no day of it, nor a peak
+    let before = get_ok(
+        &app,
+        "/api/v1/scripts/Young/charts/capacity-history?from=2024-01-01&to=2024-01-14",
+    )
+    .await;
+    assert_eq!(before["data"], serde_json::json!([]), "{before}");
+    assert_eq!(before["historyPeak"], serde_json::Value::Null, "{before}");
 }
 
 #[tokio::test]

@@ -507,7 +507,7 @@ describe('JoyID script page · visual pass', () => {
     expect(screen.getAllByTestId('holder-timeline')[0]).toHaveTextContent('v5 2025-11-21');
   });
 
-  it('states the peak of CKB held from the API (SC-S8, R2b-b totalPeak)', async () => {
+  it('states the peak of CKB held from the API (SC-S8, R2b-b; code review 2026-12-04, S1: historyPeak)', async () => {
     await renderJoyid();
     expect(screen.getByTestId('script-history-peak')).toHaveTextContent(
       // re-pinned on purpose (lane P2's follow-up, item 5): a sentence writes the summary form (it was

@@ -48,7 +48,7 @@ function serve(name: ScriptName, newest?: (key: string) => unknown) {
     data: [],
     series: [],
     title: '',
-    totalPeak: null,
+    historyPeak: null,
   });
   vi.mocked(api.lookupScripts).mockResolvedValue({});
   vi.mocked(api.getCellsByScriptRef).mockImplementation(async (params) => {

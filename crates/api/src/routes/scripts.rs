@@ -3365,7 +3365,7 @@ fn build_script_capacity_history_chart(
                 title,
                 bands: None,
             },
-            None,
+            &[],
         )
     };
 
@@ -3385,8 +3385,7 @@ fn build_script_capacity_history_chart(
         .collect();
 
     // One path for every window (lane L7): the history's days through the window's end, read
-    // once; the holding at the window's first day is the sum of every day before it, so a ranged
-    // day is the unranged history's same day, exactly.
+    // once.
     let mut daily_deltas: BTreeMap<u32, (i128, i128)> = BTreeMap::new();
     for (code_hash, hash_type, is_type) in &unique_targets {
         let deltas = state
@@ -3424,41 +3423,39 @@ fn build_script_capacity_history_chart(
     // first date and `firstDay`, never by rows of zero
     let start = asked_start.map_or(first_day, |from| from.max(first_day));
 
+    // Every day of the history from its first day through the window's end, each the sum of
+    // every delta through it (code review 2026-12-04, S1): the window's days are its last, the
+    // answer's points, so a ranged day is the unranged history's same day, exactly; and the
+    // history's peak is read over all of them, so a window that ends at the last complete day
+    // states the unranged history's peak, whatever day it opens.
     let mut cumulative_capacity: i128 = 0;
     let mut cumulative_used: i128 = 0;
-    for (date, (cap_delta, used_delta)) in daily_deltas.range(..start) {
-        (cumulative_capacity, cumulative_used) = apply_script_chart_delta(
-            cumulative_capacity,
-            cumulative_used,
-            *cap_delta,
-            *used_delta,
-            &format!(
-                "building the script capacity history before {start} at date {}",
-                date
-            ),
-        )?;
-    }
-
-    let dates = date_keys_inclusive(start, end).map_err(ApiError::internal)?;
-    let mut data = Vec::with_capacity(dates.len());
+    let dates = date_keys_inclusive(first_day, end).map_err(ApiError::internal)?;
+    let mut history = Vec::with_capacity(dates.len());
+    let mut data = Vec::new();
     for date in dates {
-        let (cap_delta, used_delta) = daily_deltas.get(&date).copied().unwrap_or((0, 0));
-        (cumulative_capacity, cumulative_used) = apply_script_chart_delta(
-            cumulative_capacity,
-            cumulative_used,
-            cap_delta,
-            used_delta,
-            &format!("building script capacity history chart at date {}", date),
-        )?;
-        data.push(
-            super::asset_calendar::held_point(
-                format_yyyymmdd_for_chart(date),
+        if let Some((cap_delta, used_delta)) = daily_deltas.get(&date) {
+            (cumulative_capacity, cumulative_used) = apply_script_chart_delta(
                 cumulative_capacity,
                 cumulative_used,
-                "script capacity history",
-            )
-            .map_err(ApiError::internal)?,
-        );
+                *cap_delta,
+                *used_delta,
+                &format!("building script capacity history chart at date {}", date),
+            )?;
+        }
+        let day = format_yyyymmdd_for_chart(date);
+        if date >= start {
+            data.push(
+                super::asset_calendar::held_point(
+                    day.clone(),
+                    cumulative_capacity,
+                    cumulative_used,
+                    "script capacity history",
+                )
+                .map_err(ApiError::internal)?,
+            );
+        }
+        history.push((day, cumulative_capacity.to_string()));
     }
 
     ScriptCapacityHistoryChartResponse::new(
@@ -3468,20 +3465,27 @@ fn build_script_capacity_history_chart(
             title,
             bands: None,
         },
-        Some(format_yyyymmdd_for_chart(first_day)),
+        &history,
     )
 }
 
-/// A script's capacity history plus the peak of the total it holds (SC-S8).
-/// The per-series `peaks` stay on the chart; the total is the stack's sum.
+/// A script's capacity history over a window, with the history's own first day and peak (SC-S8;
+/// lane L7; code review 2026-12-04, S1). The per-series `peaks` stay on the chart, the window's.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptCapacityHistoryChartResponse {
     #[serde(flatten)]
     pub chart: StackedAreaChartResponse,
-    /// The FIRST day holding the greatest sum of all series (used + unused =
-    /// total CKB held), exact; `None` for an empty chart.
-    pub total_peak: Option<crate::response::ChartPeak>,
+    /// The history's peak, whatever day the window opens: the FIRST day
+    /// holding the greatest CKB (`capacity`, occupied and free) of the
+    /// history from its first day through the answer's last day, exact. A
+    /// window that ends at the last complete day (`days`, or no `to`: every
+    /// window a page asks) states the unranged answer's peak; a window that
+    /// ends before it, the history's peak through its last day (no later day
+    /// is read). `None` for an answer of no day. It was `totalPeak`, the
+    /// window's own first greatest day, which a page stated as the script's
+    /// (code review 2026-12-04, S1).
+    pub history_peak: Option<crate::response::ChartPeak>,
     /// The history's own first day, whatever window was asked (lane L7): the
     /// answer's first day where the window opens at or before it, an earlier
     /// day where the window opens inside the history, so a reader knows
@@ -3491,59 +3495,45 @@ pub struct ScriptCapacityHistoryChartResponse {
 }
 
 impl ScriptCapacityHistoryChartResponse {
+    /// The answer for a window of a history: `chart` holds the window's days and `history` the
+    /// CKB held (`capacity`) on every day of the history from its first day through the window's
+    /// last, the window's days its last; the history's first day and its peak are `history`'s.
     fn new(
         chart: StackedAreaChartResponse,
-        first_day: Option<String>,
+        history: &[(String, String)],
     ) -> Result<Self, ApiRouteError> {
-        if first_day.is_some() != !chart.data.is_empty()
-            || first_day
-                .as_deref()
-                .zip(chart.data.first())
-                .is_some_and(|(first_day, first_point)| first_day > first_point.date.as_str())
-        {
+        let window_is_its_tail =
+            history
+                .len()
+                .checked_sub(chart.data.len())
+                .is_some_and(|offset| {
+                    history[offset..]
+                        .iter()
+                        .zip(&chart.data)
+                        .all(|((date, held), point)| {
+                            *date == point.date && point.values.get("capacity") == Some(held)
+                        })
+                });
+        if !window_is_its_tail || (history.is_empty() != chart.data.is_empty()) {
             return Err(ApiError::internal(format!(
-                "chart {:?}: its history's first day {:?} does not open its {} answered days (the first {:?})",
+                "chart {:?}: its {} answered days (the first {:?}) are not the last of its history's {} days (the first {:?})",
                 chart.title,
-                first_day,
                 chart.data.len(),
-                chart.data.first().map(|point| point.date.as_str())
+                chart.data.first().map(|point| point.date.as_str()),
+                history.len(),
+                history.first().map(|(date, _)| date.as_str())
             )));
         }
-        let mut totals = Vec::with_capacity(chart.data.len());
-        for point in &chart.data {
-            let mut total = 0i128;
-            for series in &chart.series {
-                let raw = point.values.get(&series.key).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "chart {:?} day {} has no {} value",
-                        chart.title, point.date, series.key
-                    ))
-                })?;
-                let value: i128 = raw.parse().map_err(|_| {
-                    ApiError::internal(format!(
-                        "chart {:?} day {} {} is not an integer: {raw}",
-                        chart.title, point.date, series.key
-                    ))
-                })?;
-                total = total.checked_add(value).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "chart {:?} day {} total overflow",
-                        chart.title, point.date
-                    ))
-                })?;
-            }
-            totals.push((point.date.clone(), total.to_string()));
-        }
-        let total_peak = crate::response::series_peak(
-            totals
+        let history_peak = crate::response::series_peak(
+            history
                 .iter()
                 .map(|(date, value)| (date.as_str(), value.as_str())),
         )
-        .map_err(|e| ApiError::internal(format!("chart {:?} total peak: {e}", chart.title)))?;
+        .map_err(|e| ApiError::internal(format!("chart {:?} history peak: {e}", chart.title)))?;
         Ok(Self {
+            history_peak,
+            first_day: history.first().map(|(date, _)| date.clone()),
             chart,
-            total_peak,
-            first_day,
         })
     }
 }
@@ -3950,6 +3940,78 @@ mod tests {
             assert!(
                 body.0.message.contains(says),
                 "{from:?} {to:?} {days:?}: {}",
+                body.0.message
+            );
+        }
+    }
+
+    /// Code review 2026-12-04, S1: an answer's first day and peak are its history's, whatever day
+    /// its window opens; a window that is not its history's last days is an internal error, never
+    /// an answer.
+    #[test]
+    fn a_script_history_answer_states_its_history_s_first_day_and_peak() {
+        use super::super::asset_calendar::{held_point, held_series};
+        use super::super::statistics::StackedAreaChartResponse;
+        use super::ScriptCapacityHistoryChartResponse;
+        let history: Vec<(String, String)> = [
+            ("2024-01-05", "1000"),
+            ("2024-01-06", "1500"),
+            ("2024-01-07", "1500"),
+            ("2024-01-08", "1200"),
+        ]
+        .into_iter()
+        .map(|(date, held)| (date.to_string(), held.to_string()))
+        .collect();
+        let chart = |days: &[(&str, i128)]| StackedAreaChartResponse {
+            data: days
+                .iter()
+                .map(|(date, held)| held_point(date.to_string(), *held, 0, "test").unwrap())
+                .collect(),
+            series: held_series(),
+            title: "test".to_string(),
+            bands: None,
+        };
+        let peak = crate::response::ChartPeak {
+            date: "2024-01-06".to_string(),
+            value: "1500".to_string(),
+        };
+        for window in [
+            &[("2024-01-08", 1200)][..],
+            &[("2024-01-07", 1500), ("2024-01-08", 1200)][..],
+            &[
+                ("2024-01-05", 1000),
+                ("2024-01-06", 1500),
+                ("2024-01-07", 1500),
+                ("2024-01-08", 1200),
+            ][..],
+        ] {
+            let answer = ScriptCapacityHistoryChartResponse::new(chart(window), &history).unwrap();
+            assert_eq!(answer.first_day.as_deref(), Some("2024-01-05"));
+            assert_eq!(answer.history_peak.as_ref(), Some(&peak), "{window:?}");
+        }
+        let empty = ScriptCapacityHistoryChartResponse::new(chart(&[]), &[]).unwrap();
+        assert_eq!((empty.first_day, empty.history_peak), (None, None));
+        for window in [
+            // not its last days, or not its days' holding, or more days than it has
+            &[("2024-01-07", 1500)][..],
+            &[("2024-01-08", 1500)][..],
+            &[
+                ("2024-01-04", 0),
+                ("2024-01-05", 1000),
+                ("2024-01-06", 1500),
+                ("2024-01-07", 1500),
+                ("2024-01-08", 1200),
+            ][..],
+            &[][..],
+        ] {
+            let (status, body) =
+                ScriptCapacityHistoryChartResponse::new(chart(window), &history).unwrap_err();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{window:?}");
+            assert!(
+                body.0
+                    .message
+                    .contains("are not the last of its history's 4 days"),
+                "{window:?}: {}",
                 body.0.message
             );
         }
