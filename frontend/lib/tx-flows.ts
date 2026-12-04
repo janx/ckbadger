@@ -889,11 +889,14 @@ const SHOWN_WHEN_FOLDED = PARTICIPANT_LIMIT - 1;
 
 /**
  * One side of a flow as drawn: every end up to PARTICIPANT_LIMIT parties (or when expanded);
- * otherwise the five largest parties and one `more` end carrying the rest, their count and their
- * sum. Terminals are never folded: a giving terminal stays first, a receiving one last; nor is a
- * deposit's end (lane W), which leads its side. A withdrawal request's end folds as a party's does
- * (lane J6): the requests' flow is all of its side, and one transaction asks for 62 holders at once
- * (mainnet's 0x206235bf…0465).
+ * otherwise the five largest parties by exact amount (equal amounts in the side's order), drawn in
+ * the side's order, and one `more` end carrying the rest, their count and their sum. Terminals are
+ * never folded: a giving terminal stays first, a receiving one last; nor is a deposit's end (lane
+ * W), which leads its side. A withdrawal request's end folds as a party's does (lane J6): the
+ * requests' flow is all of its side, and one transaction asks for 62 holders at once (mainnet's
+ * 0x206235bf…0465); so does a completed withdrawal's (lane G7), which `txFlows` draws before the
+ * ordinary givers, so the five kept are chosen by amount, never by place (code review 2026-12-04,
+ * G3: five 102 CKB completions were kept and two 1,000 CKB givers folded).
  */
 export function foldEnds(ends: readonly FlowEnd[], expanded: boolean): FlowEnd[] {
   const parties = ends.filter((e) => e.t === 'party' || e.t === 'request' || e.t === 'complete');
@@ -902,10 +905,19 @@ export function foldEnds(ends: readonly FlowEnd[], expanded: boolean): FlowEnd[]
     (e) => e.t === 'compensation' || e.t === 'minted' || e.t === 'deposit'
   );
   const trailing = ends.filter((e) => e.t === 'miner' || e.t === 'burnt');
-  const rest = parties.slice(SHOWN_WHEN_FOLDED);
+  const kept = new Set(
+    parties
+      .map((end, place) => ({ end, place }))
+      .sort((a, b) =>
+        a.end.amount === b.end.amount ? a.place - b.place : a.end.amount > b.end.amount ? -1 : 1
+      )
+      .slice(0, SHOWN_WHEN_FOLDED)
+      .map(({ end }) => end)
+  );
+  const rest = parties.filter((e) => !kept.has(e));
   return [
     ...leading,
-    ...parties.slice(0, SHOWN_WHEN_FOLDED),
+    ...parties.filter((e) => kept.has(e)),
     { t: 'more', count: rest.length, amount: sum(rest), ends: rest },
     ...trailing,
   ];
