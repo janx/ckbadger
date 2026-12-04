@@ -3369,6 +3369,11 @@ fn build_script_capacity_history_chart(
         )
     };
 
+    // The window first, whatever the script resolves to (code review 2026-12-04, S3): a window
+    // the route cannot answer truly is refused for what it asks, a script of no reference
+    // included (it answered 200 with no day, the empty answer returned before this).
+    let bounds = resolve_script_chart_days(window, latest_complete_script_chart_date(state)?)?;
+
     if targets.is_empty() {
         return empty(series, title);
     }
@@ -3382,7 +3387,6 @@ fn build_script_capacity_history_chart(
     // One path for every window (lane L7): the history's days through the window's end, read
     // once; the holding at the window's first day is the sum of every day before it, so a ranged
     // day is the unranged history's same day, exactly.
-    let bounds = resolve_script_chart_days(window, latest_complete_script_chart_date(state)?)?;
     let mut daily_deltas: BTreeMap<u32, (i128, i128)> = BTreeMap::new();
     for (code_hash, hash_type, is_type) in &unique_targets {
         let deltas = state

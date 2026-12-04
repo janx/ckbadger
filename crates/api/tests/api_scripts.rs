@@ -4196,83 +4196,27 @@ fn windowed_history_store() -> (Arc<CkbadgerStore>, Vec<u8>, Vec<u8>) {
     let store = test_store();
     let old_reference = vec![0x4a; 32];
     let young_reference = vec![0x4b; 32];
-    for (family_id, name, version, reference, deltas) in [
-        (
-            "family:old",
-            "Old",
-            vec![0xA4; 32],
-            &old_reference,
-            vec![
-                (20240105, 1_000, 600),
-                (20240110, 500, 100),
-                (20240116, -300, -50),
-                (20240120, 7, 0),
-            ],
-        ),
-        (
-            "family:young",
-            "Young",
-            vec![0xB4; 32],
-            &young_reference,
-            vec![(20240115, 200, 120), (20240117, 40, 0), (20240120, 9, 9)],
-        ),
-    ] {
-        store
-            .put_script_family_direct(
-                family_id,
-                &ScriptFamilyInfo {
-                    family_id: family_id.to_string(),
-                    name: name.to_string(),
-                    versions_count: 1,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        store
-            .put_script_family_name_direct(name, family_id)
-            .unwrap();
-        store
-            .put_script_version(
-                &version,
-                &ScriptVersionInfo {
-                    version_hash: version.clone(),
-                    family_id: Some(family_id.to_string()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        store
-            .put_script_version_by_family_direct(family_id, &version)
-            .unwrap();
-        store
-            .put_script_reference_to_version_direct(1, reference, &version)
-            .unwrap();
-        store
-            .put_script_reference_info_direct(
-                1,
-                reference,
-                &ScriptReferenceInfo {
-                    reference_hash: reference.clone(),
-                    hash_type: 1,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        for (date, capacity, knowledge) in deltas {
-            store
-                .put_script_daily_delta(
-                    reference,
-                    1,
-                    false,
-                    date,
-                    &ScriptDailyDelta {
-                        owned_capacity_delta: capacity,
-                        owned_knowledge_delta: knowledge,
-                    },
-                )
-                .unwrap();
-        }
-    }
+    seed_one_reference_family(
+        &store,
+        "family:old",
+        "Old",
+        &[0xA4; 32],
+        &old_reference,
+        &[
+            (20240105, 1_000, 600),
+            (20240110, 500, 100),
+            (20240116, -300, -50),
+            (20240120, 7, 0),
+        ],
+    );
+    seed_one_reference_family(
+        &store,
+        "family:young",
+        "Young",
+        &[0xB4; 32],
+        &young_reference,
+        &[(20240115, 200, 120), (20240117, 40, 0), (20240120, 9, 9)],
+    );
     seed_block_headers_at(
         &store,
         &[
@@ -4281,6 +4225,73 @@ fn windowed_history_store() -> (Arc<CkbadgerStore>, Vec<u8>, Vec<u8>) {
         ],
     );
     (store, old_reference, young_reference)
+}
+
+/// A family of one version and one type reference, its owned capacity and knowledge moving by
+/// `deltas` (`(YYYYMMDD, capacity, knowledge)`), as the script windows' tests read it.
+fn seed_one_reference_family(
+    store: &CkbadgerStore,
+    family_id: &str,
+    name: &str,
+    version: &[u8],
+    reference: &[u8],
+    deltas: &[(u32, i128, i128)],
+) {
+    store
+        .put_script_family_direct(
+            family_id,
+            &ScriptFamilyInfo {
+                family_id: family_id.to_string(),
+                name: name.to_string(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_family_name_direct(name, family_id)
+        .unwrap();
+    store
+        .put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.to_vec(),
+                family_id: Some(family_id.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .put_script_version_by_family_direct(family_id, version)
+        .unwrap();
+    store
+        .put_script_reference_to_version_direct(1, reference, version)
+        .unwrap();
+    store
+        .put_script_reference_info_direct(
+            1,
+            reference,
+            &ScriptReferenceInfo {
+                reference_hash: reference.to_vec(),
+                hash_type: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    for &(date, capacity, knowledge) in deltas {
+        store
+            .put_script_daily_delta(
+                reference,
+                1,
+                false,
+                date,
+                &ScriptDailyDelta {
+                    owned_capacity_delta: capacity,
+                    owned_knowledge_delta: knowledge,
+                },
+            )
+            .unwrap();
+    }
 }
 
 async fn get_status_json(app: &axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {
@@ -4338,6 +4349,77 @@ async fn script_capacity_history_refuses_a_window_it_cannot_answer_truly() {
                 "{uri}: the refusal must say why ({says}): {json}"
             );
         }
+    }
+}
+
+/// Code review 2026-12-04, S3: a window is refused for what it asks, whatever the script resolves
+/// to. A `code_hash` filter matching none of the family's references resolves to no reference;
+/// the route answered such a request 200 with no day, the empty answer given before the window
+/// was resolved, while the same window of a reference it has was a 400.
+#[tokio::test]
+async fn script_capacity_history_refuses_a_window_whatever_the_script_resolves_to() {
+    let (store, old_reference, _) = windowed_history_store();
+    let app = create_router(test_config(store)).await;
+    let no_reference = format!("code_hash=0x{}", "cd".repeat(32));
+    let its_reference = format!("code_hash=0x{}", hex::encode(&old_reference));
+    for (query, says) in [
+        // a day not begun, the tip's own day (begun, not complete), a `from` alone after the
+        // last complete day 2024-01-19
+        ("to=2999-01-01", "2024-01-19"),
+        ("from=2024-01-12&to=2024-01-20", "2024-01-19"),
+        ("from=2024-01-20", "2024-01-19"),
+    ] {
+        for filter in [&no_reference, &its_reference] {
+            let uri = format!("/api/v1/scripts/Old/charts/capacity-history?{filter}&{query}");
+            let (status, json) = get_status_json(&app, &uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {json}");
+            assert_eq!(json["error"], "bad_request", "{uri}: {json}");
+            let message = json["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains(says),
+                "{uri}: the refusal must say why ({says}): {json}"
+            );
+        }
+    }
+    // a window the route can answer, of no reference: no day
+    let none = get_ok(
+        &app,
+        &format!("/api/v1/scripts/Old/charts/capacity-history?{no_reference}&days=10"),
+    )
+    .await;
+    assert_eq!(none["data"], serde_json::json!([]), "{none}");
+    assert_eq!(none["firstDay"], serde_json::Value::Null, "{none}");
+}
+
+/// Code review 2026-12-04, S3: with no block indexed no chain day is complete, so a window is a
+/// 503 `initializing` whatever the script resolves to (a script of no reference answered 200 with
+/// no day); the whole history, asked with no window, is empty.
+#[tokio::test]
+async fn script_capacity_history_window_before_any_block_is_initializing_whatever_the_script_resolves_to(
+) {
+    let store = test_store();
+    let reference = vec![0x4c; 32];
+    seed_one_reference_family(
+        &store,
+        "family:unsynced",
+        "Unsynced",
+        &[0xC4; 32],
+        &reference,
+        &[],
+    );
+    let app = create_router(test_config(store)).await;
+    let no_reference = format!("code_hash=0x{}&", "cd".repeat(32));
+    let its_reference = format!("code_hash=0x{}&", hex::encode(&reference));
+    for filter in ["", its_reference.as_str(), no_reference.as_str()] {
+        for window in ["days=10", "to=2024-01-19", "from=2024-01-01"] {
+            let uri = format!("/api/v1/scripts/Unsynced/charts/capacity-history?{filter}{window}");
+            let (status, json) = get_status_json(&app, &uri).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{uri}: {json}");
+            assert_eq!(json["error"], "initializing", "{uri}: {json}");
+        }
+        let uri = format!("/api/v1/scripts/Unsynced/charts/capacity-history?{filter}");
+        let whole = get_ok(&app, &uri).await;
+        assert_eq!(whole["data"], serde_json::json!([]), "{uri}: {whole}");
     }
 }
 
