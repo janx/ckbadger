@@ -280,6 +280,92 @@ describe('completed Nervos DAO shape A', () => {
     expect(flow).toHaveAccessibleName(/8\sNervos\sDAO\swithdrawal\scells of 8\sholders/);
   });
 
+  // Code review 2026-12-04, G2: a holder that stands as a completed withdrawal's end is one of the
+  // flow's givers, so a deposit it holds is "one of them holds" (before G7 its CKB end said so),
+  // never "another party holds"; the same where its end is folded behind "N more parties", since
+  // the name counts a fold's parties too
+  describe('a deposit held by a holder whose withdrawal completed (G2)', () => {
+    const N = ' ';
+    const unit = (words: string) => words.replace(/ /g, N);
+    const renew = (
+      width: number,
+      others: { owner: WrittenParty; capacity: string }[],
+      receiver: WrittenParty | null
+    ) => {
+      stubChartWidth(width);
+      // the holder completes 1,000 CKB with 10 CKB of compensation and deposits 1,009.99 CKB into
+      // a Nervos DAO cell of its own, the fee 0.01 CKB: its CKB change, 9.99 CKB, is that cell
+      const holder = party('renewr', '999000000');
+      const requests = [{ owner: holder, capacity: '100000000000' }, ...others];
+      const a = activityRead({
+        ...activity([holder, ...others.map((o) => o.owner), ...(receiver ? [receiver] : [])]),
+        protocolActions: [
+          ...requests.map((r) =>
+            completed(r.owner, r.capacity, r === requests[0] ? '1000000000' : '0')
+          ),
+          {
+            protocol: 'dao',
+            protocolName: 'Nervos DAO',
+            action: 'deposit',
+            metadata: { lockHash: holder.lockHash, capacity: '100999000000' },
+          },
+        ],
+        recognizedTypes: [ITEM_TYPE.dao],
+      });
+      return render(
+        <WhatMoved
+          hash={HASH}
+          activity={a}
+          fee="1000000"
+          compensation={BigInt('1000000000')}
+          cells={{
+            inputs: requests.map((r, i) => consumed(r.owner, r.capacity, i)),
+            outputs: [
+              {
+                cellType: 'nervos-dao',
+                capacity: '100999000000',
+                address: holder.address,
+                daoPhase: { phase: 'deposit' },
+              },
+            ],
+          }}
+        />
+      );
+    };
+
+    it.each([1000, 390])('a renew: the deposit is one of the givers’ at width %i', (width) => {
+      renew(width, [], null);
+      const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-complete"]')!;
+      expect(flow).toHaveAttribute(
+        'aria-label',
+        `CKB from ${unit('1 Nervos DAO withdrawal cell')} of ${unit('1 holder')} and no holder before (compensation) to a Nervos DAO cell one of them holds and the miner (fee)`
+      );
+    });
+
+    it('a renew whose completed end is folded: still one of the givers’, folded and open', () => {
+      // six other holders complete larger cells and pay a receiver; the renewing holder's 1,000 CKB
+      // end is the smallest of seven, folded behind "2 more parties"
+      const others = Array.from({ length: 6 }, (_, i) => ({
+        owner: party(`dao10${i}`, `-${200000000000 + i}`),
+        capacity: String(200000000000 + i),
+      }));
+      const paid = others.reduce((n, o) => n + BigInt(o.capacity), BigInt(0));
+      renew(1000, others, party('receiver', String(paid)));
+      const flow = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-complete"]')!;
+      const name = `CKB from ${unit('7 Nervos DAO withdrawal cells')} of ${unit('7 holders')} and no holder before (compensation) to a Nervos DAO cell one of them holds and ${unit('1 party')} and the miner (fee)`;
+      expect(flow.querySelector('[data-flow-side="from"] [data-flow-end="more"]')).not.toBeNull();
+      expect(flow.querySelector('[data-flow-side="from"]')).not.toHaveTextContent(row('renewr'));
+      expect(flow).toHaveAttribute('aria-label', name);
+      fireEvent.click(
+        within(
+          flow.querySelector('[data-flow-side="from"] [data-flow-end="more"]') as HTMLElement
+        ).getByRole('button')
+      );
+      expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('renewr'));
+      expect(flow).toHaveAttribute('aria-label', name);
+    });
+  });
+
   it('names two equal request inputs held by one owner as two cells and one holder', () => {
     const holder = party('holder', '-200');
     const recipient = party('receiver', '199');
