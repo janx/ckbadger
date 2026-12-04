@@ -682,7 +682,8 @@ pub(super) fn compare_statistics(
 }
 
 /// The cells outside the DAO lifecycle, as the result line names them: none,
-/// or `: <out point> (<n> bytes), …` (at most eight, then how many more).
+/// or `: <out point> (<n> bytes), …` (at most eight, then how many more;
+/// "1 byte" for a cell of one byte).
 fn outside_list(outside: &BTreeMap<String, (u64, usize)>) -> String {
     if outside.is_empty() {
         return String::new();
@@ -690,7 +691,10 @@ fn outside_list(outside: &BTreeMap<String, (u64, usize)>) -> String {
     let mut named: Vec<String> = outside
         .iter()
         .take(8)
-        .map(|(outpoint, (_, data_len))| format!("{outpoint} ({data_len} bytes)"))
+        .map(|(outpoint, (_, data_len))| {
+            let unit = if *data_len == 1 { "byte" } else { "bytes" };
+            format!("{outpoint} ({data_len} {unit})")
+        })
         .collect();
     if outside.len() > 8 {
         named.push(format!("{} more", outside.len() - 8));
