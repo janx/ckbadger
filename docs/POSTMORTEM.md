@@ -4168,6 +4168,58 @@ transactions,address_holdings}.rs`, `crates/api/src/pool/resolve.rs`
 
 ---
 
+### DAO-035: A withdrawing Nervos DAO cell no deposit stands behind split the two sync paths
+
+**Date**: 2026-12-04 (code review, lane D)
+
+**Symptom**: Latent on mainnet: there is no such cell, to block 21,155,237. Measured on a
+synthetic chain (lane D): a transaction withdraws the deposit at input 0 into output 0, and its
+output 32 holds 8 bytes naming a block where it spends no deposit.
+
+- The live path stopped at that block at the pre-commit lifecycle invariant ("DAO lifecycle
+  disagrees with the live DAO cells … a DAO transition was lost or duplicated"). It named the
+  block and no cell, and blamed a writer.
+- The bulk build passed the block, recorded the cell as a second `dao:withdraw_request`, and
+  stopped only at the cell's spend ("missing DAO compensation ARs").
+- A bulk build taken over by the live path stopped at its first live batch.
+
+**Root Cause**: No site decided whether a deposit stands behind a withdrawing cell. The one rule
+(`DaoParser::phase`) reads a withdrawing cell by its data alone, as it must. But:
+
+- the live writer and the bulk sequencer each paired requests only from the deposits' side;
+- the live-cell summary counted the cell by its length;
+- the activity builder read it as a request.
+  So each site gave its own answer. The chain can hold one: `dao.c` v0.5.4's 32-bit output mark
+  lets an output 32 places from a request through in a block the script alone checked. Today's
+  node refuses it (`DaoScriptSizeVerifier`, lane X7 case 08).
+
+**Fix**: One pairing, `DaoParser::first_unpaired_withdrawing_output`: output `k` is a deposit's
+withdrawing cell exactly when input `k` is a Nervos DAO deposit. One refusal,
+`UnpairedWithdrawingCellError`, names the cell's out point, its block, the block its data names,
+and why. The live DAO writer (`LiveDaoBatch`, cellbases included) and the bulk sequencer
+(`resolve_request_output_ars`) both refuse such a cell at the block that creates it, before
+anything of that block is written. The two paths stop at the same block in the same words; no
+later site can meet the cell. Reading it instead (its compensation in the treasury partition, a
+store change, a re-sync) is the owner's to rule (lane D's DESIGN.md, option A).
+
+**Tests**: `rollback_property.rs`:
+
+- the live path refuses at the block and writes nothing;
+- the bulk build refuses at the same block in the same words, with no request for the cell;
+- the first live batch after a bulk build refuses at the cell;
+- guards: a request at its deposit's index beside other outputs, and 62 requests in one
+  transaction, each paired.
+  Unit tests cover the pairing, the refusal's words and the sequencer's refusal.
+
+**Re-sync required**: No. Nothing changes for a chain without such a cell. An earlier build over a
+chain with one either stopped at it (the live path) or wrote it as a false request (a bulk build
+that ended before its spend). Such a store then stopped at its first live batch. Mainnet holds none.
+
+**Files**: `crates/indexer/src/parser/dao.rs`, `crates/indexer/src/db/writer/dao.rs`,
+`crates/indexer/src/sync/bulk_build/sequencer.rs`
+
+---
+
 ### STATS-016: Daily work was rounded before storage and not reversed on rollback
 
 **Date**: 2026-10-25

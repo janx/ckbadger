@@ -9,6 +9,8 @@ use super::facts::{
 };
 use super::interner::IdentityLiveness;
 use super::live_cells::{ConsumeContext, LiveCellExtras, LiveCellOwner, LiveCellSlot};
+use crate::parser::dao::UnpairedWithdrawingCellError;
+use crate::parser::DaoParser;
 
 #[derive(Debug, Default)]
 pub(crate) struct BulkSequencer {
@@ -330,6 +332,13 @@ fn release_input_identities(
 /// Per RFC 0023: "For a deposit cell at input index `i`, a withdrawing cell
 /// MUST be created at output index `i`."  Matching is therefore positional —
 /// the lock script may change between deposit and withdraw-request.
+///
+/// Where the bulk build first meets a transaction's inputs and outputs
+/// together, before any owner reads it, the one pairing
+/// ([`DaoParser::first_unpaired_withdrawing_output`]) refuses a withdrawing
+/// output no deposit stands behind ([`UnpairedWithdrawingCellError`]), in the
+/// live DAO writer's words: the bulk build stops at the block that creates it.
+/// A transaction with no withdrawing output returns before either loop.
 fn resolve_request_output_ars(
     outputs: &[super::facts::CellFacts],
     resolved_inputs: &[ResolvedInputFacts],
@@ -401,6 +410,39 @@ fn resolve_request_output_ars(
                 ));
             }
         }
+    }
+
+    let withdrawing =
+        outputs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, output)| match output.dao_state {
+                Some(DaoCellState::WithdrawRequest {
+                    deposit_block_number,
+                }) => Some((index, deposit_block_number)),
+                None | Some(DaoCellState::Deposit) | Some(DaoCellState::Unspendable { .. }) => None,
+            });
+    if let Some((index, named_block)) =
+        DaoParser::first_unpaired_withdrawing_output(withdrawing, |index| {
+            matches!(
+                resolved_inputs.get(index).and_then(|input| input.dao_state),
+                Some(DaoCellState::Deposit)
+            )
+        })
+    {
+        let named_block = u64::try_from(named_block).map_err(|_| {
+            anyhow!(
+                "negative block number in a withdrawing DAO cell's facts: block={} tx=0x{} tx_index={} output={} named_block={}",
+                block_number,
+                hex::encode(tx_hash),
+                tx_index,
+                index,
+                named_block,
+            )
+        })?;
+        return Err(
+            UnpairedWithdrawingCellError::new(&tx_hash, index, block_number, named_block).into(),
+        );
     }
 
     Ok(matched)
@@ -716,5 +758,92 @@ mod tests {
         let ars = matched[0].expect("output 0 should have compensation ARs");
         assert_eq!(ars.deposit_ar, deposit_ar);
         assert_eq!(ars.withdraw_request_ar, block_dao_ar);
+    }
+
+    /// Code review 2026-12-04 (D1, option B): beside the request of the
+    /// deposit spent at input 0, a withdrawing output at index 1, where the
+    /// transaction spends no deposit (it has one input), is refused by the one
+    /// pairing, naming the cell, its block and the block its data names; the
+    /// request alone is paired.
+    #[test]
+    fn resolve_request_output_ars_refuses_a_withdrawing_output_no_deposit_stands_behind() {
+        let deposit_block = 5_668_752i64;
+        let block_number = 5_733_774i64;
+        let deposit_input = ResolvedInputFacts {
+            outpoint: OutPointKey::new([0x6e; 32], 0),
+            created_at_block: deposit_block,
+            created_by_block_dao_ar: 10_000_000_000,
+            capacity: 200_00000000,
+            occupied_capacity: 102_00000000,
+            data_size: 0,
+            data_hash: None,
+            udt_amount: None,
+            lock_script_hash_id: InternId::new(100),
+            lock_code_hash_id: InternId::new(1),
+            lock_hash_type: 1,
+            lock_args_id: InternId::new(2),
+            type_script_hash_id: Some(InternId::new(10)),
+            type_code_hash_id: Some(InternId::new(11)),
+            type_hash_type: Some(1),
+            type_args_id: Some(InternId::new(12)),
+            semantic_tag: CellSemanticTag::Dao,
+            dao_state: Some(DaoCellState::Deposit),
+            dao_compensation_ars: None,
+            protocol_facts: None,
+        };
+        let withdrawing = |index: u32| CellFacts {
+            outpoint: OutPointKey::new([0x1d; 32], index),
+            created_at_block: block_number,
+            created_by_block_dao_ar: 10_500_000_000,
+            capacity: 200_00000000,
+            occupied_capacity: 102_00000000,
+            udt_amount: None,
+            lock_script_hash_id: InternId::new(999),
+            lock_code_hash_id: InternId::new(50),
+            lock_hash_type: 1,
+            lock_args_id: InternId::new(51),
+            type_script_hash_id: Some(InternId::new(10)),
+            type_code_hash_id: Some(InternId::new(11)),
+            type_hash_type: Some(1),
+            type_args_id: Some(InternId::new(12)),
+            data_size: 8,
+            data: deposit_block.to_le_bytes().to_vec(),
+            data_hash: None,
+            semantic_tag: CellSemanticTag::Dao,
+            dao_state: Some(DaoCellState::WithdrawRequest {
+                deposit_block_number: deposit_block,
+            }),
+            protocol_facts: None,
+        };
+        let error = resolve_request_output_ars(
+            &[withdrawing(0), withdrawing(1)],
+            std::slice::from_ref(&deposit_input),
+            block_number,
+            [0x1d; 32],
+            1,
+            10_500_000_000,
+        )
+        .expect_err("a withdrawing output at index 1 with no input there is refused");
+        assert_eq!(
+            error.downcast_ref::<UnpairedWithdrawingCellError>(),
+            Some(&UnpairedWithdrawingCellError::new(
+                &[0x1d; 32],
+                1,
+                block_number,
+                deposit_block as u64
+            )),
+            "{error:#}"
+        );
+
+        let paired = resolve_request_output_ars(
+            &[withdrawing(0)],
+            &[deposit_input],
+            block_number,
+            [0x1d; 32],
+            1,
+            10_500_000_000,
+        )
+        .expect("the request at its deposit's index is paired");
+        assert!(paired[0].is_some());
     }
 }
