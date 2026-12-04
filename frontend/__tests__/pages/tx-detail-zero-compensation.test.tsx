@@ -162,6 +162,82 @@ describe('completed DAO sources on a mixed transaction page', () => {
   });
 });
 
+// Code review 2026-12-04, G1: where an item moved, the lede says the CKB that reached parties after
+// it, from the flow What moved draws. Lane G7 keyed that flow `dao-complete` where completed
+// withdrawals are its only sources, and left the mixed flow's leg out, so neither shape said who
+// received the CKB. Both now say it in the "arrived at" form: what reached the receiving parties of
+// the drawn flow, naming no giver (the withdrawal's sentence says its holder; compensation entered
+// from no holder before; an ordinary giver is said by its own sentence; no source is paired with a
+// receiver).
+describe('the CKB that reached parties beside a completed withdrawal and an item (G1)', () => {
+  /** The figure's receiving party ends, each by its address and the amount it states. */
+  const expectReceivers = (flow: Element, receivers: [string, string][]) => {
+    const ends = flow.querySelectorAll('[data-flow-side="to"] [data-flow-end="party"]');
+    expect(ends).toHaveLength(receivers.length);
+    receivers.forEach(([address, amount], i) => {
+      expect(ends[i]).toHaveTextContent(address);
+      expect(ends[i]).toHaveTextContent(amount);
+    });
+  };
+
+  it('a pure completion (the `dao-complete` flow): what reached its receiver, mainnet 0xc5e0032f…0daf', async () => {
+    const answer = besideRequests as unknown as TransactionDetailWithActivity;
+    mockHash = answer.hash;
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(answer);
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    const flow = (await screen.findByTestId('tx-what-moved')).querySelector(
+      '[data-flow="dao-complete"]'
+    )!;
+    // the figure's one receiving party, and the lede's sentence of it
+    expectReceivers(flow, [['ckb1…7cskl5zx', '837,103 CKB']]);
+    expect(summary).toHaveTextContent('837,103 CKB arrived at ckb1…7cskl5zx.');
+    expect(summary).not.toHaveTextContent(/CKB moved from/);
+  });
+
+  it('a mixed CKB flow (a completed cell beside an ordinary giver): what reached its receivers (constructed token on mainnet 0x32589547…a862)', async () => {
+    const raw = mixed as unknown as TransactionDetailWithActivity;
+    const participants = raw.activity!.participants.map((party, i) => ({
+      ...party,
+      itemDeltas:
+        i === 0 || i === 1
+          ? [
+              {
+                kind: 'token' as const,
+                typeScriptHash: `0x${'12'.repeat(32)}`,
+                delta: i === 0 ? '-1' : '1',
+                symbol: 'Test Token',
+                decimals: 0,
+              },
+            ]
+          : party.itemDeltas,
+    }));
+    const answer = {
+      ...raw,
+      activity: activityRead({
+        ...raw.activity!,
+        participants,
+        recognizedTypes: [ITEM_TYPE.xudt, ...raw.activity!.recognizedTypes],
+      }),
+    } as TransactionDetailWithActivity;
+    mockHash = answer.hash;
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(answer);
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    const flow = (await screen.findByTestId('tx-what-moved')).querySelector('[data-flow="ckb"]')!;
+    expect(flow.querySelector('[data-flow-side="from"] [data-flow-end="complete"]')).not.toBeNull();
+    expectReceivers(flow, [
+      ['ckb1…ucjflc4n', '10,134 CKB'],
+      ['ckb1…2q8809ju', '89.99 CKB'],
+    ]);
+    // 10,224.13220976 CKB reached the two parties; the 90 CKB giver is said apart, the 10,000 CKB
+    // completed cell and its compensation by the withdrawal's sentence
+    expect(summary.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '1 Test Token moved from ckb1…fqpwtrf2 to ckb1…ucjflc4n. 10,224 CKB arrived at ckb1…ucjflc4n and ckb1…2q8809ju. 90 CKB also entered from ckb1…fqpwtrf2. ckb1…sgt3q454 withdrew 10,000 CKB from the Nervos DAO, with 134.13 CKB of compensation.'
+    );
+  });
+});
+
 describe('all consumed completion inputs beside new DAO output phases', () => {
   it('lights the seven consumed cells of one holder from the pure DAO plate, excluding three new requests and a constructed X7 output', async () => {
     const raw = besideRequests as unknown as TransactionDetailWithActivity;

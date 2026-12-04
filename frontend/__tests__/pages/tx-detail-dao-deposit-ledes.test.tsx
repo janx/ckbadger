@@ -119,12 +119,15 @@ describe('the lede beside a Nervos DAO deposit and an item (W1, W5)', () => {
   });
 
   // main: "185,732 CKB moved from …qset0fn7 and …qs0q3akl to …qs90vtph and …eqrvxmvg." Of it
-  // 119,110 CKB is the re-deposit, said in its own sentence; 66,621 CKB reached the party
+  // 119,110 CKB is the re-deposit, said in its own sentence; 66,621 CKB reached the party. Lane G7
+  // drew qset0fn7's completed withdrawal as a source beside qs0q3akl's ordinary CKB, and the lede
+  // lost what reached the party (code review 2026-12-04, G1): it says what arrived, naming no giver
+  // (no source is paired with a receiver); the ordinary giver and the withdrawal are said apart
   it('a withdrawal and a re-deposit beside iCKB: what reached the party, the deposit apart (0x5f6d0d5b…17ba)', async () => {
     serve(redeposit);
     render(<TransactionDetailPage />);
     expect(await lede()).toBe(
-      '56,000 iCKB moved from ckb1…eqrvxmvg to ckb1…qs0q3akl. 66,768 CKB also entered from ckb1…qs0q3akl. ckb1…qset0fn7 withdrew 117,711 CKB from the Nervos DAO, with 1,252 CKB of compensation. 119,110 CKB went into a Nervos DAO deposit held by ckb1…qs90vtph.'
+      '56,000 iCKB moved from ckb1…eqrvxmvg to ckb1…qs0q3akl. 66,621 CKB arrived at ckb1…eqrvxmvg. 66,768 CKB also entered from ckb1…qs0q3akl. ckb1…qset0fn7 withdrew 117,711 CKB from the Nervos DAO, with 1,252 CKB of compensation. 119,110 CKB went into a Nervos DAO deposit held by ckb1…qs90vtph.'
     );
   });
 });
