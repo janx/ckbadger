@@ -62,6 +62,7 @@ import {
   registeredNameBy,
 } from '@/components/transaction/transaction-cell-tiles';
 import { ScriptGroupLegend, ScriptGroupMatrix } from '@/components/transaction/script-group-matrix';
+import { daoUnspendableOutputIds } from '@/lib/dao-unspendable';
 import {
   groupCells,
   groupHref,
@@ -2178,7 +2179,9 @@ export default function TransactionDetailPage() {
         <DetailSection
           title="Script groups"
           actions={
-            <ScriptGroupLegend>
+            <ScriptGroupLegend
+              unspendableOutputIds={daoUnspendableOutputIds(hash, tx.outputs ?? [])}
+            >
               <span data-testid="tx-groups-ran">
                 {isProvisional
                   ? 'will run when committed'
@@ -2201,6 +2204,7 @@ export default function TransactionDetailPage() {
             groups={matrix.groups}
             lit={lit}
             onHover={setHover}
+            unspendableOutputIds={daoUnspendableOutputIds(hash, tx.outputs ?? [])}
           />
         </DetailSection>
 

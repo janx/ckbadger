@@ -1,4 +1,5 @@
 import type { Cell } from '@/lib/api';
+import { daoPhaseOf, type TxCell } from '@/lib/tx-flows';
 
 /**
  * A Nervos DAO-typed cell outside the Nervos DAO lifecycle (lane X7): its data is any length but 8,
@@ -81,4 +82,17 @@ export function daoUnspendable(
 export function daoMarkPartner(index: number): number | null {
   if (!Number.isSafeInteger(index) || index < 0 || index >= 64) return null;
   return index < 32 ? index + 32 : index - 32;
+}
+
+/**
+ * A transaction's outputs that are such cells, by their ids on the transaction page (`out:<i>`, its
+ * script groups' and tiles' ids): the outputs whose phase the transaction's detail states
+ * `unspendable`, read by `daoPhaseOf` (the page's one reading of a cell's Nervos DAO phase, which
+ * refuses a Nervos DAO cell that states none). Empty where it creates none (code review 2026-12-04,
+ * U3: the page's script groups said of such an output's lock group "attached, runs when spent").
+ */
+export function daoUnspendableOutputIds(hash: string, outputs: readonly TxCell[]): string[] {
+  return outputs.flatMap((output, i) =>
+    daoPhaseOf(hash, 'output', i, output) === 'unspendable' ? [`out:${i}`] : []
+  );
 }
