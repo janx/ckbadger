@@ -1058,6 +1058,33 @@ mod tests {
         assert_eq!(outside_list(&outside), ": 0xdd:32 (1 byte)");
     }
 
+    /// `n` cells outside the DAO lifecycle, at out points `0x10:32` … in
+    /// key order, of 7 bytes each.
+    fn outside_cells(n: u8) -> BTreeMap<String, (u64, usize)> {
+        (0..n)
+            .map(|i| (outpoint_key(&format!("0x{:02x}", 0x10 + i), 32), (200, 7)))
+            .collect()
+    }
+
+    /// Code review 2026-12-04 (D3): the result line's list of cells outside
+    /// the DAO lifecycle: none, one, eight named in full, and past eight the
+    /// first eight and how many more.
+    #[test]
+    fn the_result_line_lists_at_most_eight_cells_outside_the_lifecycle_then_how_many_more() {
+        assert_eq!(outside_list(&BTreeMap::new()), "");
+        assert_eq!(outside_list(&outside_cells(1)), ": 0x10:32 (7 bytes)");
+        let eight = (0x10..0x18)
+            .map(|tx| format!("0x{tx:02x}:32 (7 bytes)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(outside_list(&outside_cells(8)), format!(": {eight}"));
+        assert_eq!(
+            outside_list(&outside_cells(9)),
+            format!(": {eight}, 1 more"),
+            "the ninth cell (0x18:32) is counted, not named"
+        );
+    }
+
     /// The DAO-032 shape: ckbadger keeps a request the chain has spent.
     #[test]
     fn a_spent_request_still_pending_in_the_lifecycle_is_a_finding() {
