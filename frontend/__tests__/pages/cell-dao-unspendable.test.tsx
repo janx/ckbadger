@@ -138,6 +138,39 @@ describe('the cell page of a Nervos DAO-typed cell outside the DAO lifecycle', (
     expect(text(sentence)).toMatch(/so output 1 and output 33 share a mark\.$/);
   });
 
+  // Code review 2026-12-04, U2: a cell the genesis block issued was told the 32-bit mark's story
+  // ("output 1 and output 33 share a mark"), though no script ran on it: the node stores block 0
+  // at its init and verifies none of its transactions (ckb 0.210.0 `store/src/db.rs` `init`;
+  // `CellbaseVerifier` returns at once for the genesis), and a later block's cellbase cannot carry a
+  // type script at all (`CellbaseError::InvalidTypeScript`, since v0.25.0). The page decides by the
+  // block the API states created it, and says the true cause in its place.
+  it('says a cell the genesis block issued was accepted with no script run, and no mark', async () => {
+    outpoint = `${unspendable.txHash}-1`;
+    vi.mocked(api.getCell).mockResolvedValue({
+      ...cell,
+      outputIndex: 1,
+      createdAtBlock: 0,
+    } as Cell);
+    view();
+    const sentence = await screen.findByTestId('cell-dao-unspendable-why');
+    expect(text(sentence)).toBe(
+      "The chain accepted it because the genesis block issued it, and no script runs on the genesis block's transactions."
+    );
+    expect(text(sentence)).not.toMatch(/32-bit|share a mark|output 33/);
+    expect(sentence.closest('[data-tier="2"]')).not.toBeNull();
+  });
+
+  // ... and every cell from block 1 on, which only a transaction the Nervos DAO script checked can
+  // create, keeps the mark's sentence (the boundary: the genesis block alone is unchecked)
+  it('keeps the mark’s sentence for a cell created in block 1', async () => {
+    vi.mocked(api.getCell).mockResolvedValue({ ...cell, createdAtBlock: 1 } as Cell);
+    view();
+    const sentence = await screen.findByTestId('cell-dao-unspendable-why');
+    expect(text(sentence)).toBe(
+      'The chain accepted it because the Nervos DAO script marks the outputs it has checked with a 32-bit shift, so output 32 and output 0 share a mark.'
+    );
+  });
+
   // Lane X7 fix round (BRIEF-X7-FIX item 2, READ-X7 Y7): the developers' tier said, in main's
   // words, that the cell exists "until a transaction spends it"; no transaction can spend it, so
   // the sentence ends at the block it was created in (its link as before)
