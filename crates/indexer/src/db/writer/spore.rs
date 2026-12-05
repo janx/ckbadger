@@ -1455,8 +1455,9 @@ impl BatchWriter {
                 mark.tx_index
             )
         })?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
-        let cluster = (entry.standard == ObjectStandard::Spore)
+        let cluster = (entry.standard == ObjectStandard::Spore && first)
             .then(|| entry.collection_id.clone())
             .flatten();
         batch.put_spore(id, &entry);
@@ -1621,9 +1622,13 @@ impl BatchWriter {
         let mut entry = state
             .get_identity(self.store.as_ref(), standard, id)?
             .ok_or_else(|| super::dotbit::missing_identity_at_consume(standard, id))?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
         batch.put_identity(id, &entry);
         state.put_identity(id, entry);
+        if !first {
+            return Ok(());
+        }
         let cid = standard.sentinel_collection_id();
         let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
         agg.unread_count = super::checked_unread_inc(agg.unread_count, id)?;

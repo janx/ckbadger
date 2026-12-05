@@ -211,17 +211,29 @@ impl BulkSequencer {
                 )?;
                 for frozen in &unread.frozen {
                     if let Some((standard, id)) = frozen.facts.item_key() {
-                        self.frozen.insert(
-                            FrozenKey {
-                                standard,
-                                id: id.into(),
-                            },
-                            FrozenRecord {
-                                facts: frozen.facts.clone(),
-                                mark: frozen.mark,
-                                owner_lock_hash: frozen.owner_lock_hash,
-                            },
-                        );
+                        let key = FrozenKey {
+                            standard,
+                            id: id.into(),
+                        };
+                        // An item frozen again while frozen keeps its first
+                        // freeze's record, its mark as the reducer's row's
+                        // (`UnreadMark::after_freeze`: the second frozen
+                        // cell's capacities beside the first's).
+                        match self.frozen.get_mut(&key) {
+                            Some(record) => {
+                                record.mark = record.mark.frozen_again(frozen.mark)?;
+                            }
+                            None => {
+                                self.frozen.insert(
+                                    key,
+                                    FrozenRecord {
+                                        facts: frozen.facts.clone(),
+                                        mark: frozen.mark,
+                                        owner_lock_hash: frozen.owner_lock_hash,
+                                    },
+                                );
+                            }
+                        }
                     }
                 }
             }

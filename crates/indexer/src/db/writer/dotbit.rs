@@ -1057,9 +1057,13 @@ impl BatchWriter {
         let mut entry = state
             .get_account(self.store.as_ref(), account_id)?
             .ok_or_else(|| missing_identity_at_consume(IdentityStandard::DotBit, account_id))?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
         batch.put_identity(account_id, &entry);
         state.put_account(account_id, entry);
+        if !first {
+            return Ok(());
+        }
         let cid = IdentityStandard::DotBit.sentinel_collection_id();
         let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
         agg.unread_count = super::checked_unread_inc(agg.unread_count, account_id)?;

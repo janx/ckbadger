@@ -740,8 +740,9 @@ impl BatchWriter {
                 mark.tx_index
             )
         })?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
-        let class = (entry.standard == ObjectStandard::MnftToken)
+        let class = (entry.standard == ObjectStandard::MnftToken && first)
             .then(|| entry.collection_id.clone())
             .flatten();
         batch.put_mnft(id, &entry);

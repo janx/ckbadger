@@ -748,14 +748,28 @@ pub(crate) fn consumed_item_dailies(
                 )
             {
                 let key = (item.item_standard(), item_id);
-                read_again_in_batch.remove(&key);
+                let read_again = read_again_in_batch.remove(&key);
+                // An item frozen again while frozen (lane "protocol drift",
+                // S): its late consume debits every frozen cell, as its mark
+                // keeps them (`UnreadMark::after_freeze`): the earlier
+                // freeze's debit, this batch's or the store's row's.
+                let earlier = match frozen_in_batch.remove(&key) {
+                    Some(earlier) => Some(earlier),
+                    None if read_again => None,
+                    None => FrozenDaily::of_store_item(store, &key, info.type_args.as_deref())?,
+                };
+                let (capacity, occupied) = (
+                    i128::from(info.capacity) + earlier.as_ref().map_or(0, |e| e.capacity),
+                    i128::from(info.occupied_capacity())
+                        + earlier.as_ref().map_or(0, |e| e.occupied),
+                );
                 frozen_in_batch.insert(
                     key,
                     FrozenDaily {
                         spore,
                         collection,
-                        capacity: i128::from(info.capacity),
-                        occupied: i128::from(info.occupied_capacity()),
+                        capacity,
+                        occupied,
                     },
                 );
                 continue;
@@ -819,6 +833,55 @@ struct FrozenDaily {
 }
 
 impl FrozenDaily {
+    /// The capacities the store's row of a consumed item keeps in its unread
+    /// mark, when it carries one (a second freeze of a frozen item, lane
+    /// "protocol drift", S): `(standard, id)` the item, `type_args` the
+    /// consumed cell's (a `.cell` ring root's row is its namespace's). The
+    /// spore and collection are the caller's.
+    fn of_store_item(
+        store: &CkbadgerStore,
+        (standard, id): &(crate::parser::protocol_cell::ItemStandard, Vec<u8>),
+        type_args: Option<&[u8]>,
+    ) -> Result<Option<Self>> {
+        use crate::parser::protocol_cell::ItemStandard;
+        let mark = match standard {
+            ItemStandard::Spore | ItemStandard::Cluster => {
+                store.get_spore(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::MnftIssuer | ItemStandard::MnftClass | ItemStandard::MnftToken => {
+                store.get_mnft(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::DotbitAccount => store
+                .get_identity(IdentityStandard::DotBit, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::BitCell => store
+                .get_identity(IdentityStandard::BitCell, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DidCkb => store
+                .get_identity(IdentityStandard::DidCkb, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DotCellName if *id == crate::db::writer::dotcell::dotcell_root_id() => {
+                let namespace: [u8; 20] = type_args
+                    .and_then(|args| args.try_into().ok())
+                    .ok_or_else(|| {
+                        anyhow!("a consumed .cell ring root's cell has no 20-byte namespace")
+                    })?;
+                store
+                    .get_dotcell_ring(&namespace)?
+                    .and_then(|root| root.unread)
+            }
+            ItemStandard::DotCellName => store
+                .get_identity(IdentityStandard::DotCell, id)?
+                .and_then(|row| row.unread),
+        };
+        Ok(mark.map(|mark| Self {
+            spore: None,
+            collection: Vec::new(),
+            capacity: i128::from(mark.capacity),
+            occupied: i128::from(mark.occupied_capacity),
+        }))
+    }
+
     /// The day debit of the item `facts` reads a created cell as, when its
     /// row in the store carries the unread mark: by its row's collection (a
     /// Spore's cluster, an m-NFT token's class, an identity's standard, a

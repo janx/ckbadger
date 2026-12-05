@@ -290,6 +290,46 @@ pub struct UnreadMark {
     pub lock_hash: [u8; 32],
 }
 
+impl UnreadMark {
+    /// The mark of an item frozen again while frozen: a second live cell of
+    /// it spent into a cell the read refuses (lane "protocol drift", S). The
+    /// item stays unread since its first freeze, by the first frozen cell's
+    /// holder (block, position and lock hash unchanged), and the mark takes
+    /// `again`'s capacities beside its own: a freeze defers its cell's debit
+    /// from the item's day to the late consume of the re-read, which debits
+    /// the mark, so every frozen cell's leaves the day once.
+    pub fn frozen_again(self, again: UnreadMark) -> Result<UnreadMark> {
+        let overflow = || {
+            anyhow!(
+                "the unread mark of block {} position {} overflows with another frozen cell's capacity",
+                self.block_number,
+                self.tx_index
+            )
+        };
+        Ok(UnreadMark {
+            capacity: self
+                .capacity
+                .checked_add(again.capacity)
+                .ok_or_else(overflow)?,
+            occupied_capacity: self
+                .occupied_capacity
+                .checked_add(again.occupied_capacity)
+                .ok_or_else(overflow)?,
+            ..self
+        })
+    }
+
+    /// A row's mark after a freeze: `mark` on a row not frozen, else the
+    /// row's mark [`Self::frozen_again`]. `true` with it when the row was not
+    /// frozen (its collection's `unread_count` counts it then, and only then).
+    pub fn after_freeze(row: Option<UnreadMark>, mark: UnreadMark) -> Result<(UnreadMark, bool)> {
+        match row {
+            Some(previous) => Ok((previous.frozen_again(mark)?, false)),
+            None => Ok((mark, true)),
+        }
+    }
+}
+
 /// One row of [`CkbadgerStore::list_unreadable_protocol_outpoints`].
 pub type UnreadableProtocolOutpoint = ((Vec<u8>, i16), UnreadableProtocolMarker);
 

@@ -831,7 +831,17 @@ impl ObjectOwner {
     /// whose row is missing is the run contradicting itself: its facts were
     /// live.
     fn freeze(&mut self, frozen: &crate::sync::bulk_build::facts::FrozenInput) -> Result<()> {
-        let mark = Some(frozen.mark);
+        // A row frozen again while frozen (a second live cell of the item
+        // spent into a cell the read refuses) keeps its first freeze's mark
+        // with the second frozen cell's capacities beside its own, and its
+        // aggregate does not count it again (lane "protocol drift", S;
+        // `UnreadMark::after_freeze`, which the live writers call alike).
+        // `true` when the row was not frozen.
+        let mark = |unread: &mut Option<ckbadger_store::UnreadMark>| -> Result<bool> {
+            let (mark, first) = ckbadger_store::UnreadMark::after_freeze(*unread, frozen.mark)?;
+            *unread = Some(mark);
+            Ok(first)
+        };
         let missing = |what: &str, id: &[u8]| {
             anyhow!(
                 "frozen {what} 0x{} has no row: block={} tx_index={}",
@@ -850,49 +860,69 @@ impl ObjectOwner {
                     .spore_entries
                     .get_mut(spore.spore_id.as_slice())
                     .ok_or_else(|| missing("Spore", &spore.spore_id))?;
-                entry.unread = mark;
-                if let Some(agg) = entry
-                    .collection_id
-                    .as_ref()
-                    .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
-                {
-                    count(&mut agg.unread_count, &spore.spore_id)?;
+                if mark(&mut entry.unread)? {
+                    if let Some(agg) = entry
+                        .collection_id
+                        .as_ref()
+                        .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
+                    {
+                        count(&mut agg.unread_count, &spore.spore_id)?;
+                    }
                 }
             }
             CellProtocolFacts::Cluster(cluster) => {
-                self.spore_entries
-                    .get_mut(cluster.cluster_id.as_slice())
-                    .ok_or_else(|| missing("Cluster", &cluster.cluster_id))?
-                    .unread = mark;
+                mark(
+                    &mut self
+                        .spore_entries
+                        .get_mut(cluster.cluster_id.as_slice())
+                        .ok_or_else(|| missing("Cluster", &cluster.cluster_id))?
+                        .unread,
+                )?;
             }
             CellProtocolFacts::MnftIssuer(issuer) => {
-                self.mnft_entries
-                    .get_mut(issuer.issuer_id.as_slice())
-                    .ok_or_else(|| missing("m-NFT issuer", &issuer.issuer_id))?
-                    .unread = mark;
+                mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(issuer.issuer_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT issuer", &issuer.issuer_id))?
+                        .unread,
+                )?;
             }
             CellProtocolFacts::MnftClass(class) => {
-                self.mnft_entries
-                    .get_mut(class.class_id.as_slice())
-                    .ok_or_else(|| missing("m-NFT class", &class.class_id))?
-                    .unread = mark;
+                mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(class.class_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT class", &class.class_id))?
+                        .unread,
+                )?;
             }
             CellProtocolFacts::MnftToken(token) => {
-                self.mnft_entries
-                    .get_mut(token.token_id.as_slice())
-                    .ok_or_else(|| missing("m-NFT token", &token.token_id))?
-                    .unread = mark;
-                if let Some(agg) = self.object_collection_aggs.get_mut(&token.class_id) {
+                let first = mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(token.token_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT token", &token.token_id))?
+                        .unread,
+                )?;
+                if let Some(agg) = self
+                    .object_collection_aggs
+                    .get_mut(&token.class_id)
+                    .filter(|_| first)
+                {
                     count(&mut agg.unread_count, &token.token_id)?;
                 }
             }
             CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root() => {
-                self.dotcell_rings
-                    .get_mut(dotcell.namespace_args.as_slice())
-                    .ok_or_else(|| {
-                        missing(".cell ring root of namespace", &dotcell.namespace_args)
-                    })?
-                    .unread = mark;
+                mark(
+                    &mut self
+                        .dotcell_rings
+                        .get_mut(dotcell.namespace_args.as_slice())
+                        .ok_or_else(|| {
+                            missing(".cell ring root of namespace", &dotcell.namespace_args)
+                        })?
+                        .unread,
+                )?;
             }
             facts @ (CellProtocolFacts::DidCkb(_)
             | CellProtocolFacts::BitCell(_)
@@ -913,17 +943,20 @@ impl ObjectOwner {
                     }
                     _ => unreachable!("the arm's facts are an identity's"),
                 };
-                self.identities
-                    .get_mut(keys::encode_identity_data_key(standard, id).as_slice())
-                    .ok_or_else(|| missing(standard.as_str(), id))?
-                    .unread = mark;
+                let first = mark(
+                    &mut self
+                        .identities
+                        .get_mut(keys::encode_identity_data_key(standard, id).as_slice())
+                        .ok_or_else(|| missing(standard.as_str(), id))?
+                        .unread,
+                )?;
                 let agg = match standard {
                     IdentityStandard::DidCkb => self.did_agg.as_mut(),
                     IdentityStandard::BitCell => self.bit_cell_agg.as_mut(),
                     IdentityStandard::DotBit => self.dotbit_agg.as_mut(),
                     IdentityStandard::DotCell => self.dotcell_agg.as_mut(),
                 };
-                if let Some(agg) = agg {
+                if let Some(agg) = agg.filter(|_| first) {
                     count(&mut agg.unread_count, id)?;
                 }
             }
