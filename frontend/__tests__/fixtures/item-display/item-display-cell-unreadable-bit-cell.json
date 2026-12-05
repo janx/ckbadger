@@ -213,5 +213,13 @@
     "hashType": "type"
   },
   "typeCellType": "bit-cell",
-  "typeScriptHash": "0x22096b75de1437a6c689163e64386bac20f498bb0a7f40dc32d93354d617dbcb"
+  "typeScriptHash": "0x22096b75de1437a6c689163e64386bac20f498bb0a7f40dc32d93354d617dbcb",
+  "unreadable": {
+    "detail": 3,
+    "infrastructure": false,
+    "protocol": ".bit Cell",
+    "protocolCode": 7,
+    "reason": "data (3 bytes) names no .bit account",
+    "reasonCode": 14
+  }
 }

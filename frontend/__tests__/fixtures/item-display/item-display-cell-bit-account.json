@@ -244,5 +244,6 @@
     "hashType": "type"
   },
   "typeCellType": "bit-account",
-  "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+  "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451",
+  "unreadable": null
 }

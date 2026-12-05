@@ -28,7 +28,7 @@ use ckbadger_indexer::sync::live_test_support::{restart, write_live_batch};
 
 /// The address that holds every item and every unreadable cell (but the
 /// `.cell` names, under the Cells Account lock).
-const HOLDER: u8 = 0x0a;
+pub(crate) const HOLDER: u8 = 0x0a;
 
 /// Transaction tags.
 const BULK: u16 = 0x0101;
@@ -41,7 +41,7 @@ const SPORE_IN_CLUSTER: [u8; 32] = [0x83; 32];
 const UNREADABLE_SPORE: [u8; 32] = [0x84; 32];
 const SPORE_OF_A_ROWLESS_CLUSTER: [u8; 32] = [0x85; 32];
 const SPORE_WITHOUT_CLUSTER: [u8; 32] = [0x86; 32];
-const ISSUER: [u8; 20] = [0x87; 20];
+pub(crate) const ISSUER: [u8; 20] = [0x87; 20];
 const DID: [u8; 32] = [0x89; 32];
 /// `named.bit`'s DAS id (`blake2b("named.bit")[..20]`), the account the
 /// DAS witness names: an AccountCellData entity whose name does not hash to
@@ -79,19 +79,20 @@ mod bulk {
 
 /// A current mainnet `.bit Cell` (`888899.bit`): its type args (the
 /// identity id) and data.
-const BIT_CELL_ARGS: &str = "006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026";
-const BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
+pub(crate) const BIT_CELL_ARGS: &str =
+    "006d5680998ef5d153b1f07f1c13f5f0d910ceaa28f8954906476551f61ff026";
+pub(crate) const BIT_CELL_DATA: &str = "6400000010000000140000004000000000000000280000000001ffd4c1648c7831e9751abc387717ac92ccd8bb4bb268eb69000000003838383839392e62697420000000cff856f49d7a01d48c6a167b5f1bf974d31c375548eea3cf63145a233929f938";
 /// The mainnet DAS root AccountCell's data (its account id is all zero: it
 /// names no account).
 const DAS_ROOT_ACCOUNT_CELL_DATA: &str = "d58e4b5c3c1a2e5687de0bc1ed0bc2039fd8a5918092640793b765cecea083100000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff1efc6340e3f0520d03a4af6f0dd9e152453482558358e5c79b92812654136d08b8b4ab3f45492a8942ba065938d5f065e29597aeb28941efe66e2c0d420d1a421748a38ee6f920076ba87f235f7c97137e4cf45be0af58b5f55355bc0996e7d0";
 /// The Cells Account type and lock of mainnet, and its namespace.
-const DOTCELL_ACCOUNT_TYPE_MAINNET: &str =
+pub(crate) const DOTCELL_ACCOUNT_TYPE_MAINNET: &str =
     "0xd96cee56727a2bb9a21408c154d278df5095fb4b4dcfd50516156424479bfe54";
-const DOTCELL_ACCOUNT_LOCK_MAINNET: &str =
+pub(crate) const DOTCELL_ACCOUNT_LOCK_MAINNET: &str =
     "0x9f0f0ba142b58cba2fe047546cfd8481d5b1769437cd3533e6458b21b61871ab";
-const DOTCELL_NAMESPACE_MAINNET: &str = "0xb4f4302965b7d6421481a520ee7eb5971a5e808c";
+pub(crate) const DOTCELL_NAMESPACE_MAINNET: &str = "0xb4f4302965b7d6421481a520ee7eb5971a5e808c";
 
-fn spore_type(id: &[u8; 32]) -> Script {
+pub(crate) fn spore_type(id: &[u8; 32]) -> Script {
     Script {
         code_hash: ckbadger_indexer::parser::spore::SPORE_CODE_HASH_MAINNET_V2.to_string(),
         hash_type: "data1".to_string(),
@@ -99,7 +100,7 @@ fn spore_type(id: &[u8; 32]) -> Script {
     }
 }
 
-fn cluster_type(id: &[u8; 32]) -> Script {
+pub(crate) fn cluster_type(id: &[u8; 32]) -> Script {
     Script {
         code_hash: ckbadger_indexer::parser::spore::CLUSTER_CODE_HASH_MAINNET_V2.to_string(),
         hash_type: "data1".to_string(),
@@ -107,7 +108,7 @@ fn cluster_type(id: &[u8; 32]) -> Script {
     }
 }
 
-fn type_script(code_hash: &str, args: &[u8]) -> Script {
+pub(crate) fn type_script(code_hash: &str, args: &[u8]) -> Script {
     Script {
         code_hash: code_hash.to_string(),
         hash_type: "type".to_string(),
@@ -116,19 +117,19 @@ fn type_script(code_hash: &str, args: &[u8]) -> Script {
 }
 
 /// An m-NFT class id: issuer id (20 bytes) ‖ class index (u32 BE).
-fn class_id(index: u32) -> Vec<u8> {
+pub(crate) fn class_id(index: u32) -> Vec<u8> {
     let mut id = ISSUER.to_vec();
     id.extend_from_slice(&index.to_be_bytes());
     id
 }
 
-fn token_id() -> Vec<u8> {
+pub(crate) fn token_id() -> Vec<u8> {
     let mut id = class_id(0);
     id.extend_from_slice(&0u32.to_be_bytes());
     id
 }
 
-fn spore_data(content: &[u8], cluster: Option<&[u8; 32]>) -> Vec<u8> {
+pub(crate) fn spore_data(content: &[u8], cluster: Option<&[u8; 32]>) -> Vec<u8> {
     molecule_table(&[
         molecule_bytes(b"text/plain"),
         molecule_bytes(content),
@@ -136,7 +137,7 @@ fn spore_data(content: &[u8], cluster: Option<&[u8; 32]>) -> Vec<u8> {
     ])
 }
 
-fn cluster_data(name: &str) -> Vec<u8> {
+pub(crate) fn cluster_data(name: &str) -> Vec<u8> {
     molecule_table(&[
         molecule_bytes(name.as_bytes()),
         molecule_bytes(b"its own description"),
@@ -145,7 +146,7 @@ fn cluster_data(name: &str) -> Vec<u8> {
 
 /// m-NFT class data: version, total and issued (u32 BE), configure, then
 /// name, description and renderer as u16-BE vartexts.
-fn class_data(name: &str) -> Vec<u8> {
+pub(crate) fn class_data(name: &str) -> Vec<u8> {
     let mut data = vec![0u8];
     data.extend_from_slice(&100u32.to_be_bytes());
     data.extend_from_slice(&1u32.to_be_bytes());
@@ -158,7 +159,7 @@ fn class_data(name: &str) -> Vec<u8> {
 }
 
 /// m-NFT token data: version, characteristic (8), configure, state.
-fn token_data() -> Vec<u8> {
+pub(crate) fn token_data() -> Vec<u8> {
     let mut data = vec![0u8];
     data.extend_from_slice(&[0x5a; 8]);
     data.extend_from_slice(&[0, 0]);
@@ -240,7 +241,7 @@ fn das_account_witness(id: &[u8; 20], account: &str) -> String {
 /// `WitnessArgs { output_type: payload }` that carries it.
 const RECORDS: [u8; 2] = [0, 0];
 
-fn records_witness() -> String {
+pub(crate) fn records_witness() -> String {
     let total = 16 + 4 + RECORDS.len();
     let mut witness = Vec::with_capacity(total);
     witness.extend_from_slice(&(total as u32).to_le_bytes());
@@ -255,7 +256,14 @@ fn records_witness() -> String {
 /// A `.cell` name `label` under the mainnet namespace, its records hash that
 /// of [`RECORDS`].
 fn dotcell_name(label: &str) -> (CellOutput, String) {
-    let mut data = vec![3u8];
+    dotcell_name_of_layout(label, 3)
+}
+
+/// [`dotcell_name`] with the layout byte `layout` (3 is the one the read
+/// reads; 4 is the testnet layout of 2026-11-29 it does not: lane "protocol
+/// drift", U).
+pub(crate) fn dotcell_name_of_layout(label: &str, layout: u8) -> (CellOutput, String) {
+    let mut data = vec![layout];
     data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(
         &RECORDS,
     ));
@@ -282,7 +290,7 @@ fn dotcell_name(label: &str) -> (CellOutput, String) {
     )
 }
 
-fn tx_with_witnesses(
+pub(crate) fn tx_with_witnesses(
     c: &mut Chain,
     tag: u16,
     inputs: Vec<ckbadger_indexer::rpc::CellInput>,
@@ -528,7 +536,11 @@ async fn synced() -> Synced {
 
 /// `path`'s answer, which must be 200; held to the committed fixture
 /// `fixture` ([`hold_fixture`]).
-async fn ok_json(app: &axum::Router, path: &str, fixture: Option<&str>) -> serde_json::Value {
+pub(crate) async fn ok_json(
+    app: &axum::Router,
+    path: &str,
+    fixture: Option<&str>,
+) -> serde_json::Value {
     let (status, json) = get_json(app, path).await;
     assert_eq!(status, StatusCode::OK, "{path}: {json}");
     if let Some(name) = fixture {
@@ -819,6 +831,131 @@ async fn every_cell_page_answers_and_an_unreadable_cell_has_no_display_or_decode
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// Lane "protocol drift", U, step 2: the cell page of a cell the read
+/// refused says under which protocol's type script it is and why, by code
+/// and in words (the one table, `ckbadger_store::unread::reason_words`),
+/// from the read the route runs and held to the store's record of it; its
+/// `display` stays `null` (ruling A). The DAS root AccountCell is the
+/// protocol's infrastructure. A cell the read reads, or under no item
+/// protocol, has `unreadable: null`.
+#[tokio::test]
+async fn an_unreadable_cells_page_says_under_which_protocol_and_why() {
+    let synced = synced().await;
+    let app = &synced.app;
+    let tx = hex32(synced.chain.tx_hash(BULK));
+    let reason = |protocol_code: u8,
+                  protocol: &str,
+                  reason_code: u8,
+                  detail: u64,
+                  words: &str,
+                  infrastructure: bool| {
+        serde_json::json!({
+            "protocolCode": protocol_code,
+            "protocol": protocol,
+            "reasonCode": reason_code,
+            "detail": detail,
+            "reason": words,
+            "infrastructure": infrastructure,
+        })
+    };
+    let expected = [
+        (
+            bulk::UNREADABLE_CLUSTER,
+            reason(
+                2,
+                "Cluster",
+                5,
+                10,
+                "data (10 bytes) is not a ClusterData table",
+                false,
+            ),
+        ),
+        (
+            bulk::UNREADABLE_SPORE,
+            reason(
+                1,
+                "Spore",
+                2,
+                8,
+                "data (8 bytes) is not a SporeData table",
+                false,
+            ),
+        ),
+        (
+            bulk::UNREADABLE_MNFT_CLASS,
+            reason(
+                4,
+                "m-NFT class",
+                9,
+                1,
+                "data (1 bytes) is not m-NFT class data",
+                false,
+            ),
+        ),
+        (
+            bulk::UNREADABLE_BIT_CELL,
+            reason(
+                7,
+                ".bit Cell",
+                14,
+                3,
+                "data (3 bytes) names no .bit account",
+                false,
+            ),
+        ),
+        (
+            bulk::DAS_ROOT_ACCOUNT_CELL,
+            reason(
+                8,
+                ".bit AccountCell",
+                16,
+                0,
+                "DAS root AccountCell, not an account",
+                true,
+            ),
+        ),
+        (
+            bulk::DOTCELL_NAME_WITHOUT_WITNESS,
+            reason(
+                9,
+                ".cell name",
+                24,
+                0,
+                "no witness at its output index",
+                false,
+            ),
+        ),
+    ];
+    for (index, what, _) in bulk_displays() {
+        let cell = ok_json(app, &format!("/cells/{tx}/{index}"), None).await;
+        match expected.iter().find(|(at, _)| *at == index) {
+            Some((_, unreadable)) => {
+                assert_eq!(cell["unreadable"], *unreadable, "{what}");
+                assert!(cell["display"].is_null(), "{what}: {}", cell["display"]);
+            }
+            None => assert!(
+                cell["unreadable"].is_null(),
+                "{what}: {}",
+                cell["unreadable"]
+            ),
+        }
+    }
+    // The live path's unreadable cluster and Spore: the same answer.
+    let live = hex32(synced.chain.tx_hash(LIVE));
+    let cell = ok_json(app, &format!("/cells/{live}/3"), None).await;
+    assert_eq!(
+        cell["unreadable"],
+        reason(
+            1,
+            "Spore",
+            2,
+            8,
+            "data (8 bytes) is not a SporeData table",
+            false
+        )
+    );
 }
 
 /// The address that holds the unreadable cells: its cells and its holdings
