@@ -631,4 +631,47 @@ mod tests {
         assert!(error.contains(&hex::encode(tx)), "{error}");
         assert!(store.list_unreadable_protocol_outpoints(None, 10).is_err());
     }
+
+    /// A freeze of a row already frozen (lane "protocol drift", S): the
+    /// first freeze's block, position and lock hash stay, the capacities
+    /// add up, and the row is not counted again; a row not frozen takes the
+    /// mark and is counted.
+    #[test]
+    fn a_freeze_of_a_frozen_row_keeps_its_first_mark_and_adds_the_capacities() {
+        let first = UnreadMark {
+            block_number: 3,
+            tx_index: 1,
+            capacity: 1_000,
+            occupied_capacity: 100,
+            lock_hash: [0x61; 32],
+        };
+        let again = UnreadMark {
+            block_number: 4,
+            tx_index: 2,
+            capacity: 500,
+            occupied_capacity: 90,
+            lock_hash: [0x62; 32],
+        };
+        assert_eq!(
+            UnreadMark::after_freeze(None, first).unwrap(),
+            (first, true)
+        );
+        assert_eq!(
+            UnreadMark::after_freeze(Some(first), again).unwrap(),
+            (
+                UnreadMark {
+                    capacity: 1_500,
+                    occupied_capacity: 190,
+                    ..first
+                },
+                false
+            )
+        );
+        let full = UnreadMark {
+            capacity: u64::MAX,
+            ..first
+        };
+        let error = full.frozen_again(again).unwrap_err().to_string();
+        assert!(error.contains("block 3 position 1"), "{error}");
+    }
 }
