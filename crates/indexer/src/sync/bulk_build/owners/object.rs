@@ -941,10 +941,12 @@ impl ObjectOwner {
     /// have given it: an identity's collection row counts it consumed and
     /// its action starts from the frozen state, with the frozen holder as
     /// the input's owner. The item's row must carry the mark the sequencer
-    /// recorded: otherwise the record is stale (the item was read back with
-    /// no unreadable input since, which the sequencer does not see), and
-    /// the run stops naming the item rather than writing a consumed side
-    /// the row no longer has.
+    /// recorded. No chain can make it carry another: the sequencer keeps a
+    /// freeze record exactly while the reducer keeps the row frozen (both
+    /// set at the freeze, both ended at the item's next readable creation),
+    /// so a mismatch is the two disagreeing about a freeze, and the run
+    /// stops naming the item rather than write a consumed side the row does
+    /// not have.
     fn reread_consumed_side<'t>(
         &self,
         reread: &'t Reread,
@@ -956,7 +958,7 @@ impl ObjectOwner {
     ) -> Result<()> {
         let stale = |row_mark: Option<ckbadger_store::UnreadMark>, id: &[u8]| {
             anyhow!(
-                "item 0x{} read back with its consumed side, whose row carries {:?} where its freeze recorded {:?}: it was read back with no unreadable input since, which the bulk sync's sequencer does not see (store layout 15)",
+                "item 0x{} read back with its consumed side, whose row carries {:?} where the sequencer's freeze record holds {:?}: the bulk sync's sequencer and object reducer disagree about the item's freeze (each ends it at the item's next readable creation; store layout 15)",
                 hex::encode(id),
                 row_mark,
                 reread.mark

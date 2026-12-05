@@ -506,12 +506,18 @@ pub fn freezes<'a, S: PartialEq>(
 }
 
 /// THE way-back rule (store layout 15, lane "protocol drift", T, step 5):
-/// whether a transaction that creates a readable cell of a FROZEN item (its
-/// row carries the unread mark), under `output_type_script`, reads it back
-/// with its consumed side: whether it consumes a cell under the same type
-/// script that the read refused (`unread_input_type_scripts`, the type
-/// scripts of its consumed cells that carry the unreadable-protocol marker;
-/// protocol infrastructure is not one).
+/// whether a transaction that creates a readable cell of a FROZEN item
+/// `output` (its row carries the unread mark), under `output_type_script`,
+/// reads it back with its consumed side: whether it consumes a cell under
+/// the same type script that the read refused (`unread_input_type_scripts`,
+/// the type scripts of its consumed cells that carry the
+/// unreadable-protocol marker; protocol infrastructure is not one), and
+/// consumes no readable cell of the same item (`consumed_readable_items`:
+/// the items its consumed cells are read as, those it freezes aside). A
+/// consumed readable cell of the item is the transaction's consumed side
+/// of it already; the frozen state is no second one. (That shape needs two
+/// live cells of one item, one frozen and one read, which only the
+/// protocol's contract forbids.)
 ///
 /// Every re-read is a late consume of the frozen state at the row (the
 /// item's row, its counts, owner indexes and dailies, its mark cleared, its
@@ -527,12 +533,18 @@ pub fn freezes<'a, S: PartialEq>(
 /// same item; for one whose id is in the data (`.cell`, the `.bit`
 /// AccountCell, the legacy `.bit Cell`) it says only that the transaction
 /// consumed an unreadable cell of the protocol, as [`freezes`] does. Both
-/// sync paths decide by this one function.
-pub fn reads_back_with_consumed_side<S: PartialEq>(
+/// sync paths decide by this one function, each over the facts its consume
+/// pass read (the bulk sync's resolved inputs, the live path's consumed
+/// items of the transaction), never over the item's row after the
+/// transaction's consumes.
+pub fn reads_back_with_consumed_side<'a, S: PartialEq>(
     unread_input_type_scripts: &[S],
     output_type_script: &S,
+    output: ItemKey<'_>,
+    mut consumed_readable_items: impl Iterator<Item = ItemKey<'a>>,
 ) -> bool {
     unread_input_type_scripts.contains(output_type_script)
+        && !consumed_readable_items.any(|consumed| consumed == output)
 }
 
 /// A cell under an item protocol's type script that the protocol's read
@@ -1196,14 +1208,59 @@ mod tests {
 
     /// The way-back rule: a frozen item's readable cell carries its consumed
     /// side exactly when the transaction consumes an unreadable cell under
-    /// the same type script.
+    /// the same type script (and no readable cell of the item).
     #[test]
     fn a_reread_carries_its_consumed_side_exactly_when_an_unreadable_cell_of_its_script_is_spent() {
-        assert!(reads_back_with_consumed_side(&[1u8, 2], &2));
-        assert!(!reads_back_with_consumed_side(&[1u8], &2), "another script");
+        let id = [0x12u8; 32];
+        let item = (ItemStandard::Spore, id.as_slice());
+        let none = || std::iter::empty::<ItemKey<'_>>();
+        assert!(reads_back_with_consumed_side(&[1u8, 2], &2, item, none()));
         assert!(
-            !reads_back_with_consumed_side::<u8>(&[], &2),
+            !reads_back_with_consumed_side(&[1u8], &2, item, none()),
+            "another script"
+        );
+        assert!(
+            !reads_back_with_consumed_side::<u8>(&[], &2, item, none()),
             "no unreadable cell spent"
+        );
+    }
+
+    /// The way-back rule's second condition: a transaction that also
+    /// consumes a readable cell of the same item does not read the frozen
+    /// state back as its consumed side (that cell's consume is it); a
+    /// readable cell of another item, or of another standard's item of the
+    /// same id, does not change the answer.
+    #[test]
+    fn a_reread_has_no_consumed_side_where_the_transaction_also_consumes_a_readable_cell_of_the_item(
+    ) {
+        let id = [0x12u8; 32];
+        let other = [0x13u8; 32];
+        let item = (ItemStandard::Spore, id.as_slice());
+        assert!(
+            !reads_back_with_consumed_side(&[2u8], &2, item, [item].into_iter()),
+            "a readable cell of the item spent beside the unreadable one"
+        );
+        assert!(
+            !reads_back_with_consumed_side(
+                &[2u8],
+                &2,
+                item,
+                [(ItemStandard::Spore, other.as_slice()), item].into_iter()
+            ),
+            "among others"
+        );
+        assert!(
+            reads_back_with_consumed_side(
+                &[2u8],
+                &2,
+                item,
+                [
+                    (ItemStandard::Spore, other.as_slice()),
+                    (ItemStandard::Cluster, id.as_slice())
+                ]
+                .into_iter()
+            ),
+            "another item, or another standard's item of the same id"
         );
     }
 

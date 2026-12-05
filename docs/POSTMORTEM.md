@@ -3257,7 +3257,15 @@ carry a high bit on their first byte after an owner's edit and lose it at the ne
 (observed 2026-12-05), so a read that knows one form and not the other sees a name go unreadable
 and come back within hours:
 without the way back, its next readable cell was inserted over the still-live frozen row, the
-dailies never debited and `unread_count` never brought back.
+dailies never debited and `unread_count` never brought back. The bulk sync's sequencer keeps
+each frozen item's state from its freeze for the consumed side, and ends that record at the
+item's next readable creation, with or without an unreadable input, where the object reducer
+clears the row's mark: a record that outlived a re-read with no unreadable input once stopped the
+bulk sync at a later registration of the item beside another unreadable cell, which the live
+path wrote as a registration. A transaction that also consumes a readable cell of the frozen item
+(two live cells of one item, which only the contract forbids) takes no consumed side from the
+frozen state: one rule, asked by both paths over their consume pass's facts (the live path had
+asked the row after the consume, and read the frozen state back a second time).
 
 **Why the tests missed it**: Round C's tests put an unreadable cell BESIDE a readable item (the
 item's rows had to be those of the item alone), never AFTER one under the same type script, and
@@ -3269,8 +3277,10 @@ real next transaction of the name with its output read again (`sync::unread_test
 `the_real_way_back_of_up1127consent_is_an_edit_not_a_register`) and, for each item protocol,
 the re-read compared with the same cells as if the unreadable one were readable
 (`a_reread_item_is_an_update_not_a_mint`), with its rollback, a re-read beside a freeze, two
-re-reads, a re-freeze, a re-read with no unreadable input and the frozen holder taken from the
-row.
+re-reads, a re-freeze, a re-read with no unreadable input, the same item registered again later
+beside an unreadable cell
+(`a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input`) and the frozen
+holder taken from the row.
 
 ## Category: Tx-Pool Mirror
 

@@ -106,7 +106,8 @@ pub(crate) struct TxUnread {
     /// sequencer from the freeze it recorded: the object reducer and the
     /// history take each one's frozen state as the transaction's consumed
     /// side (store layout 15, the way back). A frozen item read back without
-    /// one is the object reducer's alone, at the row it reads.
+    /// one is the object reducer's alone, at the row it reads; the sequencer
+    /// drops its freeze record there.
     pub(crate) rereads: Vec<Reread>,
 }
 

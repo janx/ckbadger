@@ -651,35 +651,39 @@ scope (the live path through the journal, so a rollback restores them).
 
 **The way back** (store layout 15). A transaction that creates a readable cell of a frozen item
 reads it again: first the late consume of the frozen state, then the ordinary insert. The late
-consume is what consuming the frozen cell would have done, done by this transaction, from the
-item's row and its mark alone (never from the unreadable cell it may consume): the ordinary consume
-of the row (its owner index, holder and collection counts, tiers), the item dailies debited by the
-capacity and occupied capacity the mark keeps, the collection's `unread_count` back by one; the
-insert then writes the new state with no mark. A frozen ring root read again has no item state to
-consume: its day is debited by its mark, and the insert replaces its row. Whether the transaction
-also takes the frozen state as its CONSUMED SIDE is one rule,
-`protocol_cell::reads_back_with_consumed_side`: it does when it consumes a cell the read refused
-under the item's type script (the unreadable-protocol marker's cell). Then the frozen state is a
-consumed item of the transaction wherever a consume shows: the frozen holder (the lock hash of the
-item's last readable cell; a `.cell` name's holders are its frozen name's) gives the item up in the
-activity row (where they also receive it, an update; a holder with no cell in the transaction is a
-participant with no CKB position), the `.cell` classifier's consumed name is the frozen one, the
-collection feeds record a consume, and the item's action starts from the frozen state: what the
-same two cells would have made had the unreadable one been readable and unchanged from the frozen
-state, never a Mint or Register. Without such a cell (the name recycled while unread and
-registered again, say) the late consume is the row's alone and the transaction's activity, feeds
-and action record what its own cells show. The live path finds a frozen row where it reads the
-row (its consume pass and its inserts; the item dailies' pass reads the store and the batch's
-freezes), and runs none of this for a batch on a chain that holds no unreadable cell (one seek of
-the `0x05` prefix a batch). The bulk sync reads the late consume where its object reducer's insert
-already reads the row, and the consumed side from the frozen state its sequencer recorded at the
-freeze, which it looks up only for a transaction that consumes an unreadable cell. A frozen item
-read again with no unreadable input leaves that record in place; should a later transaction read
-the item back with its consumed side while its row is no longer frozen (it needs a readable cell
-of the item created with no unreadable input, then that holding ended, then a transaction that
-consumes another unreadable cell of the protocol and creates the item: a shape no chain holds
-today), the bulk sync stops naming the item (`a_stale_freeze_record_stops_the_bulk_sync_by_name`)
-where the live path writes the registration.
+consume is what consuming the frozen cell would have done, done by this transaction, from the item's
+row and its mark alone (never from the unreadable cell it may consume): the ordinary consume of the
+row (its owner index, holder and collection counts, tiers), the item dailies debited by the capacity
+and occupied capacity the mark keeps, the collection's `unread_count` back by one; the insert then
+writes the new state with no mark. A frozen ring root read again has no item state to consume: its
+day is debited by its mark, and the insert replaces its row. Whether the transaction also takes the
+frozen state as its CONSUMED SIDE is one rule, `protocol_cell::reads_back_with_consumed_side`: it
+does when it consumes a cell the read refused under the item's type script (the unreadable-protocol
+marker's cell) and no readable cell of the same item (that cell's consume is then its consumed side;
+the shape needs two live cells of one item, one frozen and one read, which only the protocol's
+contract forbids, and on it both paths stop today at the late consume's "already consumed"). Both
+paths ask it over the facts their consume pass read, never over the item's row after the
+transaction's consumes. Then the frozen state is a consumed item of the transaction wherever a
+consume shows: the frozen holder (the lock hash of the item's last readable cell; a `.cell` name's
+holders are its frozen name's) gives the item up in the activity row (where they also receive it, an
+update; a holder with no cell in the transaction is a participant with no CKB position), the `.cell`
+classifier's consumed name is the frozen one, the collection feeds record a consume, and the item's
+action starts from the frozen state: what the same two cells would have made had the unreadable one
+been readable and unchanged from the frozen state, never a Mint or Register. Without such a cell
+(the name recycled while unread and registered again, say) the late consume is the row's alone and
+the transaction's activity, feeds and action record what its own cells show. The live path finds a
+frozen row where it reads the row (its consume pass and its inserts; the item dailies' pass reads
+the store and the batch's freezes), and runs none of this for a batch on a chain that holds no
+unreadable cell (one seek of the `0x05` prefix a batch). The bulk sync reads the late consume where
+its object reducer's insert already reads the row, and the consumed side from the frozen state its
+sequencer recorded at the freeze. The sequencer ends that record at the item's next readable
+creation, where the reducer's insert clears the mark: it is the transaction's re-read where the rule
+above holds, and is dropped where it does not. So the record exists exactly while the item's row is
+frozen, and a name read again with no unreadable input, recycled, then registered beside another
+name's unreadable cell is a registration on both paths
+(`a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input`). The sequencer asks
+for a record only while it holds one: one lookup per created item then, nothing on a chain with no
+frozen item.
 
 A `.bit` account's name, `registered_at` and `status` come from ONE read of its AccountCell's
 AccountCellData (`parser/dotbit.rs` `DotbitWitnessBundle::account_cell_data`), which the bulk sync,
