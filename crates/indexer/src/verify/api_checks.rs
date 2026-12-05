@@ -1,6 +1,6 @@
 //! API-based checks — validates data via the ckbadger REST API.
 //!
-//! Fast tier (F1-F10): few API calls, seconds.
+//! Fast tier (F1-F11): few API calls, seconds.
 //! Sampling tier (S1-S23): N API calls or chart validation, minutes.
 
 use super::checks::*;
@@ -2081,6 +2081,145 @@ impl Check for StoreLayoutMatchesBuild {
             ),
             Some(finding) => CheckResult::fail(1, vec![finding]),
         })
+    }
+}
+
+/// F11 (protocol drift round, lane W): every item protocol's Type ID reference
+/// runs a binary the registry lists. A script referenced by Type ID can have
+/// its binary replaced at any block by whoever holds its code cell; the
+/// indexer follows the upgrade (the new binary is the family's version by its
+/// Type ID lineage) and goes on reading the protocol's cells by the layout and
+/// the rules its reading was written for. `GET /protocol-reads` states, for
+/// each protocol the indexer reads as items, the binary each registered
+/// reference runs and whether the registry lists it. A Type ID reference
+/// running a binary the registry does not list leaves the check
+/// `inconclusive`, naming each (protocol, reference, binary, block): the
+/// reading was not checked against that binary, which proves no row wrong.
+/// Not `fail`: on testnet it is the standing state (the registry lists one
+/// `.cell` binary there), and a check that is always red is not read. With no
+/// item protocol's Type ID reference running a binary on the network (none
+/// deployed, or every one retired) it is `notApplicable`.
+pub struct ProtocolBinariesRegistered;
+
+/// `/protocol-reads`, as F11 reads it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProtocolReadsAnswer {
+    network: String,
+    protocols: Vec<ProtocolReadAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProtocolReadAnswer {
+    family_id: String,
+    references: Vec<ProtocolReferenceAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProtocolReferenceAnswer {
+    code_hash: String,
+    hash_type: String,
+    binary: Option<ProtocolBinaryAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProtocolBinaryAnswer {
+    version_hash: String,
+    registered: bool,
+    code_cell: Option<ProtocolCodeCellAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProtocolCodeCellAnswer {
+    tx_hash: String,
+    output_index: i64,
+    block_number: i64,
+}
+
+/// F11's verdict on the route's answer.
+fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<CheckResult> {
+    let mut running = 0u64;
+    let mut findings = Vec::new();
+    for protocol in &answer.protocols {
+        for reference in &protocol.references {
+            if reference.hash_type != "type" {
+                continue; // a data-hash reference is its own binary, listed by definition
+            }
+            let Some(binary) = &reference.binary else {
+                continue; // no code cell under the Type ID: it runs nothing here
+            };
+            let cell = binary.code_cell.as_ref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "GET /protocol-reads: {}'s Type ID {} runs {} and names no code cell",
+                    protocol.family_id,
+                    reference.code_hash,
+                    binary.version_hash
+                )
+            })?;
+            running += 1;
+            if !binary.registered {
+                findings.push(Finding {
+                    entity: format!("{} · Type ID {}", protocol.family_id, reference.code_hash),
+                    details: vec![format!(
+                        "runs the binary {} (code cell {}:{}, created at block {}), which the \
+                         registry does not list: this explorer's reading of {} cells was not \
+                         checked against it",
+                        binary.version_hash,
+                        cell.tx_hash,
+                        cell.output_index,
+                        cell.block_number,
+                        protocol.family_id
+                    )],
+                });
+            }
+        }
+    }
+    if running == 0 {
+        return Ok(CheckResult::not_applicable(format!(
+            "GET /protocol-reads: no Type ID reference of the {} item protocols runs a binary on \
+             {}",
+            answer.protocols.len(),
+            answer.network
+        )));
+    }
+    if findings.is_empty() {
+        return Ok(CheckResult::pass_with_detail(
+            running,
+            format!("{running} item-protocol Type ID references run binaries the registry lists"),
+        ));
+    }
+    Ok(CheckResult {
+        status: CheckStatus::Inconclusive,
+        items_checked: running,
+        // a binary the registry does not list proves no row wrong: no item failed
+        items_failed: 0,
+        detail: Some(format!(
+            "{} of {running} item-protocol Type ID references run a binary the registry does not \
+             list; this explorer's reading of their cells was not checked against it",
+            findings.len()
+        )),
+        findings,
+    })
+}
+
+impl Check for ProtocolBinariesRegistered {
+    fn name(&self) -> &'static str {
+        "protocol_binaries_registered"
+    }
+    fn description(&self) -> &'static str {
+        "Every item protocol's Type ID reference runs a binary the registry lists (inconclusive \
+         where one does not: the reading of its cells was not checked against that binary)"
+    }
+    fn tier(&self) -> CheckTier {
+        CheckTier::Fast
+    }
+    fn run(&self, ctx: &CheckContext, _progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
+        let answer: ProtocolReadsAnswer = api_get(ctx, "protocol-reads")?;
+        protocol_binaries_verdict(&answer)
     }
 }
 
@@ -9617,6 +9756,7 @@ pub fn api_checks() -> Vec<Box<dyn Check>> {
         Box::new(DataHashIndexFilesOnlyCodeCells),
         Box::new(ScriptNamesByPair),
         Box::new(StoreLayoutMatchesBuild),
+        Box::new(ProtocolBinariesRegistered),
         // Sampling
         Box::new(BlockHashRoundtrip),
         Box::new(BlockParentChain),
@@ -9947,15 +10087,16 @@ mod tests {
     #[test]
     fn test_api_checks_registered() {
         let checks = api_checks();
-        // 10 fast + 42 sampling: F9 script_names_by_pair and F10
-        // store_layout_matches_build (lane rd/api-lock-names), S39
+        // 11 fast + 42 sampling: F9 script_names_by_pair and F10
+        // store_layout_matches_build (lane rd/api-lock-names), F11
+        // protocol_binaries_registered (protocol drift round, lane W), S39
         // daily_activity_kinds_partition_transactions, S40
         // participant_sent_matches_input_locks (resync/int), S41
         // script_reference_live_cells_consistency (lane rd/api-lock-names) and
         // S42 activity_recognized_types_match_cells (resync/type-codes, C7);
         // S43 live_code_cells_index_matches_chain (resync fix round 2, E);
         // S44 code_index_values_match_chain (lane "scripts list").
-        assert_eq!(checks.len(), 52);
+        assert_eq!(checks.len(), 53);
         // Verify names are unique
         let names: Vec<&str> = checks.iter().map(|c| c.name()).collect();
         let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
@@ -9964,6 +10105,7 @@ mod tests {
         assert!(names.contains(&"data_hash_index_only_code_cells"));
         assert!(names.contains(&"script_names_by_pair"));
         assert!(names.contains(&"store_layout_matches_build"));
+        assert!(names.contains(&"protocol_binaries_registered"));
         assert!(names.contains(&"script_reference_live_cells_consistency"));
         assert!(names.contains(&"chart_block_time_distribution_sane"));
         assert!(names.contains(&"chart_epoch_time_distribution_sane"));
@@ -10074,7 +10216,8 @@ mod tests {
             .iter()
             .filter(|c| c.tier() == CheckTier::Sampling)
             .count();
-        assert_eq!(fast_count, 10);
+        // F1-F11 (F11 protocol_binaries_registered: protocol drift round, lane W)
+        assert_eq!(fast_count, 11);
         // 42 here; with the entity-history, DAO-cell, consumed-DAO-cell and
         // token-cell checks (their own modules), the 46 of S1-S46.
         assert_eq!(sampling_count, 42);

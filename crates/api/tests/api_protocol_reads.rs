@@ -307,3 +307,61 @@ async fn a_type_id_binding_with_no_live_code_cell_is_refused() {
     assert!(message.contains(DOTCELL_TESTNET_TYPE_ID), "{message}");
     assert!(message.contains("0 live code cells"), "{message}");
 }
+
+/// Protocol drift round, lane W, step 3: F11 `protocol_binaries_registered`
+/// reads the route's real answer over each store, as `ckbadger verify` does.
+/// `.cell`'s Type ID running a binary the registry does not list leaves it
+/// inconclusive (not fail: on testnet it is the standing state), one finding
+/// naming the protocol, the Type ID, the binary, its code cell and block;
+/// running the listed binary, it passes; with no Type ID of an item protocol
+/// running a binary on the network, it is not applicable.
+#[tokio::test]
+async fn f11_holds_each_item_protocol_type_id_to_a_registered_binary_on_the_real_route() {
+    use ckbadger_indexer::verify::api_checks::ProtocolBinariesRegistered;
+    use ckbadger_indexer::verify::checks::CheckStatus;
+    async fn f11(state: DotCellTypeId) -> ckbadger_indexer::verify::checks::CheckResult {
+        let app = testnet_router(dotcell_testnet_store(state)).await;
+        crate::api_verify::run_check_on_real_router(app, Box::new(ProtocolBinariesRegistered))
+            .await
+            .unwrap()
+    }
+
+    let delivered = f11(DotCellTypeId::Delivered).await;
+    assert_eq!(delivered.status, CheckStatus::Inconclusive, "{delivered:?}");
+    assert_eq!(delivered.items_checked, 1, "{delivered:?}");
+    assert_eq!(delivered.items_failed, 0, "{delivered:?}");
+    assert_eq!(
+        delivered.detail.as_deref(),
+        Some(
+            "1 of 1 item-protocol Type ID references run a binary the registry does not list; \
+             this explorer's reading of their cells was not checked against it"
+        )
+    );
+    assert_eq!(delivered.findings.len(), 1, "{delivered:?}");
+    assert_eq!(
+        delivered.findings[0].entity,
+        format!("dotcell-account · Type ID 0x{DOTCELL_TESTNET_TYPE_ID}")
+    );
+    assert_eq!(
+        delivered.findings[0].details,
+        vec![format!(
+            "runs the binary {} (code cell {}:0, created at block {UPGRADE_BLOCK}), which the \
+             registry does not list: this explorer's reading of dotcell-account cells was not \
+             checked against it",
+            hex0x(&DELIVERED),
+            hex0x(&DELIVERED_CELL_TX)
+        )]
+    );
+
+    let listed = f11(DotCellTypeId::Listed).await;
+    assert_eq!(listed.status, CheckStatus::Pass, "{listed:?}");
+    assert_eq!(listed.items_checked, 1, "{listed:?}");
+    assert!(listed.findings.is_empty(), "{listed:?}");
+
+    let unbound = f11(DotCellTypeId::Unbound).await;
+    assert_eq!(unbound.status, CheckStatus::NotApplicable, "{unbound:?}");
+    assert_eq!(
+        unbound.detail.as_deref(),
+        Some("GET /protocol-reads: no Type ID reference of the 9 item protocols runs a binary on testnet")
+    );
+}

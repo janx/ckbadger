@@ -430,15 +430,17 @@ mod selection_tests {
             .expect("registry should contain such a check")
     }
 
-    /// The numbers every document states: 82 checks, Fast 10, Sampling 46
-    /// (S1-S46: 42 in `api_checks`, and the entity-history, DAO-cell,
+    /// The numbers every document states: 83 checks, Fast 11 (F11
+    /// `protocol_binaries_registered`, protocol drift round, lane W), Sampling
+    /// 46 (S1-S46: 42 in `api_checks`, and the entity-history, DAO-cell,
     /// consumed-DAO-cell and token-cell checks of their own modules), Explorer
     /// 26 (X1-X26, the checks of `explorer`, whatever each one reads); each
-    /// name once.
+    /// name once. Re-pinned and renamed with F11 (it was
+    /// `the_registry_holds_82_checks_fast_10_sampling_46_explorer_26`).
     #[test]
-    fn the_registry_holds_82_checks_fast_10_sampling_46_explorer_26() {
+    fn the_registry_holds_83_checks_fast_11_sampling_46_explorer_26() {
         let all = all_checks();
-        assert_eq!(all.len(), 82);
+        assert_eq!(all.len(), 83);
         let names: std::collections::HashSet<&str> = all.iter().map(|c| c.name()).collect();
         assert_eq!(names.len(), all.len(), "a check name is registered twice");
 
@@ -452,8 +454,9 @@ mod selection_tests {
                 .filter(|c| !explorer.contains(c.name()) && c.tier() == tier)
                 .count()
         };
-        assert_eq!(of_tier(CheckTier::Fast), 10);
+        assert_eq!(of_tier(CheckTier::Fast), 11);
         assert_eq!(of_tier(CheckTier::Sampling), 46);
+        assert!(names.contains("protocol_binaries_registered"));
         assert!(names.contains("token_rows_match_node_cells"));
         assert!(names.contains("dao_consumed_cells_match_node"));
     }
