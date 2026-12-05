@@ -958,6 +958,139 @@ async fn an_unreadable_cells_page_says_under_which_protocol_and_why() {
     );
 }
 
+/// Lane "protocol drift", U, step 4: `/protocol-reads` counts, per protocol,
+/// the cells its read refused (bulk- and live-written alike; a spent one
+/// counted, not live), the first and the last by block with their out points
+/// and reasons, the count by reason; the DAS root AccountCell is
+/// infrastructure, not counted. No item of this chain is frozen: every
+/// counted protocol's unread items are 0, and the protocols no aggregate
+/// counts answer none.
+#[tokio::test]
+async fn the_protocol_reads_count_the_cells_each_read_refused() {
+    let synced = synced().await;
+    let app = &synced.app;
+    let tx = |tag: u16| hex32(synced.chain.tx_hash(tag));
+    let answer = ok_json(app, "/protocol-reads", None).await;
+    let protocol = |family: &str| {
+        answer["protocols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|protocol| protocol["familyId"] == family)
+            .unwrap_or_else(|| panic!("{family}: {answer}"))
+            .clone()
+    };
+    let at = |protocol: &serde_json::Value, end: &str| {
+        let cell = &protocol["unreadableCells"][end];
+        (
+            cell["blockNumber"].as_i64().unwrap(),
+            cell["txHash"].as_str().unwrap().to_string(),
+            cell["outputIndex"].as_i64().unwrap(),
+        )
+    };
+    let counts = |protocol: &serde_json::Value| {
+        (
+            protocol["unreadableCells"]["total"].as_u64().unwrap(),
+            protocol["unreadableCells"]["live"].as_u64().unwrap(),
+        )
+    };
+
+    let cluster = protocol("spore-cluster");
+    assert_eq!(counts(&cluster), (2, 2));
+    assert_eq!(
+        at(&cluster, "first"),
+        (1, tx(BULK), i64::from(bulk::UNREADABLE_CLUSTER))
+    );
+    assert_eq!(at(&cluster, "last"), (2, tx(LIVE), 1));
+    let mut reasons = cluster["unreadableCells"]["byReason"].clone();
+    let first_live = reasons[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("firstLive")
+        .unwrap();
+    assert_eq!(
+        reasons,
+        serde_json::json!([{
+            "protocolCode": 2,
+            "protocol": "Cluster",
+            "reasonCode": 5,
+            "detail": 10,
+            "reason": "data (10 bytes) is not a ClusterData table",
+            "total": 2,
+            "live": 2,
+        }])
+    );
+    assert_eq!(first_live, cluster["unreadableCells"]["first"]);
+    assert_eq!(cluster["unreadItems"], serde_json::Value::Null);
+
+    // The bulk-written unreadable Spore was spent by the live path.
+    let spore = protocol("spore");
+    assert_eq!(counts(&spore), (2, 1));
+    assert_eq!(
+        at(&spore, "first"),
+        (1, tx(BULK), i64::from(bulk::UNREADABLE_SPORE))
+    );
+    assert_eq!(at(&spore, "last"), (2, tx(LIVE), 3));
+    assert_eq!(
+        spore["unreadableCells"]["first"]["reason"],
+        "data (8 bytes) is not a SporeData table"
+    );
+    // The first live one of its reason is the live path's: the first is spent.
+    assert_eq!(
+        spore["unreadableCells"]["byReason"][0]["firstLive"],
+        spore["unreadableCells"]["last"]
+    );
+    assert_eq!(spore["unreadItems"], 0);
+
+    for (family, total, reason) in [
+        (
+            "m-nft-class",
+            1,
+            Some("data (1 bytes) is not m-NFT class data"),
+        ),
+        ("bit-cell", 1, Some("data (3 bytes) names no .bit account")),
+        ("dotcell-account", 1, Some("no witness at its output index")),
+        ("bit-account", 0, None),
+        ("m-nft", 0, None),
+        ("m-nft-issuer", 0, None),
+        ("did-ckb", 0, None),
+    ] {
+        let protocol = protocol(family);
+        assert_eq!(counts(&protocol), (total, total), "{family}");
+        match reason {
+            Some(reason) => {
+                assert_eq!(
+                    protocol["unreadableCells"]["byReason"][0]["reason"], reason,
+                    "{family}"
+                );
+                assert_eq!(
+                    protocol["unreadableCells"]["first"], protocol["unreadableCells"]["last"],
+                    "{family}"
+                );
+            }
+            None => {
+                assert!(protocol["unreadableCells"]["first"].is_null(), "{family}");
+                assert_eq!(
+                    protocol["unreadableCells"]["byReason"],
+                    serde_json::json!([]),
+                    "{family}"
+                );
+            }
+        }
+    }
+    for (family, unread) in [
+        ("m-nft", serde_json::json!(0)),
+        ("bit-cell", serde_json::json!(0)),
+        ("bit-account", serde_json::json!(0)),
+        ("did-ckb", serde_json::json!(0)),
+        ("dotcell-account", serde_json::json!(0)),
+        ("m-nft-class", serde_json::Value::Null),
+        ("m-nft-issuer", serde_json::Value::Null),
+    ] {
+        assert_eq!(protocol(family)["unreadItems"], unread, "{family}");
+    }
+}
+
 /// The address that holds the unreadable cells: its cells and its holdings
 /// answer, an unreadable cell a cell under a script with no display.
 #[tokio::test]
