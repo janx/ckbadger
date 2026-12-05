@@ -16615,3 +16615,192 @@ async fn a_frozen_item_created_twice_by_one_transaction_is_read_back_once_on_bot
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Two live cells of one item, each spent (store layout 15, lane "protocol
+// drift", S, the "same id consumed a second time" family)
+// ---------------------------------------------------------------------------
+
+/// The item protocols whose consume met a row already consumed: the eight
+/// of [`UnreadItem`] and did:ckb (which never freezes, but whose second
+/// consume stopped as theirs did).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SecondSpendItem {
+    Item(UnreadItem),
+    DidCkb,
+}
+
+const SECOND_SPEND_ITEMS: [SecondSpendItem; 9] = [
+    SecondSpendItem::Item(UnreadItem::Spore),
+    SecondSpendItem::Item(UnreadItem::Cluster),
+    SecondSpendItem::Item(UnreadItem::MnftIssuer),
+    SecondSpendItem::Item(UnreadItem::MnftClass),
+    SecondSpendItem::Item(UnreadItem::MnftToken),
+    SecondSpendItem::Item(UnreadItem::BitCell),
+    SecondSpendItem::Item(UnreadItem::DotbitAccount),
+    SecondSpendItem::Item(UnreadItem::DotCell),
+    SecondSpendItem::DidCkb,
+];
+
+/// Block 1 creates the item (cell A, held by 0x61; an m-NFT token's class
+/// cell beside it), block 2 a second readable cell of it (cell B, 0x62),
+/// block 3 spends A and creates nothing under the item's type script, block
+/// 4 spends B and, when `recreate`, creates the item again for 0x63. Only a
+/// protocol's contract forbids two live cells of one id.
+fn two_live_cells_spent_chain(
+    item: SecondSpendItem,
+    recreate: bool,
+) -> Vec<BlockResponseWithCycles> {
+    let no_witness = || vec!["0x".to_string(); 2];
+    let (created, item_index, creation_witnesses, cell, witnesses) = match item {
+        SecondSpendItem::Item(item) => {
+            let shape = unread_shape(item);
+            (
+                shape.created.clone(),
+                shape.item_index,
+                shape.creation_witnesses.clone(),
+                Box::new(move |owner: u8| readable_item_cell(item, owner))
+                    as Box<dyn Fn(u8) -> (CellOutput, String)>,
+                reread_witnesses(item),
+            )
+        }
+        SecondSpendItem::DidCkb => (
+            vec![typed(500, 0x61, did_type(0x31), b"did")],
+            0,
+            no_witness(),
+            Box::new(|owner: u8| typed(500, owner, did_type(0x31), b"did"))
+                as Box<dyn Fn(u8) -> (CellOutput, String)>,
+            no_witness(),
+        ),
+    };
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut first = created;
+    first.push(plain(FUND - 2_001, 0x20));
+    chain.push(
+        t(1),
+        vec![tx(0x7101, vec![funding(0)], first, creation_witnesses)],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7102,
+            vec![funding(1)],
+            vec![cell(0x62), plain(FUND - 1_001, 0x21)],
+            witnesses.clone(),
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x7301,
+            vec![input(tx_hash(0x7101), item_index), funding(2)],
+            vec![plain(FUND, 0x22)],
+            no_witness(),
+        )],
+    );
+    let outputs = if recreate {
+        vec![cell(0x63), plain(FUND - 1_500, 0x23)]
+    } else {
+        vec![plain(FUND, 0x23)]
+    };
+    chain.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            vec![input(tx_hash(0x7102), 0), funding(3)],
+            outputs,
+            if recreate { witnesses } else { no_witness() },
+        )],
+    );
+    chain.blocks
+}
+
+/// The second consume of one id is no stop where only a contract replaced
+/// by its Type ID forbade it (round C's rule 5, the protocol-drift plan's
+/// section 0 rule 3): two live cells of an m-NFT issuer, a `.bit Cell`, a
+/// `.bit` AccountCell or a did:ckb item, each spent, write one store on the
+/// three ways, as the m-NFT class and token already did (their precedent,
+/// `db/writer/mnft.rs`: the id keeps one row, and consuming it while it is
+/// not live changes nothing of the row or of what the row's state counts;
+/// what the spent cell is stays by the cell). Spore and Cluster keep their
+/// stop: their binaries are referenced by data hash and cannot change, and
+/// their source refuses the shape (one cell a group a side, an id the Type
+/// ID of its creation), so only a store contradicting itself reaches it.
+/// `.cell` keeps its stop (a STOP of lane S: its live input view is the
+/// row's state, its bulk input view the cell's own, so two live cells of
+/// one name part the paths before any second consume). Red on 35757668:
+/// every path stopped at "already consumed" for the issuer, `.bit Cell`,
+/// `.bit` AccountCell and did:ckb.
+#[tokio::test]
+async fn two_live_cells_of_one_item_each_spent_are_written_alike_by_both_sync_paths() {
+    let mut failures = Vec::new();
+    for item in SECOND_SPEND_ITEMS {
+        let what = format!("{item:?}");
+        let chain = two_live_cells_spent_chain(item, false);
+        let expected_stops = match item {
+            SecondSpendItem::Item(
+                UnreadItem::Spore | UnreadItem::Cluster | UnreadItem::DotCell,
+            ) => Some(["already consumed"; 3]),
+            _ => None,
+        };
+        let outcome = std::panic::AssertUnwindSafe(async {
+            three_ways_on(NETWORK, &chain, 3)
+                .await
+                .unwrap_or_else(|stops| panic!("{what}, to block 3: {stops}"));
+            match (three_ways_on(NETWORK, &chain, 4).await, expected_stops) {
+                (Ok((bulk, per_block, one_batch)), None) => {
+                    assert_three_ways_write_one_store_at(
+                        &format!("{what}: "),
+                        &bulk,
+                        &per_block,
+                        &one_batch,
+                    );
+                }
+                (Err(stops), Some(expected)) => {
+                    let lines: Vec<&str> = stops.lines().collect();
+                    assert_eq!(lines.len(), 3, "{what}: each path stops:\n{stops}");
+                    for ((line, way), needle) in lines.iter().zip(THREE_WAYS).zip(expected) {
+                        assert!(
+                            line.starts_with(way) && line.contains(needle),
+                            "{what}: expected {way} … {needle}, got:\n{stops}"
+                        );
+                    }
+                }
+                (Ok(_), Some(_)) => panic!("{what}: no path stops"),
+                (Err(stops), None) => panic!("{what}:\n{stops}"),
+            }
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The block that spends the second live cell of an item rolls back byte for
+/// byte (the protocols whose second consume is no stop): rolled back to the
+/// first spend, the store equals one that synced only to it; replayed, the
+/// store before (a block per batch, and blocks 1 to 4 in one batch).
+#[tokio::test]
+async fn the_block_that_spends_an_items_second_live_cell_rolls_back_byte_equal() {
+    for item in [
+        SecondSpendItem::Item(UnreadItem::MnftIssuer),
+        SecondSpendItem::Item(UnreadItem::MnftClass),
+        SecondSpendItem::Item(UnreadItem::MnftToken),
+        SecondSpendItem::Item(UnreadItem::BitCell),
+        SecondSpendItem::Item(UnreadItem::DotbitAccount),
+        SecondSpendItem::DidCkb,
+    ] {
+        let chain = two_live_cells_spent_chain(item, false);
+        let tip = chain.len() - 1;
+        assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[2, 3]).await;
+        assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[2, 3]).await;
+    }
+}
