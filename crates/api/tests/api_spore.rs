@@ -148,6 +148,7 @@ async fn test_cluster_capacity_chart_and_cluster_capacity_fields() {
     let cluster_id_hex = format!("0x{}", hex::encode(cluster_id));
 
     let cluster_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::SporeCluster,
         collection_id: None,
         token_id: None,
@@ -267,6 +268,7 @@ async fn test_spore_cluster_holders_supports_pagination() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -348,6 +350,7 @@ async fn cluster_holders_start_a_page_after_the_cursor_s_place_when_its_holder_m
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -411,6 +414,7 @@ async fn test_spore_cluster_activities_supports_action_filter() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -626,6 +630,7 @@ async fn test_spore_capacity_chart_and_spore_capacity_fields() {
     let spore_id_hex = format!("0x{}", hex::encode(spore_id));
 
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,
@@ -733,6 +738,7 @@ async fn test_spore_decode_endpoint_returns_pending_without_cached_result() {
     let spore_id_hex = format!("0x{}", hex::encode(spore_id));
 
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,
@@ -865,6 +871,7 @@ async fn test_spore_decode_endpoint_returns_decoded_from_cache() {
     let spore_id_hex = format!("0x{}", hex::encode(spore_id));
 
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,
@@ -951,6 +958,7 @@ async fn test_decode_of_a_dob1_object_names_its_drawn_picture_apart_from_its_sto
     let spore_id = [0x70u8; 32];
     let spore_id_hex = format!("0x{}", hex::encode(spore_id));
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,
@@ -1059,6 +1067,7 @@ async fn test_decode_endpoint_reports_failed_with_reason() {
 
     // A dob/0 spore whose decode was attempted and deterministically failed.
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: Some(vec![0x11; 32]),
         token_id: None,
@@ -1120,6 +1129,7 @@ async fn test_spore_decode_endpoint_non_dob_returns_pending_with_content_type() 
     let spore_id_hex = format!("0x{}", hex::encode(spore_id));
 
     let spore_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,
@@ -1177,6 +1187,7 @@ fn live_spore_entry(
     cluster_id: Option<[u8; 32]>,
 ) -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: cluster_id.map(|c| c.to_vec()),
         token_id: None,
@@ -1196,6 +1207,7 @@ fn live_spore_entry(
 
 fn live_cluster_entry(created_at_block: i64, owner: [u8; 32]) -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::SporeCluster,
         collection_id: None,
         token_id: None,
@@ -1611,6 +1623,7 @@ async fn test_get_spore_returns_not_found_for_cluster_entry() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -1713,6 +1726,7 @@ fn seed_spore_cell(
 
 fn plain_spore_entry(is_live: bool) -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: None,
         token_id: None,

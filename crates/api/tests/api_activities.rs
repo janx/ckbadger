@@ -1780,6 +1780,7 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
     batch.put_identity(
         &[0xEE; 20],
         &ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("owner.cell".to_string()),
@@ -2831,6 +2832,7 @@ async fn identity_item_deltas_name_their_standard() {
         batch.put_item_outpoint(item, &created, index, &[byte; 20]);
     }
     let row = |standard, name: &str, extra| IdentityEntry {
+        unread: None,
         standard,
         owner_lock_hash: Some(lock_hash.to_vec()),
         name: Some(name.to_string()),
@@ -3136,6 +3138,7 @@ fn seed_named_cluster_spore_and_mnft(store: &Arc<CkbadgerStore>) -> (Vec<u8>, Ve
     let spore = vec![0x51; 32];
     let token = [vec![0x3c; 24], vec![0, 0, 0, 7]].concat();
     let entry = |standard, collection_id: Option<Vec<u8>>, name: Option<&str>, extra| ObjectEntry {
+        unread: None,
         standard,
         collection_id,
         token_id: None,

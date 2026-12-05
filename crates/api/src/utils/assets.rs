@@ -269,6 +269,7 @@ mod tests {
         let cluster_id = [0x22u8; 32];
 
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -292,6 +293,7 @@ mod tests {
         let cluster_id = [0x55u8; 32];
 
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,

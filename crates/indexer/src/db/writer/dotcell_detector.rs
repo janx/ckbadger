@@ -90,6 +90,13 @@ pub(crate) enum DotCellTransitionKind {
         /// (its `next` left this id). `None` when it is the ring root.
         relinked: Option<[u8; 20]>,
     },
+    /// The name's cell was consumed and the transaction created, under the
+    /// same type script, a cell this build's read refuses and no cell it
+    /// reads as the name (`protocol_cell::freezes`): the name passed out of
+    /// the read. Not a chain event of the protocol: what the transaction did
+    /// to the name is unknown, so it moves no identity and the name's row
+    /// keeps its last readable state with the unread mark (store layout 15).
+    Unread,
     /// Re-created byte-identical.
     Touch,
     /// A ring neighbour whose only change is its `next` pointer, named as
@@ -106,6 +113,13 @@ pub(crate) enum DotCellTransitionKind {
     /// (`dotcell_name_changes`).
     UnattributedRingLink,
 }
+
+/// The `dotcell` action recorded for a [`DotCellTransitionKind::Unread`]: the
+/// name's cell passed out of the read. No action of the contract is named so
+/// (`register`, `edit_records`, `edit_manager`, `transfer`, `renew`,
+/// `recycle`, ...), and it is not a chain event of the protocol: it says what
+/// this index could not read.
+pub const DOTCELL_UNREAD_ACTION: &str = "unread";
 
 /// The `dotcell` action recorded for an [`DotCellTransitionKind::UnattributedRingLink`].
 /// It names the relinked neighbour in `metadata.id`, but it is not that name's
@@ -342,6 +356,9 @@ pub(crate) fn classify_dotcell_transitions(
     tx: &TxView<'_>,
 ) -> Result<Vec<DotCellTransition>> {
     let mut prev: BTreeMap<[u8; 20], &DotCellNameData> = BTreeMap::new();
+    // The type script each consumed name's cell was under, for the freeze
+    // rule.
+    let mut prev_type_scripts: HashMap<[u8; 20], Option<&[u8]>> = HashMap::new();
     for input in &tx.inputs {
         if let Some(name) = input.dotcell {
             if prev.insert(name.id, name).is_some() {
@@ -351,6 +368,19 @@ pub(crate) fn classify_dotcell_transitions(
                     hex::encode(tx.tx_hash)
                 );
             }
+            prev_type_scripts.insert(name.id, input.type_script_hash);
+        }
+    }
+    // A frozen name the transaction reads back with its consumed side
+    // (store layout 15): its frozen state is the name the transaction
+    // consumed, as if its unreadable cell had been readable and unchanged.
+    for frozen in tx.rereads.iter().filter_map(|reread| reread.dotcell) {
+        if prev.insert(frozen.id, frozen).is_some() {
+            bail!(
+                "dotcell id 0x{} consumed twice in tx 0x{} (a cell and its frozen state)",
+                hex::encode(frozen.id),
+                hex::encode(tx.tx_hash)
+            );
         }
     }
     // An output's name is the one read's verdict on it (`item`, re-sync
@@ -412,6 +442,37 @@ pub(crate) fn classify_dotcell_transitions(
                 // right here even when it is the owner themselves.
                 manager_changed_to: Some(name.manager_hash20),
             },
+            // Consumed with no readable cell of the name: frozen (the one
+            // rule both sync paths applied to the name's row) when the
+            // transaction created an unreadable cell under the name's type
+            // script, else a recycle.
+            (Some(previous), None)
+                if prev_type_scripts
+                    .get(&id)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|type_script| {
+                        crate::parser::protocol_cell::freezes(
+                            &tx.unread_item_type_scripts,
+                            &type_script,
+                            (crate::parser::protocol_cell::ItemStandard::DotCellName, &id),
+                            next.keys().map(|next_id| {
+                                (
+                                    crate::parser::protocol_cell::ItemStandard::DotCellName,
+                                    next_id.as_slice(),
+                                )
+                            }),
+                        )
+                    }) =>
+            {
+                DotCellTransition {
+                    id,
+                    label: previous.label.clone(),
+                    kind: DotCellTransitionKind::Unread,
+                    changes: Vec::new(),
+                    manager_changed_to: None,
+                }
+            }
             (Some(previous), None) => DotCellTransition {
                 id,
                 label: previous.label.clone(),
@@ -608,6 +669,7 @@ pub(crate) fn action_name(kind: &DotCellTransitionKind) -> Option<&'static str> 
         EditRecords => "edit_records",
         EditManager { .. } => "edit_manager",
         Recycle { .. } => "recycle",
+        Unread => DOTCELL_UNREAD_ACTION,
         Touch => "touch",
     })
 }
@@ -627,7 +689,14 @@ pub fn dotcell_asset_action(action: &str) -> Result<AssetAction> {
         "register" | "register_subname" | "takeover" => AssetAction::Mint,
         "transfer" | "buy" => AssetAction::Transfer,
         "renew" => AssetAction::Renew,
-        "list" | "cancel_sale" | "edit_records" | "edit_manager" | "touch" => AssetAction::Update,
+        // The name passed out of the read: the most neutral action, which
+        // says the name is still the collection's.
+        "list"
+        | "cancel_sale"
+        | "edit_records"
+        | "edit_manager"
+        | "touch"
+        | DOTCELL_UNREAD_ACTION => AssetAction::Update,
         "recycle" => AssetAction::Recycle,
         other => bail!("unknown dotcell action {other:?}: no collection AssetAction maps to it"),
     })
@@ -716,7 +785,7 @@ pub(crate) fn protocol_actions_for(transitions: &[DotCellTransition]) -> Vec<Pro
                         fields.insert("relinked".into(), hex0x(neighbour).into());
                     }
                 }
-                EditRecords | Touch => {}
+                EditRecords | Touch | Unread => {}
                 UnattributedRingLink => {}
                 RingRoot | RingLink => unreachable!("filtered out by action_name"),
             }
@@ -780,13 +849,15 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
                 push(*buyer20, vec![delta(&t.id, false)], OWNER_TO);
             }
             Recycle { owner20, .. } => push(*owner20, vec![delta(&t.id, true)], OWNER_FROM),
+            // The name passed out of the read: no party gained or lost it.
             RingRoot
             | RingLink
             | UnattributedRingLink
             | Renew { .. }
             | EditRecords
             | EditManager { .. }
-            | Touch => {}
+            | Touch
+            | Unread => {}
         }
         if let Some(manager) = t.manager_changed_to {
             push(manager, Vec::new(), MANAGER_TO);
@@ -1327,6 +1398,8 @@ mod tests {
 
         fn view(&self) -> TxView<'_> {
             TxView {
+                unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &self.tx_hash,
                 block_hash: &self.block_hash,
                 tx_index: 1,
@@ -1338,6 +1411,62 @@ mod tests {
                 outputs: self.outputs.iter().map(OwnedCell::output_view).collect(),
             }
         }
+    }
+
+    /// Lane "protocol drift", T, step 6: the real edit of `up1127consent`
+    /// into layout 4 (T10). With the transaction's unreadable output under
+    /// the name's type script in the set (`TxView::unread_item_type_scripts`),
+    /// the consumed name passed out of the read: one `unread` action, no
+    /// party gains or loses it, and its collection action is an update.
+    /// Without the set (the base, and the tx-pool mirror) the same view
+    /// reads as a recycle.
+    #[test]
+    fn the_real_edit_into_layout_4_is_unread_not_a_recycle() {
+        let network = crate::parser::registry::Network::Testnet;
+        let tx = &crate::parser::test_helpers::real_dotcell::T10_EDIT_INTO_LAYOUT_4;
+        // The bridge decodes a fixture's name cells; output 0 is the one the
+        // read refuses, so it is bridged with the spent name's data and then
+        // given its own bytes (an output's view reads only its data).
+        let mut unreadable = OwnedCell::from_fixture(
+            network,
+            &CellFixture {
+                data: tx.inputs[0].data,
+                ..tx.outputs[0]
+            },
+        );
+        unreadable.data = parse_hex_to_bytes(tx.outputs[0].data);
+        let owned = OwnedTx {
+            tx_hash: parse_hex_to_bytes(tx.tx_hash),
+            block_hash: parse_hex_to_bytes(tx.block_hash),
+            inputs: tx
+                .inputs
+                .iter()
+                .map(|cell| OwnedCell::from_fixture(network, cell))
+                .collect(),
+            outputs: vec![unreadable, OwnedCell::from_fixture(network, &tx.outputs[1])],
+        };
+        let mut view = owned.view();
+        assert!(view.outputs[0].item.is_none(), "layout 4 is not read");
+        let unread = view.outputs[0].type_script_hash.expect("a typed output");
+        view.unread_item_type_scripts = vec![unread];
+        let transitions = classify_dotcell_transitions(network, &view).unwrap();
+        assert_eq!(transitions.len(), 1, "{transitions:?}");
+        assert_eq!(transitions[0].kind, DotCellTransitionKind::Unread);
+        assert_eq!(transitions[0].label, "up1127consent");
+        assert_eq!(
+            action_name(&transitions[0].kind),
+            Some(DOTCELL_UNREAD_ACTION)
+        );
+        assert!(named_participants_for(&transitions).is_empty());
+        assert_eq!(
+            dotcell_asset_action(DOTCELL_UNREAD_ACTION).unwrap(),
+            AssetAction::Update
+        );
+        let base = classify_dotcell_transitions(network, &owned.view()).unwrap();
+        assert!(
+            matches!(base[0].kind, DotCellTransitionKind::Recycle { .. }),
+            "{base:?}"
+        );
     }
 
     fn hex20(hex: &str) -> [u8; 20] {

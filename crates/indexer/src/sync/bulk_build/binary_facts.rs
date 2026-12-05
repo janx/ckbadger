@@ -299,6 +299,9 @@ pub(crate) fn parse_block_to_facts(
         // -- Outputs → CellFacts --------------------------------------------
 
         let output_start = local_cells.len();
+        // The outputs the read refuses (allocated for a transaction that has
+        // one).
+        let mut unread: Option<Box<super::facts::TxUnread>> = None;
 
         for output_index in 0..outputs.len() {
             let output = outputs.get(output_index).unwrap();
@@ -307,6 +310,8 @@ pub(crate) fn parse_block_to_facts(
 
             let output_index_i16 =
                 checked_usize_to_i16(output_index, "binary facts arena output index")?;
+            // Non-negative (it came from a `usize`), so the cast is exact.
+            let output_index_u32 = u32::from(output_index_i16.unsigned_abs());
 
             // -- Lock script -------------------------------------------------
 
@@ -464,7 +469,7 @@ pub(crate) fn parse_block_to_facts(
                     // The witness at THIS output's own index: a `.cell` name
                     // cell keeps its records payload there (spec §1.3).
                     let own_witness = witnesses.get(output_index).map(|w| w.raw_data());
-                    parse_protocol_facts(
+                    match parse_protocol_facts(
                         &parsed_cell,
                         semantic_tag,
                         network,
@@ -473,7 +478,19 @@ pub(crate) fn parse_block_to_facts(
                         &tx_hash,
                         output_index,
                         block_number,
-                    )
+                    ) {
+                        ProtocolCellRead::Item(facts) => Some(facts),
+                        ProtocolCellRead::NoItemProtocol => None,
+                        // An ordinary cell: no facts; the verdict stays on
+                        // the transaction for its marker.
+                        ProtocolCellRead::Unreadable(cell) => {
+                            unread
+                                .get_or_insert_with(Box::default)
+                                .outputs
+                                .push((output_index_u32, cell));
+                            None
+                        }
+                    }
                 }
                 // Witnesses are read only for an extension in witness mode.
                 ProtocolFactsSource::XudtExtensions => {
@@ -546,6 +563,7 @@ pub(crate) fn parse_block_to_facts(
             dotbit_action: witness_bundle.action.clone(),
             input_outpoints,
             output_range: output_start..local_cells.len(),
+            unread,
         });
     }
 
@@ -856,6 +874,7 @@ fn parse_binary_udt_amount(
 }
 
 use super::facts::parse_protocol_facts;
+use crate::parser::protocol_cell::ProtocolCellRead;
 
 // ---------------------------------------------------------------------------
 // Arena builder

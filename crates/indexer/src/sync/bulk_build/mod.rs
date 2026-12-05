@@ -2990,9 +2990,9 @@ impl BulkBuildRuntimeState {
         let resolve_started = Instant::now();
         self.interner_liveness
             .ensure_slots(self.interner.slot_len());
-        let resolved = self
-            .sequencer
-            .resolve_with_liveness(&arena, &mut self.interner_liveness)?;
+        let resolved =
+            self.sequencer
+                .resolve_with_liveness(&arena, &mut self.interner_liveness, &frozen)?;
         let resolve_elapsed = resolve_started.elapsed();
 
         let tx_count = u64::try_from(arena.txs.len()).map_err(|_| {
@@ -5115,7 +5115,8 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
             resolved_tx
                 .resolved_inputs
                 .iter()
-                .map(|input| -> Result<crate::db::writer::activities::InputCellView<'_>> {
+                .enumerate()
+                .map(|(input_index, input)| -> Result<crate::db::writer::activities::InputCellView<'_>> {
                     let (is_dao_withdraw_request, dao_compensation) = match (
                         input.dao_state,
                         input.dao_compensation_ars,
@@ -5175,9 +5176,15 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                         // An input reaches the builder without its data, so the
                         // consumed name's state comes from the facts stored
                         // when the cell was created.
+                        // A name the transaction froze keeps its consumed
+                        // side for the classifier (store layout 15), its
+                        // facts moved to the transaction's `TxUnread`.
                         dotcell: match input.protocol_facts.as_ref() {
                             Some(facts::CellProtocolFacts::DotCell(dotcell)) => Some(&dotcell.name),
-                            _ => None,
+                            _ => resolved_tx
+                                .unread
+                                .as_deref()
+                                .and_then(|unread| unread.frozen_dotcell(input_index)),
                         },
                         data_size: input.data_size,
                         data: bulk_input_dotbit_account_id(input)?,
@@ -5189,25 +5196,80 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
         );
     }
 
+    // The freeze rule's set of each transaction (store layout 15): the type
+    // scripts of its outputs the read refused, infrastructure excluded.
+    let mut block_unread_scripts = Vec::with_capacity(block_resolved.len());
+    for resolved_tx in block_resolved {
+        block_unread_scripts.push(match resolved_tx.unread.as_deref() {
+            Some(unread) => unread
+                .unread_type_script_ids(&resolved_tx.cells, &resolved_tx.tx_hash)?
+                .into_iter()
+                .map(|id| interner.resolve_bytes(id))
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
+        });
+    }
+    // The frozen items each transaction reads back with their consumed side
+    // (store layout 15), as the sequencer recorded their freeze: empty, and
+    // nothing allocated, for every other transaction.
+    let mut block_rereads = Vec::with_capacity(block_resolved.len());
+    for resolved_tx in block_resolved {
+        let Some(unread) = resolved_tx.unread.as_deref() else {
+            block_rereads.push(Vec::new());
+            continue;
+        };
+        let mut views = Vec::with_capacity(unread.rereads.len());
+        for reread in &unread.rereads {
+            // The ring root owns no item state: its meaning never depends on
+            // its consumed side (`classify_dotcell_transitions`), and the
+            // live path reads it back with none.
+            if matches!(&reread.facts, facts::CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root())
+            {
+                continue;
+            }
+            let (standard, id) = reread.facts.item_key().ok_or_else(|| {
+                anyhow!(
+                    "a re-read item's facts are no item: tx=0x{}",
+                    hex::encode(resolved_tx.tx_hash)
+                )
+            })?;
+            views.push(crate::db::writer::activities::RereadView {
+                standard,
+                id,
+                dotcell: match &reread.facts {
+                    facts::CellProtocolFacts::DotCell(dotcell) => Some(&dotcell.name),
+                    _ => None,
+                },
+                owner_lock_hash: &reread.owner_lock_hash,
+            });
+        }
+        block_rereads.push(views);
+    }
     let tx_views = block_txs
         .iter()
         .zip(block_resolved)
         .zip(block_inputs)
         .zip(block_outputs)
+        .zip(block_unread_scripts)
+        .zip(block_rereads)
         .map(
-            |(((tx, resolved_tx), inputs), outputs)| crate::db::writer::activities::TxView {
-                tx_hash: &tx.hash,
-                block_hash: &tx.block_hash,
-                tx_index: tx.tx_index,
-                block_number: tx.block_number,
-                timestamp: tx.timestamp_ms,
-                is_cellbase: tx.is_cellbase,
-                // Parsed once from the witnesses into the tx's facts, the same
-                // value the object reducer's `.bit` collection row logs when
-                // no catalogue names it.
-                dotbit_action: resolved_tx.dotbit_action.as_deref(),
-                inputs,
-                outputs,
+            |(((((tx, resolved_tx), inputs), outputs), unread_item_type_scripts), rereads)| {
+                crate::db::writer::activities::TxView {
+                    unread_item_type_scripts,
+                    rereads,
+                    tx_hash: &tx.hash,
+                    block_hash: &tx.block_hash,
+                    tx_index: tx.tx_index,
+                    block_number: tx.block_number,
+                    timestamp: tx.timestamp_ms,
+                    is_cellbase: tx.is_cellbase,
+                    // Parsed once from the witnesses into the tx's facts, the same
+                    // value the object reducer's `.bit` collection row logs when
+                    // no catalogue names it.
+                    dotbit_action: resolved_tx.dotbit_action.as_deref(),
+                    inputs,
+                    outputs,
+                }
             },
         )
         .collect::<Vec<_>>();
@@ -5557,10 +5619,18 @@ fn build_history_rows_for_block(
             crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
 
         for tx in block_resolved {
-            for input in &tx.resolved_inputs {
-                let Some(protocol) = input.protocol_facts.as_ref() else {
-                    continue;
-                };
+            // A frozen item read back with its consumed side (store layout
+            // 15): its frozen state is a consumed item of the transaction.
+            let rereads = tx
+                .unread
+                .as_deref()
+                .map_or(&[][..], |unread| unread.rereads.as_slice());
+            for protocol in tx
+                .resolved_inputs
+                .iter()
+                .filter_map(|input| input.protocol_facts.as_ref())
+                .chain(rereads.iter().map(|reread| &reread.facts))
+            {
                 match protocol {
                     facts::CellProtocolFacts::Spore(spore) => {
                         let collection_id = spore
@@ -9264,6 +9334,7 @@ mod tests {
         let resolved = vec![
             // TX1: Mint token_a
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x41; 32],
                 block_number: 400,
                 block_hash: [0xb0; 32],
@@ -9283,6 +9354,7 @@ mod tests {
             },
             // TX2: Transfer token_a (consume + create same token)
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x42; 32],
                 block_number: 401,
                 block_hash: [0xb1; 32],
@@ -9307,6 +9379,7 @@ mod tests {
             },
             // TX3: Burn token_b (consume only)
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x43; 32],
                 block_number: 402,
                 block_hash: [0xb2; 32],
@@ -9667,6 +9740,7 @@ mod tests {
 
         fn tx() -> ResolvedTxFacts<'static> {
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcd; 32],
                 block_number: 123_456,
                 block_hash: [0x01; 32],
@@ -9850,6 +9924,7 @@ mod tests {
             ),
         ];
         let tx_with = |inputs: Vec<ResolvedInputFacts>, cells: Vec<CellFacts>| ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xcd; 32],
             block_number: 123_456,
             block_hash: [0x01; 32],
@@ -10549,6 +10624,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: Vec::new(),
                     output_range: 0..1,
+                    unread: None,
                 },
                 // Block 101: cellbase
                 facts::TxFacts {
@@ -10567,6 +10643,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: Vec::new(),
                     output_range: 1..2,
+                    unread: None,
                 },
                 // Block 101: spend tx (consumes cell from block 100 cellbase)
                 facts::TxFacts {
@@ -10585,6 +10662,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: vec![facts::OutPointKey::new([0xaa; 32], 0)],
                     output_range: 2..3,
+                    unread: None,
                 },
             ],
             cells: vec![
@@ -10688,6 +10766,7 @@ mod tests {
         let resolved: Vec<facts::ResolvedTxFacts<'_>> = vec![
             // Block 100 cellbase
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xaa; 32],
                 block_number: 100,
                 block_hash: [0x01; 32],
@@ -10701,6 +10780,7 @@ mod tests {
             },
             // Block 101 cellbase
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xbb; 32],
                 block_number: 101,
                 block_hash: [0x02; 32],
@@ -10714,6 +10794,7 @@ mod tests {
             },
             // Block 101 spend
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcc; 32],
                 block_number: 101,
                 block_hash: [0x02; 32],
@@ -11375,6 +11456,7 @@ mod tests {
             dotbit_action: None,
             input_outpoints: vec![],
             output_range: 0..1,
+            unread: None,
         };
 
         // Build a minimal ResolvedInputFacts for the WithdrawRequest input.
@@ -11432,6 +11514,7 @@ mod tests {
         };
 
         let resolved_tx = facts::ResolvedTxFacts {
+            unread: None,
             tx_hash: tx.hash,
             block_number: tx.block_number,
             block_hash: tx.block_hash,
@@ -11475,6 +11558,7 @@ mod tests {
             dotbit_action: None,
             input_outpoints: vec![],
             output_range: 0..1,
+            unread: None,
         };
         let dummy_intern = InternId::new(0);
         let resolved_input = ResolvedInputFacts {
@@ -11522,6 +11606,7 @@ mod tests {
             protocol_facts: None,
         };
         let resolved_tx = facts::ResolvedTxFacts {
+            unread: None,
             tx_hash: tx.hash,
             block_number: tx.block_number,
             block_hash: tx.block_hash,

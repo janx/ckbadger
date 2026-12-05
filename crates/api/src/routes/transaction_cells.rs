@@ -1088,6 +1088,7 @@ mod tests {
         let token = [vec![0x3c; 24], vec![0, 0, 0, 7]].concat();
         let entry =
             |standard, collection_id: Option<Vec<u8>>, name: Option<&str>, extra| ObjectEntry {
+                unread: None,
                 standard,
                 collection_id,
                 token_id: None,
@@ -1248,6 +1249,7 @@ mod tests {
         let id = vec![0x33; 28];
         let class = id[..24].to_vec();
         let token = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class.clone()),
             token_id: None,
@@ -1265,6 +1267,7 @@ mod tests {
             },
         };
         let current_class = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: None,
             token_id: None,
@@ -1324,6 +1327,7 @@ mod tests {
             .put_spore_direct(
                 &id,
                 &ObjectEntry {
+                    unread: None,
                     standard: ObjectStandard::Spore,
                     collection_id: None,
                     token_id: None,
@@ -1394,6 +1398,7 @@ mod tests {
 
     fn collection_row(standard: ObjectStandard) -> ckbadger_store::types::ObjectEntry {
         ckbadger_store::types::ObjectEntry {
+            unread: None,
             standard,
             collection_id: None,
             token_id: None,
@@ -1631,9 +1636,17 @@ mod tests {
         let tx = [0x7a; 32];
         let mut batch = ckbadger_store::StoreBatch::new(&store);
         batch.put_dotbit_account_outpoint(&tx, 0, &[0x5a; 20]);
-        batch.put_unindexed_protocol_outpoint(&tx, 1);
+        // An AccountCell whose data names no account: the unreadable-protocol
+        // marker the indexer writes for it (store layout 15).
+        let names_no_account = ckbadger_store::UnreadableProtocolMarker::new(
+            ckbadger_store::unread::protocol_code::DOTBIT_ACCOUNT,
+            ckbadger_store::unread::reason_code::DOTBIT_ACCOUNT_DATA,
+            12,
+        )
+        .unwrap();
+        batch.put_unreadable_protocol_outpoint(&tx, 1, &names_no_account);
         batch.put_dotbit_account_outpoint(&tx, 3, &[0x5b; 20]);
-        batch.put_unindexed_protocol_outpoint(&tx, 3);
+        batch.put_unreadable_protocol_outpoint(&tx, 3, &names_no_account);
         batch.commit().unwrap();
         assert_eq!(
             recorded_dotbit_account(&store, &tx, 0).unwrap(),

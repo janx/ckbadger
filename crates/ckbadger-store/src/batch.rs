@@ -1525,10 +1525,25 @@ impl<'a> StoreBatch<'a> {
     }
 
     /// Record that this output, under an item protocol's type script, is no
-    /// item: its protocol's one read cannot read it. Domain store
-    /// (`object_outpoints`, kind `UNINDEXED_PROTOCOL_OUTPUT`); value empty.
-    pub fn put_unindexed_protocol_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
+    /// item: its protocol's one read cannot read it, and why. Domain store
+    /// (`object_outpoints`, kind `UNINDEXED_PROTOCOL_OUTPUT`); the value is
+    /// the marker's one encoding.
+    pub fn put_unreadable_protocol_outpoint(
+        &mut self,
+        tx_hash: &[u8],
+        output_index: i16,
+        marker: &crate::unread::UnreadableProtocolMarker,
+    ) {
         let key = keys::encode_unindexed_protocol_outpoint_key(tx_hash, output_index);
+        self.put_cf(self.store.cf_object_outpoints(), key, marker.encode());
+    }
+
+    /// Record that this output, under an item protocol's type script, is the
+    /// protocol's own infrastructure, never an item (the DAS root
+    /// AccountCell). Domain store (`object_outpoints`, kind
+    /// `PROTOCOL_INFRASTRUCTURE_OUTPUT`); value empty.
+    pub fn put_protocol_infrastructure_outpoint(&mut self, tx_hash: &[u8], output_index: i16) {
+        let key = keys::encode_protocol_infrastructure_outpoint_key(tx_hash, output_index);
         self.put_cf(self.store.cf_object_outpoints(), key, []);
     }
 

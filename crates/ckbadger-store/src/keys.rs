@@ -1283,13 +1283,15 @@ pub mod object_outpoint_kind {
     /// An output under an item protocol's type script (Spore, Cluster, m-NFT
     /// issuer / class / token, `.bit Cell`, `.bit` AccountCell, `.cell` name)
     /// that the protocol's one read cannot read: an ordinary cell, never an
-    /// item (re-sync round C; the `.bit` AccountCell that names no account,
-    /// the DAS root AccountCell, is one). Value empty, outpoint rows only.
-    /// Written where the cell is created, by both sync paths, and kept when
-    /// it is spent, so the spend tells "never an item" from a row the index
-    /// lost: a consumed cell of such a protocol has exactly one of its item's
-    /// rows and this one. did:ckb has none: whether a did:ckb-typed cell is an
-    /// item is in its type args, which a spend sees.
+    /// item (re-sync round C). Out-point rows only; the value is the
+    /// unreadable-protocol marker, protocol ‖ reason ‖ detail
+    /// ([`crate::unread::UnreadableProtocolMarker`], store layout 15), so this
+    /// kind's prefix walks exactly the cells the reads refused. Written where
+    /// the cell is created, by both sync paths, and kept when it is spent, so
+    /// the spend tells "never an item" from a row the index lost: a consumed
+    /// cell of such a protocol has exactly one of its item's rows, this one
+    /// and [`PROTOCOL_INFRASTRUCTURE_OUTPUT`]'s. did:ckb has none: whether a
+    /// did:ckb-typed cell is an item is in its type args, which a spend sees.
     pub const UNINDEXED_PROTOCOL_OUTPUT: u8 = 0x05;
     /// did:ckb items in `object_outpoint_by_id` (id 20 to 32 bytes); the row
     /// carries the item's `AssetAction` byte. Their out-point rows are
@@ -1303,6 +1305,12 @@ pub mod object_outpoint_kind {
     /// rows too, under its id `blake2b("")[..20]`); the value is empty.
     /// Their out-point rows are [`SPORE_ITEM`]'s.
     pub const DOTCELL_NAME: u8 = 0x08;
+    /// An output under an item protocol's type script that is the protocol's
+    /// own infrastructure, never an item: the DAS root AccountCell, re-created
+    /// by every `.bit` registration in its slot. Out-point rows only, value
+    /// empty (store layout 15: it was an [`UNINDEXED_PROTOCOL_OUTPUT`] row).
+    /// A spend accepts it in place of an item's row, as that kind's.
+    pub const PROTOCOL_INFRASTRUCTURE_OUTPUT: u8 = 0x09;
 }
 
 /// The items whose `object_outpoint_by_id` rows are `kind ‖ id ‖ out point`
@@ -1516,6 +1524,18 @@ pub fn encode_unindexed_protocol_outpoint_key(
 ) -> [u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE] {
     let mut key = [0u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE];
     key[0] = object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT;
+    key[1..35].copy_from_slice(&encode_outpoint(tx_hash, output_index));
+    key
+}
+
+/// Protocol infrastructure outpoint key (`object_outpoints`): kind(1B) +
+/// outpoint(34B) ([`object_outpoint_kind::PROTOCOL_INFRASTRUCTURE_OUTPUT`]).
+pub fn encode_protocol_infrastructure_outpoint_key(
+    tx_hash: &[u8],
+    output_index: i16,
+) -> [u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE] {
+    let mut key = [0u8; UNINDEXED_PROTOCOL_OUTPOINT_KEY_SIZE];
+    key[0] = object_outpoint_kind::PROTOCOL_INFRASTRUCTURE_OUTPUT;
     key[1..35].copy_from_slice(&encode_outpoint(tx_hash, output_index));
     key
 }
@@ -3290,6 +3310,7 @@ mod tests {
             object_outpoint_kind::MNFT_TOKEN,
             object_outpoint_kind::DOTBIT_ACCOUNT,
             object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT,
+            object_outpoint_kind::PROTOCOL_INFRASTRUCTURE_OUTPUT,
         ];
         let mut all: Vec<u8> = kinds.iter().chain(others.iter()).copied().collect();
         all.sort();

@@ -1100,6 +1100,7 @@ async fn dotcell_name_cell_app_locked_by(
     batch.put_identity(
         &ckbadger_store::types::derive_dotcell_id("support"),
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("support.cell".into()),
@@ -3113,6 +3114,7 @@ async fn test_address_dotcell_names_lists_names_owned_by_prefix() {
             batch.put_identity(
                 &id,
                 &IdentityEntry {
+                    unread: None,
                     standard: IdentityStandard::DotCell,
                     owner_lock_hash: None,
                     name: Some(format!("{label}.cell")),

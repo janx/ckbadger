@@ -212,6 +212,7 @@ mod tests {
         let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
         let namespace = id(0x42);
         let root = DotCellRingRoot {
+            unread: None,
             root_tx_hash: vec![0x77; 32],
             root_output_index: 0,
             first_id: id(0x11),

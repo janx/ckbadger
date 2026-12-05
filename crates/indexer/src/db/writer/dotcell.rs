@@ -70,6 +70,7 @@ impl BatchWriter {
             // re-creation resolves on the consume side.
             let previous = state.get_dotcell_ring(self.store.as_ref(), namespace_args)?;
             let root = DotCellRingRoot {
+                unread: None,
                 root_tx_hash: tx_hash.to_vec(),
                 root_output_index: output_index,
                 first_id: name.next_id,
@@ -107,6 +108,7 @@ impl BatchWriter {
             dotcell_holding_starts_here(existing.as_ref(), name, block_timestamp_ms)?;
 
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             // The chain stores a 20-byte prefix; a fabricated 32-byte hash
             // would be a lock hash nobody can look up.
@@ -188,6 +190,59 @@ impl BatchWriter {
         )?;
         state.put_identity_agg(collection, agg, batch);
         Ok(())
+    }
+
+    /// A frozen `.cell` name's frozen state (store layout 15): its name as
+    /// its row keeps it, when the row carries the unread mark, else `None`.
+    pub(crate) fn frozen_dotcell_name(
+        &self,
+        id: &[u8; 20],
+        state: &mut SporeBatchState,
+    ) -> Result<Option<DotCellNameData>> {
+        self.frozen_identity_row(IdentityStandard::DotCell, id, state)?
+            .map(|entry| dotcell_name_from_extra(&entry.extra, id))
+            .transpose()
+    }
+
+    /// Freeze a `.cell` name, or its namespace's ring root (the freeze rule,
+    /// `protocol_cell::freezes`): the name's row gets the unread mark and the
+    /// `.cell` collection aggregate counts it unread; the ring root's row
+    /// keeps the last readable root and gets the mark. Nothing else changes.
+    /// Returns the name's state, which the classifier reads as the consumed
+    /// side (`None` for the ring root, which owns no identity state, as
+    /// [`Self::consume_dotcell_name`] returns).
+    pub(crate) fn freeze_dotcell_name(
+        &self,
+        id: &[u8; 20],
+        namespace: &[u8; 20],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<Option<DotCellNameData>> {
+        if *id == dotcell_root_id() {
+            let mut root = state
+                .get_dotcell_ring(self.store.as_ref(), namespace)?
+                .ok_or_else(|| {
+                    anyhow!(
+                        "frozen .cell ring root of namespace 0x{} has no ring row: block={} tx_index={}",
+                        hex::encode(namespace),
+                        mark.block_number,
+                        mark.tx_index
+                    )
+                })?;
+            root.unread = Some(mark);
+            batch.put_dotcell_ring(namespace, &root);
+            state.put_dotcell_ring(namespace, root);
+            return Ok(None);
+        }
+        let entry = state
+            .get_identity(self.store.as_ref(), IdentityStandard::DotCell, id)?
+            .ok_or_else(|| {
+                super::dotbit::missing_identity_at_consume(IdentityStandard::DotCell, id)
+            })?;
+        let previous = dotcell_name_from_extra(&entry.extra, id)?;
+        self.freeze_identity(IdentityStandard::DotCell, id, mark, batch, state)?;
+        Ok(Some(previous))
     }
 
     /// Mark a `.cell` name consumed and return the state it had, which the
@@ -601,7 +656,7 @@ mod tests {
         };
         assert_eq!(cell.protocol, DOTCELL_NAME);
         assert_eq!(
-            cell.reason,
+            cell.reason.to_string(),
             format!(
                 "type args 0x{} are not this network's .cell namespace 0x{}",
                 "ff".repeat(20),
@@ -852,6 +907,7 @@ mod tests {
         let (store, writer, _dir) = writer_for_test();
         let name = support_name();
         let did = ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0x33; 32]),
             name: None,

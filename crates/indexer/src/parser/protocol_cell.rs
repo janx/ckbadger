@@ -48,7 +48,9 @@ use super::bit_cell::BitCellParser;
 use super::cell::ParsedCell;
 use super::did_ckb::DidCkbParser;
 use super::dotbit::{DotbitParser, DotbitWitnessBundle};
-use super::dotcell::{DotCellNameData, DotCellParser, DotCellRecord};
+use super::dotcell::{
+    DotCellNameData, DotCellNameError, DotCellParser, DotCellRecord, DotCellRecordsError,
+};
 use super::mnft::MnftParser;
 use super::registry::{ProtocolScript, PROTOCOL_REGISTRY};
 use super::spore::SporeParser;
@@ -193,24 +195,400 @@ impl CellProtocolFacts {
     }
 }
 
+/// Why a protocol's read refused a cell: one variant per reason the nine
+/// reads give, each with its stable code (`code`, written to disk in the
+/// unreadable-protocol marker: `ckbadger_store::unread::reason_code`) and the
+/// number a reader needs where there is one (`detail`). Its `Display` is the
+/// read's reason, word for word (the log line,
+/// [`log_unreadable_protocol_cell`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnreadableReason {
+    SporeIdWidth {
+        len: usize,
+    },
+    SporeData {
+        len: usize,
+    },
+    SporeClusterIdWidth {
+        len: usize,
+    },
+    ClusterIdWidth {
+        len: usize,
+    },
+    ClusterData {
+        len: usize,
+    },
+    MnftIssuerTypeScriptHashWidth {
+        len: usize,
+    },
+    MnftIssuerData {
+        len: usize,
+    },
+    MnftClassIdWidth {
+        len: usize,
+    },
+    MnftClassData {
+        len: usize,
+    },
+    MnftTokenIdWidth {
+        len: usize,
+    },
+    MnftTokenData {
+        len: usize,
+    },
+    /// The m-NFT tag's pair resolves to no m-NFT deployment.
+    MnftNotADeployment {
+        script: Option<ProtocolScript>,
+    },
+    DidCkbIdWidth {
+        len: usize,
+    },
+    BitCellData {
+        len: usize,
+    },
+    BitCellIdArgs {
+        len: usize,
+    },
+    /// The DAS root AccountCell: protocol infrastructure, never an item.
+    DasRootAccountCell,
+    DotbitAccountData {
+        len: usize,
+    },
+    DotbitAccountIdWidth {
+        len: usize,
+    },
+    DotCellNamespaceWidth {
+        len: usize,
+    },
+    DotCellForeignNamespace {
+        args: [u8; 20],
+        namespace: [u8; 20],
+    },
+    /// The name data's own reason (too short, a layout the read does not
+    /// know, a label that is not UTF-8).
+    DotCellName(DotCellNameError),
+    DotCellNoOwnWitness,
+    /// The records' own reason (a payload that does not hash to the cell's
+    /// records hash, or a witness or payload that does not decode).
+    DotCellRecords(DotCellRecordsError),
+}
+
+impl UnreadableReason {
+    /// The protocol whose read gives this reason: one of this module's
+    /// protocol names ([`SPORE`], …).
+    pub fn protocol(&self) -> &'static str {
+        use UnreadableReason::*;
+        match self {
+            SporeIdWidth { .. } | SporeData { .. } | SporeClusterIdWidth { .. } => SPORE,
+            ClusterIdWidth { .. } | ClusterData { .. } => CLUSTER,
+            MnftIssuerTypeScriptHashWidth { .. } | MnftIssuerData { .. } => MNFT_ISSUER,
+            MnftClassIdWidth { .. } | MnftClassData { .. } => MNFT_CLASS,
+            MnftTokenIdWidth { .. } | MnftTokenData { .. } | MnftNotADeployment { .. } => {
+                MNFT_TOKEN
+            }
+            DidCkbIdWidth { .. } => DID_CKB,
+            BitCellData { .. } | BitCellIdArgs { .. } => BIT_CELL,
+            DasRootAccountCell | DotbitAccountData { .. } | DotbitAccountIdWidth { .. } => {
+                DOTBIT_ACCOUNT
+            }
+            DotCellNamespaceWidth { .. }
+            | DotCellForeignNamespace { .. }
+            | DotCellName(_)
+            | DotCellNoOwnWitness
+            | DotCellRecords(_) => DOTCELL_NAME,
+        }
+    }
+
+    /// The reason's stable code (`ckbadger_store::unread::reason_code`).
+    pub fn code(&self) -> u8 {
+        use ckbadger_store::unread::reason_code as code;
+        use UnreadableReason::*;
+        match self {
+            SporeIdWidth { .. } => code::SPORE_ID_WIDTH,
+            SporeData { .. } => code::SPORE_DATA,
+            SporeClusterIdWidth { .. } => code::SPORE_CLUSTER_ID_WIDTH,
+            ClusterIdWidth { .. } => code::CLUSTER_ID_WIDTH,
+            ClusterData { .. } => code::CLUSTER_DATA,
+            MnftIssuerTypeScriptHashWidth { .. } => code::MNFT_ISSUER_TYPE_SCRIPT_HASH_WIDTH,
+            MnftIssuerData { .. } => code::MNFT_ISSUER_DATA,
+            MnftClassIdWidth { .. } => code::MNFT_CLASS_ID_WIDTH,
+            MnftClassData { .. } => code::MNFT_CLASS_DATA,
+            MnftTokenIdWidth { .. } => code::MNFT_TOKEN_ID_WIDTH,
+            MnftTokenData { .. } => code::MNFT_TOKEN_DATA,
+            MnftNotADeployment { .. } => code::MNFT_NOT_A_DEPLOYMENT,
+            DidCkbIdWidth { .. } => code::DID_CKB_ID_WIDTH,
+            BitCellData { .. } => code::BIT_CELL_DATA,
+            BitCellIdArgs { .. } => code::BIT_CELL_ID_ARGS,
+            DasRootAccountCell => code::DAS_ROOT_ACCOUNT_CELL,
+            DotbitAccountData { .. } => code::DOTBIT_ACCOUNT_DATA,
+            DotbitAccountIdWidth { .. } => code::DOTBIT_ACCOUNT_ID_WIDTH,
+            DotCellNamespaceWidth { .. } => code::DOTCELL_NAMESPACE_WIDTH,
+            DotCellForeignNamespace { .. } => code::DOTCELL_FOREIGN_NAMESPACE,
+            DotCellName(DotCellNameError::TooShort { .. }) => code::DOTCELL_DATA_TOO_SHORT,
+            DotCellName(DotCellNameError::UnsupportedLayout { .. }) => {
+                code::DOTCELL_UNSUPPORTED_LAYOUT
+            }
+            DotCellName(DotCellNameError::LabelNotUtf8(_)) => code::DOTCELL_LABEL_NOT_UTF8,
+            DotCellNoOwnWitness => code::DOTCELL_NO_OWN_WITNESS,
+            DotCellRecords(DotCellRecordsError::Mismatch { .. }) => code::DOTCELL_RECORDS_MISMATCH,
+            DotCellRecords(DotCellRecordsError::Unreadable { .. }) => {
+                code::DOTCELL_RECORDS_UNREADABLE
+            }
+        }
+    }
+
+    /// The number the reason names (a width in bytes; the layout version
+    /// byte; the length of a label's valid UTF-8 prefix), 0 for a reason
+    /// that names none.
+    pub fn detail(&self) -> u64 {
+        use UnreadableReason::*;
+        // A width is a `usize` of a byte string the chain carried: it fits
+        // a u64 on every platform the indexer builds for (64-bit).
+        let width = |len: &usize| *len as u64;
+        match self {
+            SporeIdWidth { len }
+            | SporeData { len }
+            | SporeClusterIdWidth { len }
+            | ClusterIdWidth { len }
+            | ClusterData { len }
+            | MnftIssuerTypeScriptHashWidth { len }
+            | MnftIssuerData { len }
+            | MnftClassIdWidth { len }
+            | MnftClassData { len }
+            | MnftTokenIdWidth { len }
+            | MnftTokenData { len }
+            | DidCkbIdWidth { len }
+            | BitCellData { len }
+            | BitCellIdArgs { len }
+            | DotbitAccountData { len }
+            | DotbitAccountIdWidth { len }
+            | DotCellNamespaceWidth { len }
+            | DotCellName(DotCellNameError::TooShort { len }) => width(len),
+            DotCellName(DotCellNameError::UnsupportedLayout { version }) => u64::from(*version),
+            DotCellName(DotCellNameError::LabelNotUtf8(error)) => width(&error.valid_up_to()),
+            MnftNotADeployment { .. }
+            | DasRootAccountCell
+            | DotCellForeignNamespace { .. }
+            | DotCellNoOwnWitness
+            | DotCellRecords(_) => 0,
+        }
+    }
+}
+
+impl std::fmt::Display for UnreadableReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use UnreadableReason::*;
+        match self {
+            SporeIdWidth { len } => write!(f, "type args are {len} bytes, a Spore id is 32"),
+            SporeData { len } => write!(f, "data ({len} bytes) is not a SporeData table"),
+            SporeClusterIdWidth { len } => {
+                write!(f, "cluster id is {len} bytes, a Cluster id is 32")
+            }
+            ClusterIdWidth { len } => write!(f, "type args are {len} bytes, a Cluster id is 32"),
+            ClusterData { len } => write!(f, "data ({len} bytes) is not a ClusterData table"),
+            MnftIssuerTypeScriptHashWidth { len } => write!(f, "type script hash is {len} bytes"),
+            MnftIssuerData { len } => write!(f, "data ({len} bytes) is not m-NFT issuer data"),
+            MnftClassIdWidth { len } => {
+                write!(f, "type args are {len} bytes, an m-NFT class id is 24")
+            }
+            MnftClassData { len } => write!(f, "data ({len} bytes) is not m-NFT class data"),
+            MnftTokenIdWidth { len } => write!(
+                f,
+                "type args are {len} bytes, an m-NFT token id is at least 28"
+            ),
+            MnftTokenData { len } => write!(f, "data ({len} bytes) is not m-NFT token data"),
+            MnftNotADeployment { script } => write!(
+                f,
+                "the m-NFT tag's type script is {script:?}, not an m-NFT deployment"
+            ),
+            DidCkbIdWidth { len } => write!(
+                f,
+                "type args are {len} bytes, a did:ckb item id is {} to {}",
+                DidCkbParser::ITEM_ID_BYTES.start(),
+                DidCkbParser::ITEM_ID_BYTES.end()
+            ),
+            BitCellData { len } => write!(f, "data ({len} bytes) names no .bit account"),
+            BitCellIdArgs { len } => write!(
+                f,
+                "type args ({len} bytes) are neither empty nor a non-zero 32-byte id"
+            ),
+            DasRootAccountCell => write!(f, "DAS root AccountCell, not an account"),
+            DotbitAccountData { len } => write!(
+                f,
+                "unparseable DotBit AccountCell: its data ({len} bytes) names no account"
+            ),
+            DotbitAccountIdWidth { len } => write!(f, "account id is {len} bytes, expected 20"),
+            DotCellNamespaceWidth { len } => {
+                write!(f, "type args are {len} bytes, a .cell namespace is 20")
+            }
+            DotCellForeignNamespace { args, namespace } => write!(
+                f,
+                "type args 0x{} are not this network's .cell namespace 0x{}",
+                hex::encode(args),
+                hex::encode(namespace)
+            ),
+            DotCellName(error) => write!(f, "{error}"),
+            DotCellNoOwnWitness => write!(f, "no witness at its output index"),
+            DotCellRecords(error) => write!(f, "records: {error}"),
+        }
+    }
+}
+
+/// The standard of an item, beside its id: two standards' items of one id
+/// are two items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ItemStandard {
+    Spore,
+    Cluster,
+    MnftIssuer,
+    MnftClass,
+    MnftToken,
+    DidCkb,
+    BitCell,
+    DotbitAccount,
+    DotCellName,
+}
+
+/// One item: its standard and its id.
+pub type ItemKey<'a> = (ItemStandard, &'a [u8]);
+
+impl CellProtocolFacts {
+    /// The item these facts read the cell as; `None` for xUDT extension
+    /// facts, which are no item.
+    pub fn item_key(&self) -> Option<ItemKey<'_>> {
+        let standard = match self {
+            Self::Spore(_) => ItemStandard::Spore,
+            Self::DidCkb(_) => ItemStandard::DidCkb,
+            Self::Cluster(_) => ItemStandard::Cluster,
+            Self::MnftIssuer(_) => ItemStandard::MnftIssuer,
+            Self::MnftClass(_) => ItemStandard::MnftClass,
+            Self::MnftToken(_) => ItemStandard::MnftToken,
+            Self::Dotbit(_) => ItemStandard::DotbitAccount,
+            Self::BitCell(_) => ItemStandard::BitCell,
+            Self::DotCell(_) => ItemStandard::DotCellName,
+            Self::XudtExtensions(_) => return None,
+        };
+        Some((standard, self.item_id()?))
+    }
+}
+
+/// THE freeze rule (store layout 15, lane "protocol drift", T): whether a
+/// transaction that consumes the cell of the indexed item `consumed` (under
+/// the type script `consumed_type_script`) leaves that item FROZEN rather
+/// than consumed.
+///
+/// `unread_type_scripts` are the type scripts of the transaction's outputs
+/// that are under an item protocol's type script and that the read refused
+/// (protocol infrastructure excluded); `readable_outputs` are the items its
+/// readable outputs are. The item is frozen when its type script is among
+/// the first and no readable output is the same item: the chain did not say
+/// the item is gone, and the index cannot read what the transaction made of
+/// it. For a protocol whose id is in the type args (Spore, Cluster, m-NFT, a
+/// `.bit Cell` with args) the same type script IS the same item, so the test
+/// is exact; for one whose id is in the data (`.cell`, the `.bit`
+/// AccountCell, the legacy `.bit Cell`) it says only that the transaction has
+/// an unreadable cell of the protocol, and every consumed item of it without
+/// a readable successor is frozen: an honest "unknown", never a false
+/// "gone". did:ckb never freezes: its read looks at the type args alone, so a
+/// did:ckb-typed cell it refuses is under other args than any item's.
+///
+/// Both sync paths and the `.cell` classifier decide by this one function
+/// over the same facts (the bulk sync's interned script ids, the live path's
+/// script hashes): nothing else says "frozen".
+pub fn freezes<'a, S: PartialEq>(
+    unread_type_scripts: &[S],
+    consumed_type_script: &S,
+    consumed: ItemKey<'_>,
+    mut readable_outputs: impl Iterator<Item = ItemKey<'a>>,
+) -> bool {
+    unread_type_scripts.contains(consumed_type_script)
+        && !readable_outputs.any(|output| output == consumed)
+}
+
+/// THE way-back rule (store layout 15, lane "protocol drift", T, step 5):
+/// whether a transaction that creates a readable cell of a FROZEN item (its
+/// row carries the unread mark), under `output_type_script`, reads it back
+/// with its consumed side: whether it consumes a cell under the same type
+/// script that the read refused (`unread_input_type_scripts`, the type
+/// scripts of its consumed cells that carry the unreadable-protocol marker;
+/// protocol infrastructure is not one).
+///
+/// Every re-read is a late consume of the frozen state at the row (the
+/// item's row, its counts, owner indexes and dailies, its mark cleared, its
+/// collection's unread count back), then the ordinary insert. When this rule
+/// holds, the frozen state is also the transaction's consumed side wherever
+/// a consume shows (its activity, the collection feeds, the item's action):
+/// what the same two cells would have made had the unreadable one been
+/// readable and unchanged from the frozen state. When it does not (the
+/// transaction consumes no unreadable cell of the item's type script), the
+/// activity records what the transaction's own cells show.
+///
+/// For a protocol whose id is in the type args the same type script is the
+/// same item; for one whose id is in the data (`.cell`, the `.bit`
+/// AccountCell, the legacy `.bit Cell`) it says only that the transaction
+/// consumed an unreadable cell of the protocol, as [`freezes`] does. Both
+/// sync paths decide by this one function.
+pub fn reads_back_with_consumed_side<S: PartialEq>(
+    unread_input_type_scripts: &[S],
+    output_type_script: &S,
+) -> bool {
+    unread_input_type_scripts.contains(output_type_script)
+}
+
 /// A cell under an item protocol's type script that the protocol's read
 /// cannot read: the protocol and why. The cell is an ordinary cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableProtocolCell {
-    /// One of this module's protocol names ([`SPORE`], …).
+    /// One of this module's protocol names ([`SPORE`], …): the reason's
+    /// protocol.
     pub protocol: &'static str,
-    pub reason: String,
+    pub reason: UnreadableReason,
     /// The protocol's own infrastructure that is never an item (the DAS root
     /// AccountCell, re-created by every registration in its slot): logged at
-    /// debug, not warn.
+    /// debug, not warn, and recorded by its own kind, never by an
+    /// unreadable-protocol marker.
     pub infrastructure: bool,
 }
 
-fn unreadable(protocol: &'static str, reason: String) -> UnreadableProtocolCell {
+impl UnreadableProtocolCell {
+    /// What both sync paths record for the cell's out point: the
+    /// unreadable-protocol marker (protocol ‖ reason ‖ detail), or `None`
+    /// for protocol infrastructure, which has its own kind.
+    pub fn marker(&self) -> anyhow::Result<Option<ckbadger_store::UnreadableProtocolMarker>> {
+        if self.infrastructure {
+            return Ok(None);
+        }
+        ckbadger_store::UnreadableProtocolMarker::new(
+            protocol_code(self.protocol)?,
+            self.reason.code(),
+            self.reason.detail(),
+        )
+        .map(Some)
+    }
+}
+
+/// A protocol name's stable code (`ckbadger_store::unread::protocol_code`).
+pub fn protocol_code(protocol: &str) -> anyhow::Result<u8> {
+    use ckbadger_store::unread::protocol_code as code;
+    Ok(match protocol {
+        SPORE => code::SPORE,
+        CLUSTER => code::CLUSTER,
+        MNFT_ISSUER => code::MNFT_ISSUER,
+        MNFT_CLASS => code::MNFT_CLASS,
+        MNFT_TOKEN => code::MNFT_TOKEN,
+        DID_CKB => code::DID_CKB,
+        BIT_CELL => code::BIT_CELL,
+        DOTBIT_ACCOUNT => code::DOTBIT_ACCOUNT,
+        DOTCELL_NAME => code::DOTCELL_NAME,
+        other => anyhow::bail!("{other:?} is no item protocol's name"),
+    })
+}
+
+fn unreadable(reason: UnreadableReason) -> UnreadableProtocolCell {
     UnreadableProtocolCell {
-        protocol,
+        protocol: reason.protocol(),
+        infrastructure: reason == UnreadableReason::DasRootAccountCell,
         reason,
-        infrastructure: false,
     }
 }
 
@@ -318,10 +696,9 @@ pub(crate) fn read_protocol_cell(
                 Some(ProtocolScript::MnftToken) => {
                     read_mnft_token(args, data).map(CellProtocolFacts::MnftToken)
                 }
-                other => Err(unreadable(
-                    MNFT_TOKEN,
-                    format!("the m-NFT tag's type script is {other:?}, not an m-NFT deployment"),
-                )),
+                other => Err(unreadable(UnreadableReason::MnftNotADeployment {
+                    script: other,
+                })),
             }
         }
     };
@@ -365,26 +742,17 @@ pub fn read_spore(
     data: &[u8],
 ) -> Result<SporeProtocolFacts, UnreadableProtocolCell> {
     let spore_id: [u8; 32] = type_args.try_into().map_err(|_| {
-        unreadable(
-            SPORE,
-            format!("type args are {} bytes, a Spore id is 32", type_args.len()),
-        )
+        unreadable(UnreadableReason::SporeIdWidth {
+            len: type_args.len(),
+        })
     })?;
-    let spore = SporeParser::parse_spore_data(data).ok_or_else(|| {
-        unreadable(
-            SPORE,
-            format!("data ({} bytes) is not a SporeData table", data.len()),
-        )
-    })?;
+    let spore = SporeParser::parse_spore_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::SporeData { len: data.len() }))?;
     let cluster_id = spore
         .cluster_id
         .map(|id| {
-            <[u8; 32]>::try_from(id.as_slice()).map_err(|_| {
-                unreadable(
-                    SPORE,
-                    format!("cluster id is {} bytes, a Cluster id is 32", id.len()),
-                )
-            })
+            <[u8; 32]>::try_from(id.as_slice())
+                .map_err(|_| unreadable(UnreadableReason::SporeClusterIdWidth { len: id.len() }))
         })
         .transpose()?;
     Ok(SporeProtocolFacts {
@@ -401,20 +769,12 @@ pub fn read_cluster(
     data: &[u8],
 ) -> Result<ClusterProtocolFacts, UnreadableProtocolCell> {
     let cluster_id: [u8; 32] = type_args.try_into().map_err(|_| {
-        unreadable(
-            CLUSTER,
-            format!(
-                "type args are {} bytes, a Cluster id is 32",
-                type_args.len()
-            ),
-        )
+        unreadable(UnreadableReason::ClusterIdWidth {
+            len: type_args.len(),
+        })
     })?;
-    let cluster = SporeParser::parse_cluster_data(data).ok_or_else(|| {
-        unreadable(
-            CLUSTER,
-            format!("data ({} bytes) is not a ClusterData table", data.len()),
-        )
-    })?;
+    let cluster = SporeParser::parse_cluster_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::ClusterData { len: data.len() }))?;
     Ok(ClusterProtocolFacts {
         cluster_id,
         name: cluster.name,
@@ -431,17 +791,12 @@ pub fn read_mnft_issuer(
         .get(..20)
         .and_then(|prefix| prefix.try_into().ok())
         .ok_or_else(|| {
-            unreadable(
-                MNFT_ISSUER,
-                format!("type script hash is {} bytes", type_script_hash.len()),
-            )
+            unreadable(UnreadableReason::MnftIssuerTypeScriptHashWidth {
+                len: type_script_hash.len(),
+            })
         })?;
-    let issuer = MnftParser::parse_issuer_data(data).ok_or_else(|| {
-        unreadable(
-            MNFT_ISSUER,
-            format!("data ({} bytes) is not m-NFT issuer data", data.len()),
-        )
-    })?;
+    let issuer = MnftParser::parse_issuer_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::MnftIssuerData { len: data.len() }))?;
     Ok(MnftIssuerProtocolFacts {
         issuer_id,
         name: issuer.name,
@@ -463,20 +818,12 @@ pub fn read_mnft_class(
             .get(..20)
             .and_then(|prefix| <[u8; 20]>::try_from(prefix).ok()),
     ) else {
-        return Err(unreadable(
-            MNFT_CLASS,
-            format!(
-                "type args are {} bytes, an m-NFT class id is 24",
-                type_args.len()
-            ),
-        ));
+        return Err(unreadable(UnreadableReason::MnftClassIdWidth {
+            len: type_args.len(),
+        }));
     };
-    let class = MnftParser::parse_class_data(data).ok_or_else(|| {
-        unreadable(
-            MNFT_CLASS,
-            format!("data ({} bytes) is not m-NFT class data", data.len()),
-        )
-    })?;
+    let class = MnftParser::parse_class_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::MnftClassData { len: data.len() }))?;
     Ok(MnftClassProtocolFacts {
         class_id: class_id.to_vec(),
         issuer_id,
@@ -503,20 +850,12 @@ pub fn read_mnft_token(
             .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
             .map(u32::from_be_bytes),
     ) else {
-        return Err(unreadable(
-            MNFT_TOKEN,
-            format!(
-                "type args are {} bytes, an m-NFT token id is at least 28",
-                type_args.len()
-            ),
-        ));
+        return Err(unreadable(UnreadableReason::MnftTokenIdWidth {
+            len: type_args.len(),
+        }));
     };
-    let token = MnftParser::parse_token_data(data).ok_or_else(|| {
-        unreadable(
-            MNFT_TOKEN,
-            format!("data ({} bytes) is not m-NFT token data", data.len()),
-        )
-    })?;
+    let token = MnftParser::parse_token_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::MnftTokenData { len: data.len() }))?;
     Ok(MnftTokenProtocolFacts {
         token_id: type_args.to_vec(),
         class_id: class_id.to_vec(),
@@ -534,15 +873,9 @@ pub fn read_mnft_token(
 /// document) is not read.
 pub fn read_did_ckb(type_args: &[u8]) -> Result<DidCkbProtocolFacts, UnreadableProtocolCell> {
     if !DidCkbParser::is_item_id(type_args) {
-        return Err(unreadable(
-            DID_CKB,
-            format!(
-                "type args are {} bytes, a did:ckb item id is {} to {}",
-                type_args.len(),
-                DidCkbParser::ITEM_ID_BYTES.start(),
-                DidCkbParser::ITEM_ID_BYTES.end()
-            ),
-        ));
+        return Err(unreadable(UnreadableReason::DidCkbIdWidth {
+            len: type_args.len(),
+        }));
     }
     Ok(DidCkbProtocolFacts {
         did_id: type_args.to_vec(),
@@ -556,22 +889,14 @@ pub fn read_bit_cell(
     type_args: &[u8],
     data: &[u8],
 ) -> Result<BitCellProtocolFacts, UnreadableProtocolCell> {
-    let parsed = BitCellParser::parse_data(data).ok_or_else(|| {
-        unreadable(
-            BIT_CELL,
-            format!("data ({} bytes) names no .bit account", data.len()),
-        )
-    })?;
+    let parsed = BitCellParser::parse_data(data)
+        .ok_or_else(|| unreadable(UnreadableReason::BitCellData { len: data.len() }))?;
     let identity_id: [u8; 32] = BitCellParser::identity_id(type_args, &parsed.account_hash)
         .and_then(|id| id.try_into().ok())
         .ok_or_else(|| {
-            unreadable(
-                BIT_CELL,
-                format!(
-                    "type args ({} bytes) are neither empty nor a non-zero 32-byte id",
-                    type_args.len()
-                ),
-            )
+            unreadable(UnreadableReason::BitCellIdArgs {
+                len: type_args.len(),
+            })
         })?;
     let mut account_id = [0u8; 20];
     account_id.copy_from_slice(&parsed.account_hash[..20]);
@@ -593,29 +918,17 @@ pub(crate) fn read_dotbit_account(
     witness_bundle: &DotbitWitnessBundle,
 ) -> Result<DotbitProtocolFacts, UnreadableProtocolCell> {
     let Some(account) = DotbitParser::parse_legacy_account_cell_data(data) else {
-        return Err(if DotbitParser::is_das_root_account_cell(data) {
-            UnreadableProtocolCell {
-                protocol: DOTBIT_ACCOUNT,
-                reason: "DAS root AccountCell, not an account".to_string(),
-                infrastructure: true,
-            }
-        } else {
-            unreadable(
-                DOTBIT_ACCOUNT,
-                format!(
-                    "unparseable DotBit AccountCell: its data ({} bytes) names no account",
-                    data.len()
-                ),
-            )
-        });
+        return Err(unreadable(
+            if DotbitParser::is_das_root_account_cell(data) {
+                UnreadableReason::DasRootAccountCell
+            } else {
+                UnreadableReason::DotbitAccountData { len: data.len() }
+            },
+        ));
     };
     let width = |id: &[u8]| {
-        <[u8; 20]>::try_from(id).map_err(|_| {
-            unreadable(
-                DOTBIT_ACCOUNT,
-                format!("account id is {} bytes, expected 20", id.len()),
-            )
-        })
+        <[u8; 20]>::try_from(id)
+            .map_err(|_| unreadable(UnreadableReason::DotbitAccountIdWidth { len: id.len() }))
     };
     let account_id = width(&account.account_id)?;
     let next_account_id = account.next_account_id.as_deref().map(width).transpose()?;
@@ -641,28 +954,20 @@ pub fn read_dotcell_name(
     data: &[u8],
 ) -> Result<(DotCellNameData, [u8; 20]), UnreadableProtocolCell> {
     let namespace_args: [u8; 20] = type_args.try_into().map_err(|_| {
-        unreadable(
-            DOTCELL_NAME,
-            format!(
-                "type args are {} bytes, a .cell namespace is 20",
-                type_args.len()
-            ),
-        )
+        unreadable(UnreadableReason::DotCellNamespaceWidth {
+            len: type_args.len(),
+        })
     })?;
     // The namespace is a fact of the network (re-sync round C, rule 4): a
     // Cells Account cell under any other args is no name, an ordinary cell.
     if namespace_args != *namespace {
-        return Err(unreadable(
-            DOTCELL_NAME,
-            format!(
-                "type args 0x{} are not this network's .cell namespace 0x{}",
-                hex::encode(namespace_args),
-                hex::encode(namespace)
-            ),
-        ));
+        return Err(unreadable(UnreadableReason::DotCellForeignNamespace {
+            args: namespace_args,
+            namespace: *namespace,
+        }));
     }
     let name = DotCellParser::parse_name_data(data)
-        .map_err(|error| unreadable(DOTCELL_NAME, format!("{error:#}")))?;
+        .map_err(|error| unreadable(UnreadableReason::DotCellName(error)))?;
     Ok((name, namespace_args))
 }
 
@@ -676,10 +981,9 @@ pub fn read_dotcell(
     own_witness: Option<&[u8]>,
 ) -> Result<DotCellProtocolFacts, UnreadableProtocolCell> {
     let (name, namespace_args) = read_dotcell_name(namespace, type_args, data)?;
-    let witness = own_witness
-        .ok_or_else(|| unreadable(DOTCELL_NAME, "no witness at its output index".to_string()))?;
+    let witness = own_witness.ok_or_else(|| unreadable(UnreadableReason::DotCellNoOwnWitness))?;
     let records = DotCellParser::parse_witness_records_bytes(witness, &name.records_hash)
-        .map_err(|error| unreadable(DOTCELL_NAME, format!("records: {error:#}")))?;
+        .map_err(|error| unreadable(UnreadableReason::DotCellRecords(error)))?;
     Ok(DotCellProtocolFacts {
         name,
         namespace_args,
@@ -788,9 +1092,125 @@ mod tests {
         }
     }
 
+    /// Lane "protocol drift", T, step 1: one variant per reason, each with
+    /// its code (written to disk: never changes meaning), its protocol, the
+    /// number it carries and the text the log line always wrote. The marker
+    /// both sync paths record is protocol ‖ reason ‖ detail, and none for
+    /// the DAS root AccountCell (infrastructure: its own kind).
+    #[test]
+    fn every_reason_has_its_stable_code_its_protocol_and_its_text() {
+        use ckbadger_store::unread::{protocol_code as p, reason_code as r};
+        let mut not_utf8 = b"ab".to_vec();
+        not_utf8.push(0xff);
+        let utf8 = std::str::from_utf8(&not_utf8).unwrap_err();
+        let cases: Vec<(UnreadableReason, u8, u8, u64, String)> = vec![
+            (UnreadableReason::SporeIdWidth { len: 31 }, p::SPORE, r::SPORE_ID_WIDTH, 31, "type args are 31 bytes, a Spore id is 32".into()),
+            (UnreadableReason::SporeData { len: 3 }, p::SPORE, r::SPORE_DATA, 3, "data (3 bytes) is not a SporeData table".into()),
+            (UnreadableReason::SporeClusterIdWidth { len: 5 }, p::SPORE, r::SPORE_CLUSTER_ID_WIDTH, 5, "cluster id is 5 bytes, a Cluster id is 32".into()),
+            (UnreadableReason::ClusterIdWidth { len: 2 }, p::CLUSTER, r::CLUSTER_ID_WIDTH, 2, "type args are 2 bytes, a Cluster id is 32".into()),
+            (UnreadableReason::ClusterData { len: 7 }, p::CLUSTER, r::CLUSTER_DATA, 7, "data (7 bytes) is not a ClusterData table".into()),
+            (UnreadableReason::MnftIssuerTypeScriptHashWidth { len: 0 }, p::MNFT_ISSUER, r::MNFT_ISSUER_TYPE_SCRIPT_HASH_WIDTH, 0, "type script hash is 0 bytes".into()),
+            (UnreadableReason::MnftIssuerData { len: 4 }, p::MNFT_ISSUER, r::MNFT_ISSUER_DATA, 4, "data (4 bytes) is not m-NFT issuer data".into()),
+            (UnreadableReason::MnftClassIdWidth { len: 23 }, p::MNFT_CLASS, r::MNFT_CLASS_ID_WIDTH, 23, "type args are 23 bytes, an m-NFT class id is 24".into()),
+            (UnreadableReason::MnftClassData { len: 9 }, p::MNFT_CLASS, r::MNFT_CLASS_DATA, 9, "data (9 bytes) is not m-NFT class data".into()),
+            (UnreadableReason::MnftTokenIdWidth { len: 27 }, p::MNFT_TOKEN, r::MNFT_TOKEN_ID_WIDTH, 27, "type args are 27 bytes, an m-NFT token id is at least 28".into()),
+            (UnreadableReason::MnftTokenData { len: 10 }, p::MNFT_TOKEN, r::MNFT_TOKEN_DATA, 10, "data (10 bytes) is not m-NFT token data".into()),
+            (UnreadableReason::MnftNotADeployment { script: None }, p::MNFT_TOKEN, r::MNFT_NOT_A_DEPLOYMENT, 0, "the m-NFT tag's type script is None, not an m-NFT deployment".into()),
+            (UnreadableReason::DidCkbIdWidth { len: 33 }, p::DID_CKB, r::DID_CKB_ID_WIDTH, 33, "type args are 33 bytes, a did:ckb item id is 20 to 32".into()),
+            (UnreadableReason::BitCellData { len: 1 }, p::BIT_CELL, r::BIT_CELL_DATA, 1, "data (1 bytes) names no .bit account".into()),
+            (UnreadableReason::BitCellIdArgs { len: 31 }, p::BIT_CELL, r::BIT_CELL_ID_ARGS, 31, "type args (31 bytes) are neither empty nor a non-zero 32-byte id".into()),
+            (UnreadableReason::DasRootAccountCell, p::DOTBIT_ACCOUNT, r::DAS_ROOT_ACCOUNT_CELL, 0, "DAS root AccountCell, not an account".into()),
+            (UnreadableReason::DotbitAccountData { len: 12 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_DATA, 12, "unparseable DotBit AccountCell: its data (12 bytes) names no account".into()),
+            (UnreadableReason::DotbitAccountIdWidth { len: 19 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_ID_WIDTH, 19, "account id is 19 bytes, expected 20".into()),
+            (UnreadableReason::DotCellNamespaceWidth { len: 19 }, p::DOTCELL_NAME, r::DOTCELL_NAMESPACE_WIDTH, 19, "type args are 19 bytes, a .cell namespace is 20".into()),
+            (UnreadableReason::DotCellForeignNamespace { args: [0x86; 20], namespace: [0x25; 20] }, p::DOTCELL_NAME, r::DOTCELL_FOREIGN_NAMESPACE, 0, format!("type args 0x{} are not this network's .cell namespace 0x{}", "86".repeat(20), "25".repeat(20))),
+            (UnreadableReason::DotCellName(DotCellNameError::TooShort { len: 10 }), p::DOTCELL_NAME, r::DOTCELL_DATA_TOO_SHORT, 10, "dotcell name data too short: len=10 need>=98".into()),
+            (UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout { version: 4 }), p::DOTCELL_NAME, r::DOTCELL_UNSUPPORTED_LAYOUT, 4, "dotcell layout version 4 unsupported (expected 3)".into()),
+            (UnreadableReason::DotCellName(DotCellNameError::LabelNotUtf8(utf8)), p::DOTCELL_NAME, r::DOTCELL_LABEL_NOT_UTF8, 2, format!("dotcell label is not UTF-8: {utf8}")),
+            (UnreadableReason::DotCellNoOwnWitness, p::DOTCELL_NAME, r::DOTCELL_NO_OWN_WITNESS, 0, "no witness at its output index".into()),
+            (UnreadableReason::DotCellRecords(DotCellRecordsError::Mismatch { cell: [1; 32], payload: [2; 32] }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_MISMATCH, 0, format!("records: dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}", "01".repeat(32), "02".repeat(32))),
+            (UnreadableReason::DotCellRecords(DotCellRecordsError::Unreadable { message: "WitnessArgs too short: 3 bytes".into() }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_UNREADABLE, 0, "records: WitnessArgs too short: 3 bytes".into()),
+        ];
+        assert_eq!(
+            cases.len(),
+            ckbadger_store::unread::REASON_PROTOCOLS.len(),
+            "one case a reason code"
+        );
+        for (reason, protocol, code, detail, text) in cases {
+            let cell = unreadable(reason.clone());
+            assert_eq!(
+                protocol_code(cell.protocol).unwrap(),
+                protocol,
+                "{reason:?}"
+            );
+            assert_eq!(reason.code(), code, "{reason:?}");
+            assert_eq!(reason.detail(), detail, "{reason:?}");
+            assert_eq!(reason.to_string(), text, "{reason:?}");
+            let marker = cell.marker().unwrap();
+            if reason == UnreadableReason::DasRootAccountCell {
+                assert!(cell.infrastructure);
+                assert_eq!(marker, None, "infrastructure has its own kind");
+            } else {
+                assert!(!cell.infrastructure, "{reason:?}");
+                assert_eq!(
+                    marker,
+                    Some(ckbadger_store::UnreadableProtocolMarker {
+                        protocol,
+                        reason: code,
+                        detail,
+                    })
+                );
+            }
+        }
+    }
+
+    /// The freeze rule: the consumed item's type script among the
+    /// unreadable outputs' and no readable output of the same item.
+    #[test]
+    fn an_item_freezes_exactly_when_its_type_script_is_unread_and_no_readable_cell_is_it() {
+        let id = [7u8; 32];
+        let other = [8u8; 32];
+        let item = (ItemStandard::Spore, id.as_slice());
+        let none = std::iter::empty::<ItemKey<'_>>;
+        assert!(freezes(&[1u8, 2], &2, item, none()));
+        assert!(!freezes(&[1u8], &2, item, none()), "another script");
+        assert!(!freezes::<u8>(&[], &2, item, none()), "nothing unread");
+        assert!(
+            !freezes(&[2u8], &2, item, [item].into_iter()),
+            "a readable successor of the same item"
+        );
+        assert!(
+            freezes(
+                &[2u8],
+                &2,
+                item,
+                [
+                    (ItemStandard::Spore, other.as_slice()),
+                    (ItemStandard::Cluster, id.as_slice())
+                ]
+                .into_iter()
+            ),
+            "another item, or another standard's item of the same id"
+        );
+    }
+
+    /// The way-back rule: a frozen item's readable cell carries its consumed
+    /// side exactly when the transaction consumes an unreadable cell under
+    /// the same type script.
+    #[test]
+    fn a_reread_carries_its_consumed_side_exactly_when_an_unreadable_cell_of_its_script_is_spent() {
+        assert!(reads_back_with_consumed_side(&[1u8, 2], &2));
+        assert!(!reads_back_with_consumed_side(&[1u8], &2), "another script");
+        assert!(
+            !reads_back_with_consumed_side::<u8>(&[], &2),
+            "no unreadable cell spent"
+        );
+    }
+
     #[test]
     fn spore_read_names_why_it_cannot_read() {
-        let reason = |args: &[u8], data: &[u8]| read_spore(args, data).unwrap_err().reason;
+        let reason =
+            |args: &[u8], data: &[u8]| read_spore(args, data).unwrap_err().reason.to_string();
         assert_eq!(
             reason(&[1; 31], &[]),
             "type args are 31 bytes, a Spore id is 32"
@@ -810,7 +1230,7 @@ mod tests {
             let err = read_did_ckb(&vec![7; len]).unwrap_err();
             assert_eq!(err.protocol, DID_CKB);
             assert_eq!(
-                err.reason,
+                err.reason.to_string(),
                 format!("type args are {len} bytes, a did:ckb item id is 20 to 32")
             );
         }
@@ -819,11 +1239,17 @@ mod tests {
     #[test]
     fn mnft_reads_check_their_args_before_their_data() {
         assert_eq!(
-            read_mnft_class(&[0; 23], &[0; 10]).unwrap_err().reason,
+            read_mnft_class(&[0; 23], &[0; 10])
+                .unwrap_err()
+                .reason
+                .to_string(),
             "type args are 23 bytes, an m-NFT class id is 24"
         );
         assert_eq!(
-            read_mnft_token(&[0; 27], &[0; 11]).unwrap_err().reason,
+            read_mnft_token(&[0; 27], &[0; 11])
+                .unwrap_err()
+                .reason
+                .to_string(),
             "type args are 27 bytes, an m-NFT token id is at least 28"
         );
         let mut token_id = vec![0x44; 24];
@@ -834,7 +1260,10 @@ mod tests {
         assert_eq!(token.class_id, vec![0x44; 24]);
         assert_eq!(token.token_index, 9);
         assert_eq!(
-            read_mnft_token(&token_id, &[1; 10]).unwrap_err().reason,
+            read_mnft_token(&token_id, &[1; 10])
+                .unwrap_err()
+                .reason
+                .to_string(),
             "data (10 bytes) is not m-NFT token data"
         );
     }
@@ -853,19 +1282,22 @@ mod tests {
         assert_eq!(
             read_dotcell(network, &namespace, &data, None)
                 .unwrap_err()
-                .reason,
+                .reason
+                .to_string(),
             "no witness at its output index"
         );
         assert_eq!(
             read_dotcell(network, &namespace[..19], &data, Some(&witness))
                 .unwrap_err()
-                .reason,
+                .reason
+                .to_string(),
             "type args are 19 bytes, a .cell namespace is 20"
         );
         assert!(
             read_dotcell(network, &namespace, &data[..10], Some(&witness))
                 .unwrap_err()
                 .reason
+                .to_string()
                 .contains("dotcell name data too short")
         );
     }
@@ -925,7 +1357,7 @@ mod tests {
             assert_eq!(cell.protocol, DOTCELL_NAME);
             assert!(!cell.infrastructure);
             assert_eq!(
-                cell.reason,
+                cell.reason.to_string(),
                 format!(
                     "type args 0x{} are not this network's .cell namespace 0x{}",
                     hex::encode(args),
@@ -1003,7 +1435,7 @@ mod tests {
     fn the_log_line_names_the_cell_and_infrastructure_is_debug() {
         let cell = UnreadableProtocolCell {
             protocol: SPORE,
-            reason: "data (3 bytes) is not a SporeData table".to_string(),
+            reason: UnreadableReason::SporeData { len: 3 },
             infrastructure: false,
         };
         let ((), logs) = capture_warnings(|| {

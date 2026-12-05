@@ -872,6 +872,7 @@ mod tests {
 
         // Two dob/0 spores so list_undecoded has candidates.
         let mk = |content: &str| ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(vec![0x11; 32]),
             token_id: None,
@@ -1097,6 +1098,7 @@ mod tests {
         let spore_other = [0xC3u8; 32];
 
         let make_entry = |created_at_block: i64| ObjectEntry {
+            unread: None,
             standard: crate::types::ObjectStandard::Spore,
             collection_id: Some(cluster_id.to_vec()),
             token_id: None,

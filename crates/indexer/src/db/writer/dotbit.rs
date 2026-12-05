@@ -815,6 +815,7 @@ impl BatchWriter {
                 .transpose()?,
         );
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(account.owner_lock_hash.clone()),
             name: witnessed.name,
@@ -947,18 +948,113 @@ impl BatchWriter {
         Ok(action)
     }
 
-    /// Record an AccountCell-typed output that names no indexable account, so
-    /// its later consumption is classified as "never an account" instead of
-    /// failing as a lost `CF_DOTBIT_OUTPOINT` row. Domain store
-    /// (`stats_mnft`), in the writing block's scope like the account outpoint
-    /// rows (the block journal records its creation).
-    pub(crate) fn insert_unindexed_protocol_outpoint(
+    /// Record an output under an item protocol's type script that the
+    /// protocol's one read could not read, so its later consumption is
+    /// classified as "never an item" instead of failing as a lost item row:
+    /// the unreadable-protocol marker (protocol ‖ reason ‖ detail), or the
+    /// infrastructure kind for the protocol's own infrastructure (the DAS
+    /// root AccountCell), as [`UnreadableProtocolCell::marker`] says, the one
+    /// rule the bulk sync writes by too. Domain store (`object_outpoints`),
+    /// in the writing block's scope like the item out-point rows (the block
+    /// journal records its creation).
+    ///
+    /// [`UnreadableProtocolCell::marker`]: crate::parser::protocol_cell::UnreadableProtocolCell::marker
+    pub(crate) fn insert_unread_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
+        cell: &crate::parser::protocol_cell::UnreadableProtocolCell,
         batch: &mut StoreBatch,
     ) -> Result<()> {
-        batch.put_unindexed_protocol_outpoint(tx_hash, output_index);
+        match cell.marker()? {
+            Some(marker) => batch.put_unreadable_protocol_outpoint(tx_hash, output_index, &marker),
+            None => batch.put_protocol_infrastructure_outpoint(tx_hash, output_index),
+        }
+        Ok(())
+    }
+
+    /// The row of a `.bit` account when it is frozen (store layout 15: it
+    /// carries the unread mark), else `None`.
+    pub(crate) fn frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        state: &mut DotbitBatchState,
+    ) -> Result<Option<IdentityEntry>> {
+        Ok(state
+            .get_account(self.store.as_ref(), account_id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen `.bit` account read again (store layout
+    /// 15, the way back): the ordinary consume of its row, its holder the
+    /// row's (the frozen holder, never the unreadable cell's lock), the `.bit`
+    /// collection's unread count back. Nothing when the row is not frozen.
+    /// Without the consumed side (`protocol_cell::reads_back_with_consumed_side`)
+    /// the record that this transaction consumed the account (its insert's
+    /// action starts from the consumed state) is taken back. The item
+    /// dailies' debit is `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_dotbit_account(account_id, state)? else {
+            return Ok(());
+        };
+        let holder: [u8; 32] = entry
+            .owner_lock_hash
+            .as_deref()
+            .and_then(|owner| owner.try_into().ok())
+            .ok_or_else(|| {
+                anyhow!(
+                    "a frozen .bit account's row has no 32-byte holder: 0x{}",
+                    hex::encode(account_id)
+                )
+            })?;
+        self.consume_dotbit_account_with_state(
+            account_id,
+            &holder,
+            block_number,
+            tx_hash,
+            batch,
+            state,
+        )?;
+        if !with_consumed_side {
+            state
+                .consumed_for_actions
+                .remove(&(account_id.to_vec(), tx_hash.to_vec()));
+        }
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_dec(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
+    /// Freeze a `.bit` account (the freeze rule): its row gets the unread
+    /// mark and the `.bit` collection aggregate counts it unread; nothing
+    /// else changes.
+    pub(crate) fn freeze_dotbit_account(
+        &self,
+        account_id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let mut entry = state
+            .get_account(self.store.as_ref(), account_id)?
+            .ok_or_else(|| missing_identity_at_consume(IdentityStandard::DotBit, account_id))?;
+        entry.unread = Some(mark);
+        batch.put_identity(account_id, &entry);
+        state.put_account(account_id, entry);
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_inc(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
         Ok(())
     }
 
@@ -1103,6 +1199,7 @@ mod tests {
         status: Option<u8>,
     ) -> IdentityEntry {
         IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: name.map(str::to_string),
@@ -1511,6 +1608,7 @@ mod tests {
     #[test]
     fn identity_action_rejects_invalid_prior_owner_width() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![1; 31]),
             name: None,
@@ -1535,6 +1633,7 @@ mod tests {
     #[test]
     fn identity_action_snapshot_preserves_input_and_live_selection() {
         let mut entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("alice.bit".into()),
@@ -1599,6 +1698,7 @@ mod tests {
     #[test]
     fn item_actions_use_owner_and_expiry_not_the_transaction_neighbour_action() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("valar.bit".into()),
@@ -2582,6 +2682,17 @@ mod tests {
     /// The unindexed-AccountCell marker is journaled in its block: a rollback
     /// past its block removes it, and a marker written at or below the fork
     /// point survives.
+    /// The read's verdict on a `.cell` name of layout 4.
+    fn layout_4() -> crate::parser::protocol_cell::UnreadableProtocolCell {
+        crate::parser::protocol_cell::UnreadableProtocolCell {
+            protocol: crate::parser::protocol_cell::DOTCELL_NAME,
+            reason: crate::parser::protocol_cell::UnreadableReason::DotCellName(
+                crate::parser::dotcell::DotCellNameError::UnsupportedLayout { version: 4 },
+            ),
+            infrastructure: false,
+        }
+    }
+
     #[test]
     fn test_dotbit_unindexed_marker_is_undone_by_rollback_and_survivor_stays() {
         let (domain, append) = test_split_stores();
@@ -2594,13 +2705,13 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&survivor_tx, 0, batch)
+                .insert_unread_protocol_outpoint(&survivor_tx, 0, &layout_4(), batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&rolled_back_tx, 1, batch)
+                .insert_unread_protocol_outpoint(&rolled_back_tx, 1, &layout_4(), batch)
                 .unwrap();
         })
         .unwrap();

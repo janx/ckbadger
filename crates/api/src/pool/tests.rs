@@ -1347,6 +1347,8 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
     // no data bytes and carries the UDT amount as a stored field. ---
     let output = &resolved.outputs[0];
     let live_view = TxView {
+        unread_item_type_scripts: Vec::new(),
+        rereads: Vec::new(),
         tx_hash: &resolved.tx_hash,
         block_hash: &zero_block_hash,
         tx_index: 0,
@@ -2059,6 +2061,8 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
     let name_out = &resolved.outputs[0];
     let change_out = &resolved.outputs[1];
     let live_view = TxView {
+        unread_item_type_scripts: Vec::new(),
+        rereads: Vec::new(),
         tx_hash: &resolved.tx_hash,
         block_hash: &zero_block_hash,
         tx_index: 0,

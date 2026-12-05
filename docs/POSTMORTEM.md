@@ -3210,6 +3210,68 @@ has to be structural — asserting decoders called from `routes/` — not from m
 
 ---
 
+### PROTO-014: An item whose successor the read cannot read was recorded as gone
+
+**Date**: 2026-12-05
+
+**Symptom**: Testnet block 23,206,788, tx `0x13a8b53a…e671`: an `edit_records` rewrote the `.cell`
+name `up1127consent` from data layout 3 into layout 4, which the read does not know. Both sync
+paths recorded the name as recycled: a `dotcell:recycle` action, the identity row not live, its
+owner index row deleted, the collection's live count and the owner's count each one lower, `-1`
+for the owner in the transaction's activity row, a Recycle in the `.cell` collection feed and the
+name's day debited. The chain said none of that: the name was still held, by the same owner, in a
+cell the indexer could not read. Every later change of it was invisible.
+
+**Root cause**: Re-sync round C made a cell its protocol's read refuses an ordinary cell (right:
+a shape the chain can carry never stops a sync), but stopped one step short. The spend side kept
+treating "the consumed item has no readable successor" as "the item is gone", so an unreadable
+successor was written as a burn or recycle at every decision point: the collection rows
+(`object_activity_acc`, `IdentityTxItems`), the item rows (each `consume_*`), the activity
+builder's `-1`, the item dailies, and the `.cell` classifier (`(Some(previous), None)` was always
+`Recycle`). An audit found the same pattern for every item protocol but did:ckb, whose read looks
+at the type args alone.
+
+**Fix** (store layout 15): a consumed item whose cell's type script is the type script of an
+output the read refused in the same transaction, and that has no readable output of the same item
+there, is FROZEN, not consumed (`protocol_cell::freezes`, the one rule both sync paths and the
+classifier ask): its row keeps its last readable state and gets an unread mark (the freezing
+transaction's block and position, and the frozen cell's capacity and occupied capacity), its
+collection aggregate counts it in `unread_count`, and nothing else about it moves (no Burn or
+Recycle, no `-1`, no daily debit, no owner index or count change). The cell itself is an ordinary
+consumed cell. The `.cell` classifier records the name as `dotcell:unread` (collection action
+Update), a word the contract does not use and not a chain event of the protocol. The
+unreadable-protocol marker now carries the protocol and the reason (protocol code, reason code,
+detail; the `.cell` layout byte for this case) and the DAS root AccountCell has its own kind, so
+the unreadable cells are listed by one prefix walk.
+
+The way back is part of the same fix. A transaction that creates a readable cell of a frozen item
+reads it again as a LATE CONSUME: the ordinary consume of the frozen state, from the item's row and
+its mark alone (the dailies debited by the frozen cell's capacities, never the unreadable cell's),
+then the ordinary insert, the mark cleared and `unread_count` back. When the transaction consumes
+a cell the read refused under the item's type script
+(`protocol_cell::reads_back_with_consumed_side`), the frozen state is also its consumed side in
+the activity, the feeds and the item's action: what the same two cells would have made had the
+unreadable one been readable and unchanged, an update or a transfer, never a Mint or Register.
+Without one, the activity records what the transaction's own cells show. Testnet's `.cell` names
+carry a high bit on their first byte after an owner's edit and lose it at the next renew or relink
+(observed 2026-12-05), so a read that knows one form and not the other sees a name go unreadable
+and come back within hours:
+without the way back, its next readable cell was inserted over the still-live frozen row, the
+dailies never debited and `unread_count` never brought back.
+
+**Why the tests missed it**: Round C's tests put an unreadable cell BESIDE a readable item (the
+item's rows had to be those of the item alone), never AFTER one under the same type script, and
+every real `.cell` fixture was layout 3. The new tests drive the real transaction through both
+paths (`sync::unread_tests`) and, for each item protocol, an item followed by an unreadable
+successor on the three ways (`rollback_property`
+`an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone`); for the way back, the
+real next transaction of the name with its output read again (`sync::unread_tests`
+`the_real_way_back_of_up1127consent_is_an_edit_not_a_register`) and, for each item protocol,
+the re-read compared with the same cells as if the unreadable one were readable
+(`a_reread_item_is_an_update_not_a_mint`), with its rollback, a re-read beside a freeze, two
+re-reads, a re-freeze, a re-read with no unreadable input and the frozen holder taken from the
+row.
+
 ## Category: Tx-Pool Mirror
 
 ### POOL-001: `data2` mapped to 3, and a unit test enshrined it

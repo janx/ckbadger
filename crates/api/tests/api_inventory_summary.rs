@@ -26,6 +26,7 @@ async fn inventory_summary_and_pending_filter_use_full_collection_scope() {
             batch.put_spore(
                 &key,
                 &ObjectEntry {
+                    unread: None,
                     standard: ObjectStandard::Spore,
                     collection_id: Some(vec![id; 32]),
                     token_id: None,
@@ -236,6 +237,7 @@ async fn standalone_dob_uses_writer_sentinel_and_is_in_inventory_scope() {
     batch.put_spore(
         &[0x19; 32],
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(SOLE_SPORES_SENTINEL_COLLECTION.to_vec()),
             token_id: None,
@@ -324,6 +326,7 @@ async fn inventory_rejects_pending_items_outside_unknown_aggregate() {
     batch.put_spore(
         &[0x94; 32],
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(vec![0x93; 32]),
             token_id: None,
@@ -375,6 +378,7 @@ async fn inventory_projection_counts_all_rows_in_a_bounded_large_fixture() {
         batch.put_spore(
             &key,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(collection.to_vec()),
                 token_id: None,

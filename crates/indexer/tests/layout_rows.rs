@@ -87,8 +87,10 @@ fn picks() -> Vec<(&'static str, Pick)> {
 /// `identity_collection_activities` row picked (the `.bit Cell`
 /// collection's, `[Burn]`: an item consumed and not created again) holds an
 /// action layout 14 gives the same row, and no daily row is among the
-/// picks.
-const EXPECTED_STORE_LAYOUT: u32 = 14;
+/// picks. Layout 15 (lane "protocol drift", T) adds the unread mark to the
+/// item rows and the unread count to the collection aggregates and gives
+/// the unreadable-protocol marker its value: re-pinned on purpose from 14.
+const EXPECTED_STORE_LAYOUT: u32 = 15;
 
 /// `(cf, key hex, value hex)` of every pick, as the store holds them now.
 const EXPECTED: &[(&str, &str, &str)] = &[

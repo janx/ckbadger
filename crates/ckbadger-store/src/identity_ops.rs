@@ -409,6 +409,7 @@ mod tests {
         let (_dir, store) = test_store();
         let id = [0x01u8; 20];
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: Some("example.bit".to_string()),
@@ -440,6 +441,7 @@ mod tests {
     fn test_get_identities_reads_in_order_with_one_multi_get() {
         let (_dir, store) = test_store();
         let make = |name: &str| IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: Some(name.to_string()),
@@ -487,6 +489,7 @@ mod tests {
         // 2, R4: the read refuses a row whose extra is another standard's; the
         // did:ckb entry here carried `.bit`'s).
         let make_entry = |name: &str, standard: IdentityStandard| IdentityEntry {
+            unread: None,
             standard,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: Some(name.to_string()),
@@ -517,6 +520,7 @@ mod tests {
 
     fn dotbit_entry(name: &str) -> IdentityEntry {
         IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: Some(name.to_string()),
@@ -747,6 +751,7 @@ mod tests {
         let (_dir, store) = test_store();
 
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: None,
             name: None,
@@ -793,6 +798,7 @@ mod tests {
         let collection_id = *b"dotbit_collection_______________";
 
         let agg = IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 100,
