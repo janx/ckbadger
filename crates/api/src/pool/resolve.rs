@@ -43,7 +43,7 @@ use ckb_store_reader::RpcTransactionView;
 use ckbadger_indexer::db::{InputCellView, OutputCellView, TxView};
 use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
 use ckbadger_indexer::parser::protocol_cell::{
-    read_classified_cell, CellProtocolFacts, ProtocolCellBytes,
+    read_classified_cell, CellProtocolFacts, ProtocolCellBytes, ProtocolCellRead,
 };
 use ckbadger_indexer::parser::udt::UdtParser;
 use ckbadger_store::types::DotCellNameData;
@@ -128,6 +128,12 @@ pub struct ResolvedCell {
     /// one is listed; one that spends one is refused
     /// ([`resolve_previous_outputs`]).
     pub dao_phase: Option<DaoPhase>,
+    /// Whether the cell is under an item protocol's type script and the one
+    /// read refused it (protocol infrastructure excluded): what the sync
+    /// paths record with the unreadable-protocol marker. The mirror passes
+    /// the outputs that are as the freeze rule's set, as both sync paths do
+    /// (`TxView::unread_item_type_scripts`; lane "protocol drift", U).
+    pub unread_item_protocol: bool,
 }
 
 impl ResolvedCell {
@@ -170,7 +176,7 @@ impl ResolvedCell {
                 // The one read: a cell under an item protocol's type script
                 // it cannot read is an ordinary cell here as on both sync
                 // paths, never an error.
-                let protocol_item = read_classified_cell(
+                let read = read_classified_cell(
                     ProtocolCellBytes {
                         type_code_hash: &code_hash,
                         type_hash_type: hash_type,
@@ -180,19 +186,21 @@ impl ResolvedCell {
                     },
                     network,
                     own_witness,
-                )
-                .into_item();
+                );
+                let unread =
+                    matches!(&read, ProtocolCellRead::Unreadable(cell) if !cell.infrastructure);
                 (
                     Some(code_hash),
                     Some(hash_type),
                     Some(args),
                     Some(script_hash),
                     udt_amount,
-                    protocol_item,
+                    (read.into_item(), unread),
                 )
             }
-            None => (None, None, None, None, None, None),
+            None => (None, None, None, None, None, (None, false)),
         };
+        let (protocol_item, unread_item_protocol) = protocol_item;
         let dotcell = match &protocol_item {
             Some(CellProtocolFacts::DotCell(facts)) => Some(facts.name.clone()),
             _ => None,
@@ -223,6 +231,7 @@ impl ResolvedCell {
             dotcell,
             dao_compensation: None,
             dao_phase,
+            unread_item_protocol,
         })
     }
 
@@ -367,8 +376,19 @@ impl ResolvedPoolTx {
             })
             .collect();
 
+        // The outputs the read refused, as both sync paths pass them: the set
+        // the freeze rule reads (`protocol_cell::freezes`).
+        let unread_item_type_scripts = self
+            .outputs
+            .iter()
+            .filter(|cell| cell.unread_item_protocol)
+            .filter_map(|cell| cell.type_script_hash.as_deref())
+            .collect();
         Some(TxView {
-            unread_item_type_scripts: Vec::new(),
+            unread_item_type_scripts,
+            // A frozen item a pending transaction reads back is not passed
+            // yet (lane "protocol drift", U: STOP, see its hand-back): the
+            // view's type is not exported by the indexer.
             rereads: Vec::new(),
             tx_hash: &self.tx_hash,
             block_hash: zero_block_hash,

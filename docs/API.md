@@ -774,6 +774,17 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
   - `address: string` — always the owner's address: every lock has one, whatever the length of
     its args (RFC 0021 sets no length limit).
+  - `unreadable` — set when the cell is under an item protocol's type script and the protocol's
+    one read refused it (its `display` is then `null`: an ordinary cell): `protocolCode`,
+    `protocol`, `reasonCode`, `detail`, `reason` (the words of the stored codes,
+    `ckbadger_store::unread::reason_words`) and `infrastructure` (the DAS root AccountCell), from
+    the read the route runs and held to the store's record of it (a disagreement is a 500 naming
+    the cell); `null` otherwise. An address's cell rows (`/addresses/{addr}/cells`) answer the
+    same. An item whose successor is such a cell is frozen at its last readable state: its
+    answers carry `unread` (`blockNumber`, `txIndex`; on an item's detail also `txHash` and
+    `cells`, that transaction's outputs the read refused with their reasons), its collection's
+    detail `unreadCount`, and its feed reads that transaction as `unread`, never a burn or a
+    recycle (protocol drift round, lane U).
   - `typeCellType: string` — always present: the cell's class by its type script
     (`transaction_structure::cell_type`),
     `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
@@ -1938,8 +1949,22 @@ null`).
   the registry was written: this explorer's reading of the protocol's cells was written against
   the registered binaries and has not been checked against it (`ckbadger verify` F11
   `protocol_binaries_registered`). Read only, from existing rows; the request's read view is
-  pinned as every store route's. The answer is per protocol so that what is added of each later
-  joins the same object.
+  pinned as every store route's.
+
+  Each protocol also answers (protocol drift round, lane U) `unreadableCells`, the cells under its
+  type scripts its read refused, from the unreadable-protocol markers (`object_outpoints` kind
+  0x05; the DAS root AccountCell is infrastructure, not one): `total` (ever), `live` (no
+  `consumed_cells` row), `first` and `last` by position (`blockNumber`, `txIndex`, `txHash`,
+  `outputIndex` and the reason), `byReason` (one entry per reason code and detail: the reason by
+  `protocolCode`, `protocol`, `reasonCode`, `detail` and its words `reason`
+  (`ckbadger_store::unread::reason_words`), `total`, `live`, `firstLive`); and `unreadItems`, its
+  items at their last readable state (a transaction made their cell one the read refuses: the
+  unread mark), the sum of the collection aggregates' `unread_count` that count its items (Spores:
+  every cluster aggregate, the clusterless Spores' included; m-NFT tokens: every class aggregate;
+  each identity standard its own), `null` for Cluster, m-NFT issuer and m-NFT class, which no
+  aggregate counts. The markers are walked in pages of 1,000 (one position read and one spend read
+  a page); the cost is linear in the markers (`ckbadger verify` F12 `protocol_cells_readable`,
+  `ckbadger status` and the TUI read this answer).
 
 ---
 

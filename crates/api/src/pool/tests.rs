@@ -2195,6 +2195,88 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
     assert!(!to.item_deltas[0].negative);
 }
 
+/// Lane "protocol drift", U, step 3: a pending transaction that consumes a
+/// readable `.cell` name and rewrites it into a data layout the read refuses
+/// (the testnet case of 2026-11-29, layout byte 4) reads in the pool as it
+/// will once committed: the name is not read since (`dotcell:unread`), never
+/// recycled. The mirror passes the outputs the read refused as the freeze
+/// rule's set, as both sync paths do (before: none, and the classifier read
+/// a consumed name with no readable successor as `recycle`).
+#[tokio::test]
+async fn a_pending_rewrite_into_a_layout_the_read_refuses_is_unread_not_recycle() {
+    use ckbadger_indexer::db::build_tx_actions_with_production_detectors;
+    let records_witness = dotcell_records_witness(&[0, 0]);
+    let name_cell = ResolvedCell::new(
+        24_000_000_000,
+        hex::decode(DOTCELL_ACCOUNT_LOCK_CODE_HASH.trim_start_matches("0x")).unwrap(),
+        1,
+        Vec::new(),
+        Some((
+            hex::decode(DOTCELL_ACCOUNT_CODE_HASH.trim_start_matches("0x")).unwrap(),
+            1,
+            hex::decode(DOTCELL_NAMESPACE_ARGS.trim_start_matches("0x")).unwrap(),
+        )),
+        hex::decode(DOTCELL_ABUSE_BEFORE.trim_start_matches("0x")).unwrap(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        Some(&hex::decode(records_witness.trim_start_matches("0x")).unwrap()),
+    )
+    .unwrap();
+    assert!(name_cell.protocol_item.is_some() && !name_cell.unread_item_protocol);
+    let funding_cell = ResolvedCell::new(
+        8_774_800_000_000,
+        hex::decode(SECP_LOCK_CODE_HASH.trim_start_matches("0x")).unwrap(),
+        1,
+        vec![0xAA; 20],
+        None,
+        Vec::new(),
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+        None,
+    )
+    .unwrap();
+    // The same name, its layout byte 4: a layout the read does not know.
+    let layout_4 = format!("0x04{}", &DOTCELL_ABUSE_BEFORE[4..]);
+    let tx = TxBuilder::new(0x02)
+        .input(&hex32(0xF0), 0)
+        .input(&hex32(0xF1), 0)
+        .dotcell_output(24_000_000_000, &layout_4)
+        .output(8_774_700_000_000, 0xAA)
+        .witnesses(vec![records_witness, "0x".to_string()])
+        .build();
+    let mut previous_outputs = std::collections::HashMap::new();
+    previous_outputs.insert(([0xF0; 32], 0u32), name_cell);
+    previous_outputs.insert(([0xF1; 32], 0u32), funding_cell);
+    let resolved = resolve_pool_tx(
+        &tx,
+        &previous_outputs,
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
+    assert!(
+        resolved.outputs[0].unread_item_protocol && resolved.outputs[0].protocol_item.is_none(),
+        "the layout-4 output is one the read refuses"
+    );
+    let view = resolved
+        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .expect("all inputs resolved");
+    let passed = view.unread_item_type_scripts.clone();
+    let actions = build_tx_actions_with_production_detectors(
+        &[view],
+        ckbadger_indexer::parser::registry::Network::Mainnet,
+    )
+    .unwrap();
+    let dotcell: Vec<&str> = actions[0]
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dotcell")
+        .map(|action| action.action.as_str())
+        .collect();
+    assert_eq!(dotcell, vec!["unread"], "{:?}", actions[0].protocol_actions);
+    assert_eq!(
+        passed,
+        vec![resolved.outputs[0].type_script_hash.as_deref().unwrap()]
+    );
+}
+
 /// A pool transaction that completes a Nervos DAO withdrawal is interpreted
 /// with the EXACT compensation, priced the way live sync prices it: the request
 /// cell's capacity and own occupied capacity, `AR_deposit` from the block its
