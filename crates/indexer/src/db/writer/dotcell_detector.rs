@@ -79,6 +79,20 @@ pub(crate) enum DotCellTransitionKind {
         from: u64,
         to: u64,
     },
+    /// The name's expiry went down while its owner stayed: a change no
+    /// action this classifier models makes (`renew` extends an expiry). A
+    /// rule of the Cells contracts' builds read here, not an invariant of
+    /// ours: their account type is referenced by a Type ID whose binary has
+    /// been replaced (testnet: three binaries in 28 hours, 2026-11), so the
+    /// next one may write it (lane "protocol drift", S). Recorded as its own
+    /// [`DOTCELL_EXPIRY_DECREASE_ACTION`] with the two expiries, so that the
+    /// name's history says exactly what changed and claims no more: it names
+    /// no contract action, moves no identity, and its change is an Update, as
+    /// an unattributed ring relink's.
+    ExpiryDecrease {
+        from: u64,
+        to: u64,
+    },
     EditRecords,
     EditManager {
         from20: [u8; 20],
@@ -120,6 +134,10 @@ pub(crate) enum DotCellTransitionKind {
 /// `recycle`, ...), and it is not a chain event of the protocol: it says what
 /// this index could not read.
 pub const DOTCELL_UNREAD_ACTION: &str = "unread";
+
+/// The `dotcell` action recorded for a [`DotCellTransitionKind::ExpiryDecrease`]:
+/// what changed (the expiry went down), not an action of the contract.
+pub const DOTCELL_EXPIRY_DECREASE_ACTION: &str = "expiry_decrease";
 
 /// The `dotcell` action recorded for an [`DotCellTransitionKind::UnattributedRingLink`].
 /// It names the relinked neighbour in `metadata.id`, but it is not that name's
@@ -501,15 +519,6 @@ pub(crate) fn classify_dotcell_transitions(
                     changes.push("manager");
                 }
                 if previous.expired_at != name.expired_at {
-                    if name.expired_at < previous.expired_at {
-                        bail!(
-                            "dotcell expiry decreased for 0x{} in tx 0x{}: {} -> {}",
-                            hex::encode(id),
-                            hex::encode(tx.tx_hash),
-                            previous.expired_at,
-                            name.expired_at
-                        );
-                    }
                     changes.push("expiry");
                 }
                 if previous.records_hash != name.records_hash {
@@ -523,8 +532,13 @@ pub(crate) fn classify_dotcell_transitions(
                     vec![DotCellTransitionKind::RingLink]
                 } else if previous.owner_hash20 != name.owner_hash20 {
                     owner_change_kinds(previous, name, &sales, tx.timestamp)?
-                } else if previous.expired_at != name.expired_at {
+                } else if name.expired_at > previous.expired_at {
                     vec![DotCellTransitionKind::Renew {
+                        from: previous.expired_at,
+                        to: name.expired_at,
+                    }]
+                } else if name.expired_at < previous.expired_at {
+                    vec![DotCellTransitionKind::ExpiryDecrease {
                         from: previous.expired_at,
                         to: name.expired_at,
                     }]
@@ -666,6 +680,7 @@ pub(crate) fn action_name(kind: &DotCellTransitionKind) -> Option<&'static str> 
         Transfer { .. } => "transfer",
         Takeover { .. } => "takeover",
         Renew { .. } => "renew",
+        ExpiryDecrease { .. } => DOTCELL_EXPIRY_DECREASE_ACTION,
         EditRecords => "edit_records",
         EditManager { .. } => "edit_manager",
         Recycle { .. } => "recycle",
@@ -696,7 +711,8 @@ pub fn dotcell_asset_action(action: &str) -> Result<AssetAction> {
         | "edit_records"
         | "edit_manager"
         | "touch"
-        | DOTCELL_UNREAD_ACTION => AssetAction::Update,
+        | DOTCELL_UNREAD_ACTION
+        | DOTCELL_EXPIRY_DECREASE_ACTION => AssetAction::Update,
         "recycle" => AssetAction::Recycle,
         other => bail!("unknown dotcell action {other:?}: no collection AssetAction maps to it"),
     })
@@ -771,7 +787,7 @@ pub(crate) fn protocol_actions_for(transitions: &[DotCellTransition]) -> Vec<Pro
                     fields.insert("from".into(), hex0x(from20).into());
                     fields.insert("to".into(), hex0x(to20).into());
                 }
-                Renew { from, to } => {
+                Renew { from, to } | ExpiryDecrease { from, to } => {
                     fields.insert("expiryFrom".into(), (*from).into());
                     fields.insert("expiryTo".into(), (*to).into());
                 }
@@ -854,6 +870,7 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
             | RingLink
             | UnattributedRingLink
             | Renew { .. }
+            | ExpiryDecrease { .. }
             | EditRecords
             | EditManager { .. }
             | Touch
@@ -2383,8 +2400,11 @@ mod tests {
         assert!(ring_links >= 2, "the fixtures exercise real relinks");
     }
 
+    /// Re-pinned (lane "protocol drift", S; was `expiry_decrease_is_an_error`):
+    /// an expiry that goes down is a rule of the Cells builds read, whose
+    /// account type its Type ID replaces, so it is recorded as what changed.
     #[test]
-    fn expiry_decrease_is_an_error() {
+    fn an_expiry_that_goes_down_is_recorded_as_what_changed() {
         let network = crate::parser::registry::Network::Mainnet;
         let owner = [0x44u8; 20];
         let owned = synthetic_tx(
@@ -2397,8 +2417,26 @@ mod tests {
                 false,
             )],
         );
-        let err = classify_dotcell_transitions(network, &owned.view()).unwrap_err();
-        assert!(err.to_string().contains("expiry decreased"), "{err}");
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
+        assert_eq!(ts.len(), 1, "{ts:?}");
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::ExpiryDecrease {
+                from: 1_800_000_000,
+                to: 1_700_000_000
+            }
+        );
+        assert_eq!(ts[0].changes, vec!["expiry"]);
+        let actions = protocol_actions_for(&ts);
+        assert_eq!(actions[0].action, DOTCELL_EXPIRY_DECREASE_ACTION);
+        assert!(
+            named_participants_for(&ts).is_empty(),
+            "nobody gains or loses it"
+        );
+        assert_eq!(
+            dotcell_asset_action(DOTCELL_EXPIRY_DECREASE_ACTION).unwrap(),
+            AssetAction::Update
+        );
     }
 
     #[test]
@@ -2905,6 +2943,7 @@ mod tests {
             ("edit_records", Some(AssetAction::Update)),
             ("edit_manager", Some(AssetAction::Update)),
             ("touch", Some(AssetAction::Update)),
+            ("expiry_decrease", Some(AssetAction::Update)),
             ("recycle", Some(AssetAction::Recycle)),
         ] {
             assert_eq!(dotcell_asset_action(action).ok(), expected, "{action}");
