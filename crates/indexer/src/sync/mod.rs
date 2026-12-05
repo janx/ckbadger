@@ -23,6 +23,8 @@ mod sync_mode;
 pub(crate) mod token_helpers;
 pub mod types;
 pub(crate) mod undo;
+#[cfg(test)]
+mod unread_tests;
 
 #[cfg(test)]
 pub(crate) use batch::live_protocol_outputs;

@@ -14890,3 +14890,460 @@ async fn a_genesis_withdrawing_cell_is_refused_alike_by_both_sync_paths() {
         "{live_error:#}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// An item whose successor the read cannot read is not gone (store layout 15,
+// lane "protocol drift", T)
+// ---------------------------------------------------------------------------
+
+/// The item protocols whose read can refuse the cell that succeeds an item
+/// under the same type script. did:ckb is not one: its read looks at the
+/// type args alone (`DidCkbParser::is_item_id`), so a did:ckb-typed cell it
+/// refuses is under other args, another type script, than any item's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnreadItem {
+    Spore,
+    Cluster,
+    MnftIssuer,
+    MnftClass,
+    MnftToken,
+    BitCell,
+    DotbitAccount,
+    DotCell,
+}
+
+const UNREAD_ITEMS: [UnreadItem; 8] = [
+    UnreadItem::Spore,
+    UnreadItem::Cluster,
+    UnreadItem::MnftIssuer,
+    UnreadItem::MnftClass,
+    UnreadItem::MnftToken,
+    UnreadItem::BitCell,
+    UnreadItem::DotbitAccount,
+    UnreadItem::DotCell,
+];
+
+/// The cells of one item protocol's case: the cells the first transaction
+/// creates (the item last, at index `item_index`, any it needs before it),
+/// the item's id, a cell under the item's own type script that its
+/// protocol's read refuses, and the witnesses the creation needs.
+struct UnreadShape {
+    created: Vec<(CellOutput, String)>,
+    item_index: u32,
+    id: Vec<u8>,
+    unreadable: (CellOutput, String),
+    creation_witnesses: Vec<String>,
+    successor_witnesses: Vec<String>,
+}
+
+fn unread_issuer_type() -> Script {
+    create_mnft_issuer_type_script(&format!("0x{}", hex::encode([0x14u8; 32])))
+}
+
+fn unread_class_id() -> Vec<u8> {
+    let mut class_id = [0x15u8; 20].to_vec();
+    class_id.extend_from_slice(&0u32.to_le_bytes());
+    class_id
+}
+
+/// The `.cell` name `unread` under mainnet's namespace, in layout 3, and the
+/// same cell with its layout byte 4 (a layout the read does not know).
+fn unread_dotcell(layout: u8) -> (CellOutput, String) {
+    let (output, data_hex) =
+        dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 1_000, "unread", [0x61; 20]);
+    let mut bytes = hex::decode(data_hex.trim_start_matches("0x")).unwrap();
+    bytes[0] = layout;
+    (output, data(&bytes))
+}
+
+fn unread_shape(item: UnreadItem) -> UnreadShape {
+    let owner = 0x61u8;
+    let no_witness = || vec!["0x".to_string(); 2];
+    match item {
+        UnreadItem::Spore => {
+            let id = [0x12u8; 32];
+            let type_ = create_spore_type_script(&id);
+            UnreadShape {
+                created: vec![typed(
+                    1_000,
+                    owner,
+                    type_.clone(),
+                    &create_spore_data("text/plain", b"unread", None),
+                )],
+                item_index: 0,
+                id: id.to_vec(),
+                unreadable: typed(1_000, owner, type_, b"junk"),
+                creation_witnesses: no_witness(),
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::Cluster => {
+            let id = [0x11u8; 32];
+            let type_ = create_cluster_type_script(&id);
+            UnreadShape {
+                created: vec![typed(
+                    1_000,
+                    owner,
+                    type_.clone(),
+                    &create_cluster_data("Unread", "{}"),
+                )],
+                item_index: 0,
+                id: id.to_vec(),
+                unreadable: typed(1_000, owner, type_, b"junk"),
+                creation_witnesses: no_witness(),
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::MnftIssuer => {
+            let type_ = unread_issuer_type();
+            let hash = ckbadger_indexer::parser::ScriptParser::compute_script_hash(&type_);
+            UnreadShape {
+                created: vec![typed(
+                    500,
+                    owner,
+                    type_.clone(),
+                    &create_mnft_issuer_data(1, 0, None),
+                )],
+                item_index: 0,
+                id: hash[..20].to_vec(),
+                unreadable: typed(500, owner, type_, &[0u8; 8]),
+                creation_witnesses: no_witness(),
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::MnftClass => {
+            let type_ = create_mnft_class_type_script(&[0x15; 20], 0);
+            UnreadShape {
+                created: vec![typed(
+                    500,
+                    owner,
+                    type_.clone(),
+                    &create_mnft_class_data(100, 1, 0, "Class", "unread"),
+                )],
+                item_index: 0,
+                id: unread_class_id(),
+                unreadable: typed(500, owner, type_, &[0u8; 9]),
+                creation_witnesses: no_witness(),
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::MnftToken => {
+            let token_type = create_mnft_token_type_script(&unread_class_id(), 0);
+            let mut token_id = unread_class_id();
+            token_id.extend_from_slice(&0u32.to_le_bytes());
+            UnreadShape {
+                created: vec![
+                    typed(
+                        500,
+                        owner,
+                        create_mnft_class_type_script(&[0x15; 20], 0),
+                        &create_mnft_class_data(100, 1, 0, "Class", "unread"),
+                    ),
+                    typed(
+                        500,
+                        owner,
+                        token_type.clone(),
+                        &create_mnft_token_data(&[0u8; 8], 0, 0),
+                    ),
+                ],
+                item_index: 1,
+                id: token_id,
+                unreadable: typed(500, owner, token_type, &[0u8; 10]),
+                creation_witnesses: vec!["0x".to_string(); 3],
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::BitCell => {
+            let type_ = create_bit_cell_type_script();
+            let data_bytes = hex::decode(BIT_CELL_DATA.trim_start_matches("0x")).unwrap();
+            let id = ckbadger_indexer::parser::protocol_cell::read_bit_cell(&[], &data_bytes)
+                .unwrap()
+                .identity_id;
+            UnreadShape {
+                created: vec![(
+                    output(1_000, lock(owner), Some(type_.clone())),
+                    BIT_CELL_DATA.to_string(),
+                )],
+                item_index: 0,
+                id: id.to_vec(),
+                unreadable: typed(1_000, owner, type_, b"junk"),
+                creation_witnesses: no_witness(),
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::DotbitAccount => {
+            let account_id = dotbit_account_id_of("unread.bit");
+            let witness = encode_dotbit_account_cell_witness(&account_id, "unread.bit");
+            UnreadShape {
+                created: vec![typed(
+                    1_000,
+                    owner,
+                    dotbit_type(),
+                    &dotbit_data_of(account_id, &witness),
+                )],
+                item_index: 0,
+                id: account_id.to_vec(),
+                // Data that names no account: the read refuses it, and it is
+                // not the DAS root AccountCell (protocol infrastructure).
+                unreadable: typed(1_000, owner, dotbit_type(), &[0x21u8; 10]),
+                creation_witnesses: vec![witness],
+                successor_witnesses: no_witness(),
+            }
+        }
+        UnreadItem::DotCell => UnreadShape {
+            created: vec![unread_dotcell(3)],
+            item_index: 0,
+            id: DotCellParser::derive_id("unread").to_vec(),
+            unreadable: unread_dotcell(4),
+            creation_witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
+            successor_witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
+        },
+    }
+}
+
+/// How the second transaction ends the item's cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemEnd {
+    /// Its successor under the same type script is a cell the read refuses.
+    UnreadableSuccessor,
+    /// Nothing succeeds it (a burn or recycle, as the base recorded it).
+    NoSuccessor,
+}
+
+/// Block 1 creates the item (transaction 0x7101); block 2, the same UTC+8
+/// day, consumes its cell in transaction 0x7201 and ends it as `end` says.
+fn unread_chain(item: UnreadItem, end: ItemEnd) -> Vec<BlockResponseWithCycles> {
+    let shape = unread_shape(item);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut created = shape.created.clone();
+    let spent: u64 = 1_000 * created.len() as u64 + 1;
+    created.push(plain(FUND - spent, 0x20));
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            created,
+            shape.creation_witnesses.clone(),
+        )],
+    );
+    let mut outputs = Vec::new();
+    if end == ItemEnd::UnreadableSuccessor {
+        outputs.push(shape.unreadable.clone());
+    }
+    outputs.push(plain(FUND - 1_001, 0x21));
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7201,
+            vec![input(tx_hash(0x7101), shape.item_index), funding(1)],
+            outputs,
+            shape.successor_witnesses.clone(),
+        )],
+    );
+    chain.blocks
+}
+
+/// The item's row: whether it is live, and its owner (a `.cell` name's
+/// 20-byte owner prefix).
+fn unread_item_row(store: &CkbadgerStore, item: UnreadItem, id: &[u8]) -> (bool, Vec<u8>) {
+    use ckbadger_store::types::{IdentityExtra, IdentityStandard};
+    let object = |entry: Option<ckbadger_store::types::ObjectEntry>| {
+        let entry = entry.expect("the item's row");
+        (entry.is_live, entry.owner_lock_hash.unwrap_or_default())
+    };
+    let identity = |standard: IdentityStandard| {
+        let entry = store
+            .get_identity(standard, id)
+            .unwrap()
+            .expect("the item's row");
+        let owner = match &entry.extra {
+            IdentityExtra::DotCell { owner_hash20, .. } => owner_hash20.to_vec(),
+            _ => entry.owner_lock_hash.clone().unwrap_or_default(),
+        };
+        (entry.is_live, owner)
+    };
+    match item {
+        UnreadItem::Spore | UnreadItem::Cluster => object(store.get_spore(id).unwrap()),
+        UnreadItem::MnftIssuer | UnreadItem::MnftClass | UnreadItem::MnftToken => {
+            object(store.get_mnft(id).unwrap())
+        }
+        UnreadItem::BitCell => identity(IdentityStandard::BitCell),
+        UnreadItem::DotbitAccount => identity(IdentityStandard::DotBit),
+        UnreadItem::DotCell => identity(IdentityStandard::DotCell),
+    }
+}
+
+/// Every collection activity row's actions (object and identity
+/// collections).
+fn collection_actions(store: &CkbadgerStore) -> Vec<ckbadger_store::types::AssetAction> {
+    [
+        ckbadger_store::CF_OBJECT_COLLECTION_ACTIVITIES,
+        ckbadger_store::CF_IDENTITY_COLLECTION_ACTIVITIES,
+    ]
+    .iter()
+    .flat_map(|cf| {
+        store
+            .iterator_cf(store.cf(cf), rocksdb::IteratorMode::Start)
+            .map(|row| {
+                let (_, value) = row.unwrap();
+                bincode::deserialize::<Vec<ckbadger_store::types::AssetAction>>(&value).unwrap()
+            })
+            .collect::<Vec<_>>()
+    })
+    .flatten()
+    .collect()
+}
+
+/// The item dailies: every Spore, cluster and object collection day row.
+fn item_daily_rows(store: &CkbadgerStore) -> Dump {
+    use ckbadger_store::keys::stats_prefix;
+    dump_domain(store)
+        .into_iter()
+        .filter(|((cf, key), _)| {
+            (*cf == ckbadger_store::CF_STATS_SPORE
+                && matches!(
+                    key.first().copied(),
+                    Some(stats_prefix::SPORE_DAILY | stats_prefix::CLUSTER_DAILY)
+                ))
+                || (*cf == ckbadger_store::CF_STATS_MNFT
+                    && key.first() == Some(&stats_prefix::OBJECT_DAILY))
+        })
+        .collect()
+}
+
+/// The negative item deltas of the second transaction for the item.
+fn departures_of(store: &CkbadgerStore, id: &[u8]) -> Vec<String> {
+    let hash = tx_hash(0x7201);
+    let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+    let actions = store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .expect("the activity row");
+    actions
+        .participants
+        .iter()
+        .flat_map(|participant| {
+            participant
+                .item_deltas
+                .iter()
+                .filter(|delta| delta.negative && delta.item_id == id)
+                .map(move |delta| format!("{:?} {:?}", participant.id, delta.kind))
+        })
+        .collect()
+}
+
+/// The decision points of appendix B, on one store: no Burn / Recycle in a
+/// collection row (A, B), the item's row live and its owner as before (C),
+/// no departure of the item (D), the item dailies as before the
+/// transaction (E).
+fn assert_nothing_says_gone(
+    what: &str,
+    store: &CkbadgerStore,
+    item: UnreadItem,
+    before: &CkbadgerStore,
+) {
+    use ckbadger_store::types::AssetAction;
+    let id = unread_shape(item).id;
+    let actions = collection_actions(store);
+    assert!(
+        !actions.contains(&AssetAction::Burn) && !actions.contains(&AssetAction::Recycle),
+        "{what}: a collection row says gone: {actions:?}"
+    );
+    assert_eq!(
+        unread_item_row(store, item, &id),
+        unread_item_row(before, item, &id),
+        "{what}: the item's row (live, owner) changed"
+    );
+    assert!(unread_item_row(store, item, &id).0, "{what}: not live");
+    let departures = departures_of(store, &id);
+    assert!(departures.is_empty(), "{what}: departures {departures:?}");
+    compare_dumps(
+        &item_daily_rows(store),
+        &item_daily_rows(before),
+        &format!("{what}: the item dailies"),
+    )
+    .unwrap_or_else(|report| panic!("{report}"));
+}
+
+/// T-0, the property, every item protocol, both sync paths: an indexed item
+/// whose cell a transaction consumes, creating under the same type script a
+/// cell the read refuses and no cell the read reads as the item, is never
+/// recorded as gone. Red on store layout 14: both paths wrote a Burn /
+/// Recycle, the row not live and ownerless, a departure, the dailies
+/// debited. did:ckb is not in it ([`UnreadItem`]).
+#[tokio::test]
+async fn an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone() {
+    let mut failures = Vec::new();
+    for item in UNREAD_ITEMS {
+        let chain = unread_chain(item, ItemEnd::UnreadableSuccessor);
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (before, _, _) = three_ways_on(NETWORK, &chain, 1)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?} to block 1: {stops}"));
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 2)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+            assert_nothing_says_gone(
+                &format!("{item:?}, bulk"),
+                &bulk.domain,
+                item,
+                &before.domain,
+            );
+            assert_nothing_says_gone(
+                &format!("{item:?}, live (a block per batch)"),
+                &per_block.domain,
+                item,
+                &before.domain,
+            );
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(format!("{item:?}: {message}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The base behaviour stays: an item consumed by a transaction that creates
+/// no cell under its type script is gone (a Burn or Recycle, the row not
+/// live), on both paths alike.
+#[tokio::test]
+async fn an_item_consumed_with_no_unreadable_successor_is_still_gone() {
+    use ckbadger_store::types::AssetAction;
+    for item in [
+        UnreadItem::Spore,
+        UnreadItem::MnftToken,
+        UnreadItem::DotCell,
+    ] {
+        let chain = unread_chain(item, ItemEnd::NoSuccessor);
+        let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 2)
+            .await
+            .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+        let id = unread_shape(item).id;
+        for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+            assert!(
+                !unread_item_row(store, item, &id).0,
+                "{item:?}, {path}: a consumed item with no successor is not live"
+            );
+            let actions = collection_actions(store);
+            assert!(
+                actions.contains(&AssetAction::Burn) || actions.contains(&AssetAction::Recycle),
+                "{item:?}, {path}: {actions:?}"
+            );
+        }
+        assert_three_ways_write_one_store_at(&format!("{item:?}: "), &bulk, &per_block, &one_batch);
+    }
+}

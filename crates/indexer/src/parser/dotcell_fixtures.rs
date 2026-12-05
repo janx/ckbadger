@@ -11,6 +11,8 @@
 //! only self-consistency (POSTMORTEM PROTO-005).
 //!
 //! Fixture ids match the design plan's table: M1..M5 mainnet, T1..T9 testnet.
+//! T10 (2026-12-05, lane "protocol drift") is the first name cell of data
+//! layout 4, from a public testnet RPC (its header says where).
 
 use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
 
@@ -1227,6 +1229,83 @@ pub const T9_TOUCH_REF43EUEW: TxFixture = TxFixture {
 };
 
 // ── Convenience handles for the cells the parser tests decode ──────────────
+
+/// `T10_edit_into_layout_4` — testnet tx `0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671` at block
+/// 23,206,788 (tx index 1), fetched 2026-12-05 with `get_transaction` from a
+/// public testnet RPC (lane "protocol drift", F-1; the JSON-RPC answers are in
+/// the review's `evidence/` folder: this transaction and the two whose
+/// outputs it spends). The first `.cell` name cell written in data layout 4:
+/// an `edit_records` (witness 0's `input_type`) that rewrote the name
+/// `up1127consent`, registered in layout 3 by
+/// `0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264` (block 23,201,343,
+/// its output 1, this transaction's input 0), into layout 4. Input 1 is
+/// output 2 of `0x5465972d260c0deda0374cb48519765eadb019513b4ba4e92916668b41b8495d`, a plain cell. Layout 4 is
+/// `[0]=4 | [1..33] records hash | [33..53] next id | [53..58] expiry u40 LE |
+/// [58..90] owner 32 | [90..122] manager 32 | [122..] label`; the read knows
+/// layout 3 only, so output 0 is an ordinary cell to it.
+pub const T10_EDIT_INTO_LAYOUT_4: TxFixture = TxFixture {
+    label: "T10_edit_into_layout_4",
+    network: "testnet",
+    tx_hash: "0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671",
+    block_number: 23206788,
+    block_hash: "0x90c6baf59c3447511de9419ad3390168af4435651a5c19a9385e148346bb3f75",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0495752a88016c9e17b3f5e854d6609b2cbfb779433aeb07fa045e3fb5ddad1883ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x6aa6d5f35ed",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x470000001000000010000000200000000c000000656469745f7265636f7264732300000001000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000",
+        "0x550000001000000055000000550000004100000032e1e41b3a9d058b6c6014cf4a410d4a7483fa6453d5bee98d4457975eb2038909ad7afd058e41a81304345d7da4910923d43bc980881f12472c9857147732d301",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe57650ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b141757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x6aa6d5f3c8f",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264", 1),
+        ("0x5465972d260c0deda0374cb48519765eadb019513b4ba4e92916668b41b8495d", 2),
+    ],
+};
+
+/// The witness at output 1 of `0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264` (T10's input 0, the
+/// name in layout 3): its records payload, whose blake2b that cell carries.
+pub const T10_INPUT0_CREATION_WITNESS: &str = "0x1401000010000000550000007900000041000000a4fc60163c39ed1dfb66840ee346ec0da6929d8871abd37c7287ba05dbc435345b2fb20c478465088c1c4c050f2cd1a00c3d0b8ba1a5257c5443c3d43fa8812a012000000095bfc81396cfadbd54d39ae7e4c35e364c9f1bda8e0319fd3afc698813626d119700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000";
 
 /// The mainnet ring root cell (empty label, zero owner/manager/next).
 pub const M1_OUT0_DATA: &str = M1_RING_ROOT.outputs[0].data;
