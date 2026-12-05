@@ -10,6 +10,8 @@ import {
   dotcellActionWord,
   eventHeadword,
   eventWord,
+  UNREAD_WORDS,
+  type ThingEvent,
   type ThingProtocol,
 } from '@/lib/event-words';
 
@@ -301,6 +303,9 @@ export const IDENTITY_ACTION_WORDS = {
     'update.handleChanged': 'Handle changed',
     transfer: eventHeadword('did_ckb', 'transfer'),
     burn: eventHeadword('did_ckb', 'end'),
+    // the API's action for a transaction that made the item's cell one this explorer could not
+    // read (protocol drift round, lane U): not read since, never burned
+    unread: UNREAD_WORDS,
   },
   bit_cell: {
     // "Minted", the vocabulary's word (it was "Minted as a .bit Cell", a phrase among words)
@@ -310,7 +315,11 @@ export const IDENTITY_ACTION_WORDS = {
     'update.sameOwner': `${eventHeadword('bit_cell', 'update')} by its owner`,
     transfer: eventHeadword('bit_cell', 'transfer'),
     burn: eventHeadword('bit_cell', 'end'),
+    unread: UNREAD_WORDS,
   },
+  // `.bit` rows are named by their `dotbit:` actions; a transaction that made the account's cell
+  // one this explorer could not read carries none of its own, only the API's action `unread`
+  dotbit: { unread: UNREAD_WORDS },
 } as const satisfies Record<string, Record<string, string>>;
 
 /**
@@ -329,6 +338,9 @@ const objectActionWords = (protocol: 'spore' | 'm-nft') => ({
   transfer: eventHeadword(protocol, 'transfer'),
   'transfer.sameOwner': `${eventHeadword(protocol, 'remake')}, same lock`,
   burn: eventHeadword(protocol, 'end'),
+  // the API's action for a transaction that made the object's cell one this explorer could not
+  // read (protocol drift round, lane U): not read since, never melted or burned
+  unread: UNREAD_WORDS,
 });
 
 /** An object item's feed and versions subject, by its protocol. */
@@ -344,7 +356,14 @@ const COLLECTION_KINDS = [
   ['remadeSameLock', 'remake', 'remake'],
   ['updated', 'update', 'update'],
   ['burned', 'burn', 'end'],
+  // items whose cell the transaction made one this explorer could not read (protocol drift round,
+  // lane U): no protocol's event, the explorer's one phrase for every protocol (`UNREAD_WORDS`)
+  ['unread', 'unread', 'unread'],
 ] as const;
+
+/** A count's word in a collection's headline: its protocol's event's, or the unread phrase. */
+const collectionKindWord = (protocol: ThingProtocol, event: ThingEvent | 'unread') =>
+  event === 'unread' ? UNREAD_WORDS : eventHeadword(protocol, event);
 
 /** "Transferred 12 · burned 1". */
 const countsText = (parts: [string, number][]) =>
@@ -412,5 +431,5 @@ function collectionHeadlineParts(
     if (listed !== context[count])
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
-  return present.map(([count, , event]) => [eventHeadword(protocol, event), context[count]]);
+  return present.map(([count, , event]) => [collectionKindWord(protocol, event), context[count]]);
 }

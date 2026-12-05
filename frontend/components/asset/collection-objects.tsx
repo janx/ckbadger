@@ -16,6 +16,7 @@ import { timePageAt } from '@/lib/pagination';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { AssetReadState } from '@/components/asset/detail-shell';
 import { AlleleGel } from '@/components/ui/allele-gel';
+import { unreadRowWords } from '@/lib/unread-words';
 import { AppLink } from '@/components/ui/app-link';
 import { itemPageHref } from '@/lib/detail-routes';
 import { PromptHeading } from '@/components/ui/prompt-heading';
@@ -214,6 +215,13 @@ function ClusterObjectPhoneRow({
               <AppLink href={itemPageHref({ kind: 'spore', id: item.sporeId })} look="key">
                 {objectName(item.number, item.sporeId, 'row')}
               </AppLink>
+              {/* an object this explorer has not read since a block (lane U): the row is the
+                  last state it read, and says so */}
+              {item.unread && (
+                <span data-role="unread-mark" className="text-text-dim text-meta block">
+                  {unreadRowWords(item.unread)}
+                </span>
+              )}
             </>
           ),
         },
@@ -667,6 +675,7 @@ function ScopedCollectionObjects({
                                     `spore ${item.sporeId}`
                                   ),
                               item.sporeId,
+                              ...(item.unread ? [unreadRowWords(item.unread)] : []),
                               ...genes,
                               owner,
                               `${eventWord('spore', 'create')} ${formatUtc8DateTime(item.createdBlockTimestamp)} in block ${formatBlockNumber(item.createdAtBlock)}`,
@@ -692,6 +701,15 @@ function ScopedCollectionObjects({
                               >
                                 {name}
                               </AppLink>
+                              {/* not read since a block (lane U): a word in the row */}
+                              {item.unread && (
+                                <span
+                                  data-role="unread-mark"
+                                  className="text-text-dim text-meta shrink-0 whitespace-nowrap"
+                                >
+                                  {unreadRowWords(item.unread)}
+                                </span>
+                              )}
                             </span>
                             {columns.map((lane) => {
                               const own = item.traits.find((t) => t.name === lane.gene);

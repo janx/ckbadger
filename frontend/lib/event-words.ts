@@ -85,6 +85,16 @@ export function standardProtocol(standard: string): ThingProtocol {
 }
 
 /**
+ * The explorer's words for a transaction that made an item's cell one this explorer could not read
+ * (protocol drift round, lane U): the item is at its last readable state since, never burned or
+ * recycled. It is no protocol's event, so it is one phrase for every protocol and every feed: the
+ * API's item action `unread` (an item's feed and versions), the collection context's `unread`
+ * count, and the indexer's `.cell` action `unread` (the global feed, a transaction's page, the
+ * pool view).
+ */
+export const UNREAD_WORDS = 'Unreadable to this explorer';
+
+/**
  * A `.cell` name's protocol actions in the boards' voice (".cell · register" read beside
  * "Registered" and "Minted"): the indexer's closed set (`action_name`,
  * crates/indexer/src/db/writer/dotcell_detector.rs), a word each; an unknown one is an error.
@@ -105,7 +115,7 @@ export const DOTCELL_ACTION_WORDS = {
   ring_relink: 'Ring pointer changed',
   // The indexer's action for a name whose cell this transaction made one the read refuses (store
   // layout 15): the name is at its last readable state since. Not a protocol action of its own.
-  unread: 'Unreadable to this explorer',
+  unread: UNREAD_WORDS,
 } as const satisfies Record<string, string>;
 
 /** A `.cell` action's word. */

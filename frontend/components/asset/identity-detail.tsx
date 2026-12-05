@@ -147,7 +147,12 @@ const STANDARD: Record<IdentityKind, IdentityStandard> = {
  */
 const FEED_SUBJECT: Record<IdentityKind, ItemFeedSubject> = {
   dotcell: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' },
-  dotbit: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' },
+  dotbit: {
+    kind: 'identity',
+    standard: 'dotbit',
+    protocol: 'dotbit',
+    actionWords: IDENTITY_ACTION_WORDS.dotbit,
+  },
   did: { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
   'bit-cell': {
     kind: 'identity',
