@@ -178,6 +178,38 @@ describe('ScriptByCodeHashPage', () => {
     );
   });
 
+  // Protocol drift round, lane W: the reference page's Code versions row is the binary the pair
+  // resolves to (the lookup's `codeHash`); where the lookup says the registry does not list it
+  // (`registered: false`), the row says so. A lookup that says it is listed adds nothing.
+  it('tags the resolved binary the registry does not list, and only then', async () => {
+    const lookup = vi.mocked(api.lookupScripts).getMockImplementation()!;
+    for (const registered of [false, true]) {
+      vi.mocked(api.lookupScripts).mockImplementation(async (scripts) => {
+        const response = await lookup(scripts);
+        const key = scriptLookupKey(mockCodeHash, 'type');
+        return { ...response, [key]: { ...response[key], registered } };
+      });
+      const { unmount } = render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+      const table = await screen.findByRole('table', { name: 'Code versions' });
+      await waitFor(() =>
+        expect(within(table).getAllByText(mockCodeHash).length).toBeGreaterThan(0)
+      );
+      const tags = within(table).queryAllByText('not in the registry');
+      if (registered) {
+        expect(tags).toHaveLength(0);
+      } else {
+        // the one row's version cell, under the binary's hash
+        expect(tags).toHaveLength(1);
+        expect(tags[0]).toHaveAttribute(
+          'title',
+          'Observed on chain; the registry this explorer reads does not list this binary.'
+        );
+        expect(tags[0].closest('td')).toHaveTextContent(mockCodeHash);
+      }
+      unmount();
+    }
+  });
+
   // Polish lane O (4.8): a code hash one script uses lands on its pair's page, whose head facts
   // read a family's usage, a read the page never makes by code hash: they said "unavailable" for
   // every pair. They are the pair's own lookup's (15 live cells, 250 CKB in the fixture).

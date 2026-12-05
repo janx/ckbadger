@@ -178,6 +178,38 @@ describe('CodeCellBoard', () => {
       'text-small'
     );
   });
+  // Protocol drift round, lane W: a version the chain delivered under the Type ID that the
+  // registry does not list says so on its own line of the lineage, and only there (the API's
+  // `registered: false`); a registered version says nothing of it.
+  it('says of a lineage version the registry does not list that it is not in the registry', () => {
+    const [first, second, third] = cell.codeCell!.typeIdVersions;
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          codeCell: {
+            ...cell.codeCell!,
+            typeIdVersions: [
+              { ...first, registered: true },
+              { ...second, registered: false },
+              { ...third, registered: true },
+            ],
+          },
+        }}
+      />
+    );
+    const unlisted = screen.getAllByTestId('type-id-version-unlisted');
+    expect(unlisted).toHaveLength(1);
+    expect(unlisted[0]).toHaveTextContent(/^not in the registry$/);
+    expect(unlisted[0]).toHaveAttribute(
+      'title',
+      'Observed on chain; the registry this explorer reads does not list this binary.'
+    );
+    expect(
+      screen.getByText(fullText(/^Version 2 · these bytes · not in the registry$/))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(fullText(/Version 1 · not in the registry/))).toBeNull();
+  });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.
     const parts = elfParts({ ...cell, data: `0x${'00'.repeat(144)}` } as Cell);

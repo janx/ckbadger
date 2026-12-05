@@ -1259,6 +1259,11 @@ interface Cell {
       observedAtBlock: number;
       reactivation: boolean;
       thisBinary: boolean;
+      /**
+       * Whether the registry names this version (the API's one decision); `false` for a binary
+       * the chain delivered under the Type ID that the registry does not list.
+       */
+      registered: boolean;
     }>;
     upgradeCohort: Array<{
       previousTxHash: string;
@@ -3734,6 +3739,12 @@ interface ScriptVersionDetailApi {
   scriptKind: string | null;
   website: string | null;
   deprecated: boolean;
+  /**
+   * Whether the registry names this version (the API's one decision, `utils::is_registered_version`).
+   * `false` for a binary the chain delivered under the family's type id that the registry does not
+   * list: a version of the family by its Type ID lineage, observed on chain, not in the registry.
+   */
+  registered: boolean;
   canonicalReferenceHash: string | null;
   canonicalHashType: string | null;
   deployedAt: number | null;
@@ -3870,6 +3881,11 @@ interface ScriptLookupInfo {
   ownedKnowledgeSum: string;
   codeCellsLiveCount: number;
   codeCellsTotal: number;
+  /**
+   * Whether the registry names the binary the pair resolves to (`codeHash`); `null` where the pair
+   * resolves to no one binary.
+   */
+  registered?: boolean | null;
   /** `unresolved`: no binary resolves the pair; its name and usage stand. */
   resolutionState?: 'resolved' | 'ambiguous' | 'unresolved';
   ambiguity?: ScriptResolutionAmbiguity | null;

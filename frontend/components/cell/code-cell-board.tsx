@@ -6,6 +6,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { CELL_COLORS } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { PromptHeading } from '@/components/ui/prompt-heading';
+import { NOT_IN_REGISTRY, NOT_IN_REGISTRY_TITLE } from '@/components/scripts/script-code-evidence';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { Facts, ProseFact, Separator } from '@/components/ui/units';
 
@@ -181,6 +182,19 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                       {item.reactivation && (
                         <>
                           <Separator /> reactivated
+                        </>
+                      )}
+                      {/* a binary the chain delivered that the registry does not list (protocol
+                          drift round, lane W) */}
+                      {item.registered === false && (
+                        <>
+                          <Separator />{' '}
+                          <span
+                            data-testid="type-id-version-unlisted"
+                            title={NOT_IN_REGISTRY_TITLE}
+                          >
+                            {NOT_IN_REGISTRY}
+                          </span>
                         </>
                       )}
                     </Facts>

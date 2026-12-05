@@ -78,6 +78,19 @@ export const DEPRECATED_TITLE =
   'Deprecated: the script registry marks this script as superseded. Cells that already use it still run; do not use it for new cells.';
 
 /**
+ * The words of a script version the registry does not list (protocol drift round, lane W): the
+ * API's `registered: false`, one decision (`utils::is_registered_version`). The chain delivered
+ * the binary, its code cell is on chain, and the registry this explorer reads does not name it. A
+ * state, not a warning (on testnet it is the usual case): a default tag, its title the whole
+ * sentence.
+ */
+export const NOT_IN_REGISTRY = 'not in the registry';
+
+/** The title of a [`NOT_IN_REGISTRY`] tag. */
+export const NOT_IN_REGISTRY_TITLE =
+  'Observed on chain; the registry this explorer reads does not list this binary.';
+
+/**
  * Why a script's code cannot change, in the Code column's words ("code cell unspendable · pinned
  * by data hash"), the unspendable code cell first: the "immutable" tag's title on the scripts
  * list and the script page.

@@ -350,6 +350,9 @@ it('links actual same-transaction Type ID upgrades without treating unchanged by
           observedAtBlock: 123,
           reactivation: false,
           thisBinary: true,
+          // the API's answer since the protocol drift round (lane W): whether the registry lists
+          // the version
+          registered: true,
         },
       ],
       upgradeCohort: [

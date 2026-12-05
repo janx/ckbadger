@@ -17,6 +17,8 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
   ScriptCustodyEvidence,
   DEPRECATED_TITLE,
+  NOT_IN_REGISTRY,
+  NOT_IN_REGISTRY_TITLE,
   isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
@@ -649,8 +651,15 @@ export function ScriptFamilyPage({
     version,
     number: numbers.get(version.versionHash)!,
     current: version.deployments.some((deployment) => deployment.status === 'live'),
+    // a binary the chain delivered that the registry does not list (protocol drift round, lane W)
+    unlisted: version.registered === false,
   }));
   type Row = (typeof rows)[number];
+  // its tag widens the Version column only where a row writes it (readability F3-e: a column is
+  // budgeted from the widest value it writes)
+  const anyUnlisted = rows.some((row) => row.unlisted);
+  /** The tag of a version the registry does not list: a state, not a warning. */
+  const unlistedTag = <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>;
   type Deployment = Row['version']['deployments'][number];
   const outpointKey = (d: Deployment) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`;
   // a code cell's out point, at the form's size (U-09): row in the table, tight in the phone row
@@ -763,6 +772,7 @@ export function ScriptFamilyPage({
     const deployments = [...row.version.deployments].sort((a, b) => a.deployedAt - b.deployedAt);
     return [
       `v${row.number}`,
+      ...(row.unlisted ? [NOT_IN_REGISTRY_TITLE] : []),
       row.current ? 'live · current' : replacedText(leadOf(row)),
       ...(deployments.length ? [] : ['no deployment observed']),
       ...deployments.flatMap((d) => {
@@ -791,15 +801,21 @@ export function ScriptFamilyPage({
       key: 'version',
       label: 'Version',
       header: <Head label="Version" />,
-      // its head (7 characters at 12 px, 50.4), wider than "v99" at 14 px, and the gap (F3-e)
+      // its head (7 characters at 12 px, 50.4), wider than "v99" at 14 px, and the gap (F3-e);
+      // where a version is not in the registry, "v99", 8 px and its tag (the words at 12 px and the
+      // tag's 12 px of sides and border)
       minWidth: columnPx(
-        Math.max(meta('Version'), textPx(VERSION_NUMBER.length, fontPx('body'))) + CELL_GAP_PX
+        Math.max(
+          meta('Version'),
+          textPx(VERSION_NUMBER.length, fontPx('body')) +
+            (anyUnlisted ? 8 + meta(NOT_IN_REGISTRY) + 12 : 0)
+        ) + CELL_GAP_PX
       ),
       className: ROW,
       render: (row) => {
         const lead = leadOf(row);
         const label = `v${row.number}`;
-        return lead ? (
+        const key = lead ? (
           <Link
             href={`/cell/${lead.codeCellTxHash}-${lead.codeCellOutputIndex}`}
             look="key"
@@ -809,6 +825,14 @@ export function ScriptFamilyPage({
           </Link>
         ) : (
           <span className="text-body text-text-bright leading-row">{label}</span>
+        );
+        return row.unlisted ? (
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            {key}
+            {unlistedTag}
+          </span>
+        ) : (
+          key
         );
       },
     },
@@ -1007,6 +1031,9 @@ export function ScriptFamilyPage({
           <span className="text-text block [overflow-wrap:anywhere]">
             {row.version.versionHash}
           </span>
+          {/* a binary the registry does not list, said under its hash (the column's free width
+              holds the tag; the 70 px version column does not) */}
+          {row.unlisted && <span className="block">{unlistedTag}</span>}
         </>
       ),
     },
@@ -1089,6 +1116,7 @@ export function ScriptFamilyPage({
             tone: 'quiet',
             left: row.version.versionHash,
           },
+          ...(row.unlisted ? [{ key: 'registry', tone: 'quiet' as const, left: unlistedTag }] : []),
           {
             key: 'detail',
             tone: 'quiet',
