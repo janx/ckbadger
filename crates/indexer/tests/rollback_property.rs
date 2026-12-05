@@ -16814,3 +16814,87 @@ async fn the_block_that_spends_an_items_second_live_cell_rolls_back_byte_equal()
         assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[2, 3]).await;
     }
 }
+
+// ---------------------------------------------------------------------------
+// A Spore and a Cluster of one id (store layout 15, lane "protocol drift", S,
+// family 2)
+// ---------------------------------------------------------------------------
+
+/// Block 1 creates a Cluster (or, when `spore_first`, a Spore) under the id
+/// `0x11…11`; block 2 creates the other standard's cell under the same id.
+fn spore_and_cluster_of_one_id_chain(spore_first: bool) -> Vec<BlockResponseWithCycles> {
+    let id = [0x11u8; 32];
+    let spore = typed(
+        1_000,
+        0x61,
+        create_spore_type_script(&id),
+        &create_spore_data("text/plain", b"one id", None),
+    );
+    let cluster = typed(
+        1_000,
+        0x62,
+        create_cluster_type_script(&id),
+        &create_cluster_data("One id", "{}"),
+    );
+    let (first, second) = if spore_first {
+        (spore, cluster)
+    } else {
+        (cluster, spore)
+    };
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    for (n, cell) in [first, second].into_iter().enumerate() {
+        let n = n as u64 + 1;
+        chain.push(
+            t(n),
+            vec![tx(
+                0x7001 + 0x100 * n as u16,
+                vec![funding(n as u32 - 1)],
+                vec![cell, plain(FUND - 1_001, 0x20 + n as u8)],
+                vec!["0x".to_string(); 2],
+            )],
+        );
+    }
+    chain.blocks
+}
+
+/// A Spore id that is a Cluster id, and the reverse, stops every sync path
+/// alike, naming the id and both standards: the Spore and Cluster binaries
+/// are referenced by a data hash and each id is the Type ID of its own
+/// creation (round C's rule 5 establishes the shape impossible), so only a
+/// store contradicting itself reaches it. Red on 35757668: a Spore over a
+/// Cluster's row stopped the bulk sync alone ("spore id collides with cluster
+/// entry"; the live path wrote the Spore over the Cluster); a Cluster over a
+/// Spore's row stopped no path.
+#[tokio::test]
+async fn a_spore_and_a_cluster_of_one_id_stop_every_sync_path_alike() {
+    for spore_first in [false, true] {
+        let what = if spore_first {
+            "a Cluster over a Spore's row"
+        } else {
+            "a Spore over a Cluster's row"
+        };
+        let chain = spore_and_cluster_of_one_id_chain(spore_first);
+        three_ways_on(NETWORK, &chain, 1)
+            .await
+            .unwrap_or_else(|stops| panic!("{what}, to block 1: {stops}"));
+        let stops = match three_ways_on(NETWORK, &chain, 2).await {
+            Ok(_) => panic!("{what}: no path stops"),
+            Err(stops) => stops,
+        };
+        let lines: Vec<&str> = stops.lines().collect();
+        assert_eq!(lines.len(), 3, "{what}: each path stops:\n{stops}");
+        let needle = if spore_first {
+            "a SporeCluster cell is created under id 0x1111111111111111111111111111111111111111111111111111111111111111 whose row is a Spore's"
+        } else {
+            "a Spore cell is created under id 0x1111111111111111111111111111111111111111111111111111111111111111 whose row is a SporeCluster's"
+        };
+        for (line, way) in lines.iter().zip(THREE_WAYS) {
+            assert!(
+                line.starts_with(way) && line.contains(needle),
+                "{what}: expected {way} … {needle}, got:\n{stops}"
+            );
+        }
+    }
+}
