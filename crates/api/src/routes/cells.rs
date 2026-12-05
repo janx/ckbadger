@@ -2812,6 +2812,19 @@ fn code_cell_type_id_versions(
     references.dedup();
     let mut result = Vec::new();
     let this_hash = format!("0x{}", hex::encode(binary_hash));
+    // Each Type ID's family by the family rule (lane X), for "registered".
+    let versions = state.store.list_script_versions().map_err(|error| {
+        ApiError::internal(format!("cell {outpoint} script versions read: {error}"))
+    })?;
+    let families = state.store.list_script_families().map_err(|error| {
+        ApiError::internal(format!("cell {outpoint} script families read: {error}"))
+    })?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
+    )
+    .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
     for reference in references {
         let history = super::scripts::script_type_id_history(state, &reference)?;
         let mut first_appearance = HashMap::<String, usize>::new();
@@ -2823,7 +2836,12 @@ fn code_cell_type_id_versions(
                 ))
             })?;
             let (ordinal, reactivation) = version_ordinal(&mut first_appearance, marker_version);
-            let registered = type_id_version_registered(state, marker_version, outpoint)?;
+            let registered = type_id_version_registered(
+                state,
+                marker_version,
+                membership.registered_type_id_family(&reference),
+                outpoint,
+            )?;
             result.push(CodeCellTypeIdVersion {
                 type_script_hash: format!("0x{}", hex::encode(&reference)),
                 ordinal,
@@ -2841,12 +2859,16 @@ fn code_cell_type_id_versions(
 }
 
 /// Whether the registry names the version `version_hex` (`0x` + its hash) a
-/// Type ID history marker names ([`crate::utils::is_registered_version`]). The
-/// history is read from the version rows, so a marker's version has one; a
-/// marker naming a version with no row is the store contradicting itself.
+/// Type ID history marker names for the Type ID's family
+/// ([`crate::utils::is_registered_for_reference`], lane X): a registered Type
+/// ID's is its registration's (`registered_type_id_family`), an unregistered
+/// one's the family of what it ran, the version's own. The history is read
+/// from the version rows, so a marker's version has one; a marker naming a
+/// version with no row is the store contradicting itself.
 fn type_id_version_registered(
     state: &AppState,
     version_hex: &str,
+    registered_type_id_family: Option<&str>,
     outpoint: &str,
 ) -> Result<bool, ApiRouteError> {
     let version_hash = hex::decode(version_hex.trim_start_matches("0x")).map_err(|error| {
@@ -2868,7 +2890,8 @@ fn type_id_version_registered(
                  script_versions row"
             ))
         })?;
-    crate::utils::is_registered_version(&version_hash, &info)
+    let family = registered_type_id_family.or(info.family_id.as_deref());
+    crate::utils::is_registered_for_reference(&version_hash, &info, family)
         .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))
 }
 

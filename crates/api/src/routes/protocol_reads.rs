@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::response::{ok, ApiError, ApiResult};
-use crate::utils::{hash_type_to_string, is_registered_version, HASH_TYPE_LANES};
+use crate::utils::{hash_type_to_string, is_registered_for_reference, HASH_TYPE_LANES};
 use crate::AppState;
 
 /// The hash type byte `type`: a script that runs the code a Type ID cell holds.
@@ -86,10 +86,11 @@ pub struct ProtocolReferenceResponse {
 #[serde(rename_all = "camelCase")]
 pub struct ProtocolBinaryResponse {
     pub version_hash: String,
-    /// Whether the registry lists the binary (`utils::is_registered_version`):
-    /// `false` for one the chain delivered under the Type ID that the registry
-    /// does not list, which this explorer's reading of the protocol's cells
-    /// was not checked against.
+    /// Whether the registry lists the binary for the protocol's family
+    /// (`utils::is_registered_for_reference`, lane X): `false` for one the
+    /// chain delivered under the Type ID that the registry does not list, and
+    /// for one it lists only under another family, which this explorer's
+    /// reading of the protocol's cells was not checked against.
     pub registered: bool,
     /// The binary's family (its version row's), the family page it belongs
     /// to; `null` for a binary with no row on this store (a binary the
@@ -268,7 +269,9 @@ fn type_binding(
         })?;
     Ok(Some(ProtocolBinaryResponse {
         version_hash: hex0x(&version_hash),
-        registered: is_registered_version(&version_hash, &version)?,
+        // Registered for the protocol's family (lane X): its Type ID running a
+        // binary the registry lists only under another family is not.
+        registered: is_registered_for_reference(&version_hash, &version, Some(family_id))?,
         family_id: version.family_id,
         code_cell: Some(ProtocolCodeCellResponse {
             tx_hash: hex0x(&cell.tx_hash),
