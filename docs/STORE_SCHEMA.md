@@ -673,13 +673,14 @@ row (its consume pass and its inserts; the item dailies' pass reads the store an
 freezes), and runs none of this for a batch on a chain that holds no unreadable cell (one seek of
 the `0x05` prefix a batch). The bulk sync reads the late consume where its object reducer's insert
 already reads the row, and the consumed side from the frozen state its sequencer recorded at the
-freeze, which it looks up only for a transaction that consumes an unreadable cell. A frozen item
-read again with no unreadable input leaves that record in place; should a later transaction read
-the item back with its consumed side while its row is no longer frozen (it needs a readable cell
-of the item created with no unreadable input, then that holding ended, then a transaction that
-consumes another unreadable cell of the protocol and creates the item: a shape no chain holds
-today), the bulk sync stops naming the item (`a_stale_freeze_record_stops_the_bulk_sync_by_name`)
-where the live path writes the registration.
+freeze. The sequencer ends that record at the item's next readable creation, where the reducer's
+insert clears the mark: it is the transaction's re-read when the transaction consumes an
+unreadable cell under the item's type script, and is dropped when it does not. So the record
+exists exactly while the item's row is frozen, and a name read again with no unreadable input,
+recycled, then registered beside another name's unreadable cell is a registration on both paths
+(`a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input`). The sequencer
+asks for a record only while it holds one: one lookup per created item then, nothing on a chain
+with no frozen item.
 
 A `.bit` account's name, `registered_at` and `status` come from ONE read of its AccountCell's
 AccountCellData (`parser/dotbit.rs` `DotbitWitnessBundle::account_cell_data`), which the bulk sync,
