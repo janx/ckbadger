@@ -142,5 +142,6 @@
   "txHash": "0x12a712d22c6b5080769d6a21c8c0566918210ebfb0606188528575289162dde5",
   "type": null,
   "typeCellType": "plain",
-  "typeScriptHash": null
+  "typeScriptHash": null,
+  "unreadable": null
 }

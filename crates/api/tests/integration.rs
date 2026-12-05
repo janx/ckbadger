@@ -43,6 +43,7 @@ mod api_tokens;
 mod api_transaction_cells;
 mod api_transaction_dao_phase;
 mod api_transactions;
+mod api_unread_items;
 mod api_unreadable_protocol_cells;
 mod api_unreadable_token_issuer_namespace;
 mod api_verify;

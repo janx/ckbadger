@@ -65,6 +65,9 @@ pub(crate) struct CollectionAggregate {
     decentralized_mixture_count: i64,
     centralized_mixture_count: i64,
     unknown_count: i64,
+    /// Items of the collection at their last readable state (the
+    /// aggregate's `unread_count`, store layout 15).
+    unread_count: i64,
 }
 
 impl From<MnftCollectionAggregate> for CollectionAggregate {
@@ -80,6 +83,7 @@ impl From<MnftCollectionAggregate> for CollectionAggregate {
             decentralized_mixture_count: agg.decentralized_mixture_count,
             centralized_mixture_count: agg.centralized_mixture_count,
             unknown_count: agg.unknown_count,
+            unread_count: agg.unread_count,
         }
     }
 }
@@ -95,6 +99,10 @@ pub(super) struct ResolvedCollection {
     pub(super) source: ObjectCollectionSource,
     aggregate: CollectionAggregate,
     activities: CollectionActivityCount,
+    /// A cluster's own row's unread mark (its cell is one the read refuses);
+    /// an m-NFT class's is read with its row; an identity collection is no
+    /// item.
+    cluster_unread: Option<ckbadger_store::UnreadMark>,
 }
 
 impl ResolvedCollection {
@@ -147,8 +155,10 @@ pub(super) fn get_collection_aggregate(
                         total_count: agg.total_count,
                         live_count: agg.live_count,
                         holders_count: agg.holders_count,
+                        unread_count: agg.unread_count,
                         ..Default::default()
                     },
+                    cluster_unread: None,
                 }
             }));
     }
@@ -157,6 +167,7 @@ pub(super) fn get_collection_aggregate(
             source: ObjectCollectionSource::Mnft,
             activities: CollectionActivityCount::Persisted(agg.activities_count),
             aggregate: agg.into(),
+            cluster_unread: None,
         }));
     }
     // A Spore cluster (and Sole Spores) is named by 32 bytes; an id of an
@@ -167,6 +178,7 @@ pub(super) fn get_collection_aggregate(
     let Some((entry, cluster)) = super::spore::resolve_cluster(store, collection_id)? else {
         return Ok(None);
     };
+    let cluster_unread = entry.as_ref().and_then(|entry| entry.unread);
     let aggregate = match cluster {
         Some(cluster) => CollectionAggregate {
             name: cluster.name,
@@ -179,6 +191,7 @@ pub(super) fn get_collection_aggregate(
             decentralized_mixture_count: cluster.decentralized_mixture_count,
             centralized_mixture_count: cluster.centralized_mixture_count,
             unknown_count: cluster.unknown_count,
+            unread_count: cluster.unread_count,
         },
         // resolve_cluster proved there are no indexed members and that the
         // cluster exists (metadata or the virtual Sole Spores collection).
@@ -192,6 +205,7 @@ pub(super) fn get_collection_aggregate(
         source: ObjectCollectionSource::SporeCluster,
         aggregate,
         activities: CollectionActivityCount::Derived,
+        cluster_unread,
     }))
 }
 
@@ -472,6 +486,14 @@ pub struct NftCollectionDetailResponse {
     pub created_at_block: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_lock_hash: Option<String>,
+    /// The collection's items at their last readable state (its aggregate's
+    /// `unread_count`, store layout 15): counted in `live_count` as the read
+    /// left them.
+    pub unread_count: i64,
+    /// The collection's own unread mark, when the collection is an item (a
+    /// cluster, an m-NFT class) whose cell a transaction made one the read
+    /// refuses (`utils::unread::mark_response`); `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// An item's row as a collection's list and an item's detail describe it: the
@@ -511,6 +533,12 @@ pub struct CollectionItemRow {
     /// m-NFT rows only: the token's index within its class (OB-K3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_index: Option<u32>,
+    /// The item's unread mark (`utils::unread`): a transaction made its cell
+    /// one the read refuses, and the row is the last state it read; it then
+    /// has no live cell the read reads (`tx_hash`, `output_index` null where
+    /// they name the live cell). A list row's carries the block and
+    /// position; an item's detail adds the transaction and the cells.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// An item row with the time of the block that created it (polish lane L,
@@ -633,6 +661,11 @@ pub struct MnftItemDetailResponse {
     pub lifecycle: Vec<MnftLifecycleEventResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composition: Option<CollectionCompositionResponse>,
+    /// The token's unread mark (`utils::unread::mark_response`): a
+    /// transaction made its cell one the read refuses, and the fields above
+    /// are the last state it read; it then has no live cell the read reads
+    /// (`tx_hash`, `output_index` null). `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2143,7 +2176,14 @@ async fn get_object_item_detail(
         })
         .transpose()?;
 
-    let live_outpoint = if entry.is_live {
+    let unread =
+        crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref()).map_err(|e| {
+            ApiError::internal(format!(
+                "mNFT token 0x{}: {e:#}",
+                hex::encode(&object_id_bytes)
+            ))
+        })?;
+    let live_outpoint = if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
         let map = state
             .store
             .get_live_mnft_token_outpoints_by_token_ids(
@@ -2169,7 +2209,18 @@ async fn get_object_item_detail(
         output_index: None,
         note: Some("Minted at the first observed block for this token.".to_string()),
     }];
-    if let Some((tx_hash, output_index)) = &live_outpoint {
+    if let Some(mark) = &unread {
+        lifecycle.push(MnftLifecycleEventResponse {
+            event: "unread".to_string(),
+            block_number: Some(mark.block_number),
+            tx_hash: mark.tx_hash.clone(),
+            output_index: None,
+            note: Some(
+                "This transaction made the token's cell one this explorer could not read."
+                    .to_string(),
+            ),
+        });
+    } else if let Some((tx_hash, output_index)) = &live_outpoint {
         lifecycle.push(MnftLifecycleEventResponse {
             event: "live".to_string(),
             block_number: None,
@@ -2246,6 +2297,7 @@ async fn get_object_item_detail(
         issuer,
         lifecycle,
         composition,
+        unread,
     })
 }
 
@@ -2342,6 +2394,52 @@ fn asset_action_name(action: ckbadger_store::AssetAction) -> &'static str {
         Renew => "renew",
         Update => "update",
     }
+}
+
+/// What one transaction did to one item, coarsely: one of the indexer's
+/// asset actions, or (lane "protocol drift", U) the item passing out of the
+/// read there: the transaction consumed the item's last readable cell and
+/// made, under its type script, a cell the read refuses; the item is at its
+/// last readable state since (the indexer froze it), never burnt or
+/// recycled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ItemTxAction {
+    Asset(ckbadger_store::AssetAction),
+    Unread,
+}
+
+/// The action's name in the feeds: an asset action's, or `unread`.
+pub(super) fn item_action_name(action: ItemTxAction) -> &'static str {
+    match action {
+        ItemTxAction::Asset(action) => asset_action_name(action),
+        ItemTxAction::Unread => UNREAD_ACTION,
+    }
+}
+
+/// The name of [`ItemTxAction::Unread`] in the feeds (an item's lifecycle
+/// rows, its activities, `itemContext.action`); also the indexer's `.cell`
+/// action of a name it froze (`dotcell_detector::DOTCELL_UNREAD_ACTION`, not
+/// exported; `api_unread_items` holds the two together through a real sync).
+pub(super) const UNREAD_ACTION: &str = "unread";
+
+/// What a lifecycle transaction of an item is to the read (lane "protocol
+/// drift", U), from the indexer's own two rules over the store's rows:
+/// computed once per item by [`read_passages`] and handed to
+/// [`nft_item_tx_meaning`], the one meaning the item feeds read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ReadPassage {
+    #[default]
+    None,
+    /// The transaction consumed the item's readable cell, created none of
+    /// it, and created under that cell's type script a cell the read refused
+    /// (`protocol_cell::freezes`): the indexer froze the item there.
+    Freeze,
+    /// After a freeze, the transaction created a readable cell of the item,
+    /// consumed none, and consumed a cell the read refused under the same
+    /// type script, the freeze's unreadable cell or a successor of it
+    /// (`protocol_cell::reads_back_with_consumed_side`): the indexer recorded
+    /// the consume of the frozen state there, as if that cell were readable.
+    RereadWithConsumedSide,
 }
 
 /// What one lifecycle transaction means for one item. Computed once, here, and
@@ -2457,7 +2555,7 @@ fn dotcell_lifecycle_action(
 /// (`collectionContext`) all read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NftItemTxMeaning {
-    pub(super) action: ckbadger_store::AssetAction,
+    pub(super) action: ItemTxAction,
     pub(super) protocol_actions: Vec<String>,
     pub(super) ring_relink: Option<RingRelink>,
     pub(super) acted_on: ActedOn,
@@ -2503,15 +2601,21 @@ fn dotbit_item_actions(
 
 /// What `tx_hash` did to item `item_id` of `standard`, given the output (if
 /// any) of `tx_hash` that holds the item's new cell, whether the transaction
-/// consumed the item's previous cell, and the transaction's protocol actions
-/// (read for `.cell` and `.bit`, whose actions name items).
+/// consumed the item's previous cell, what it is to the read (`passage`,
+/// [`read_passages`]; [`ReadPassage::None`] where the caller's facts already
+/// hold it, the collection feeds: their deltas carry a re-read's consumed
+/// side and list no freeze) and the transaction's protocol actions (read for
+/// `.cell` and `.bit`, whose actions name items).
 ///
 /// - `.cell`: its `dotcell` actions alone ([`dotcell_lifecycle_action`]);
+///   the indexer's `dotcell:unread` alone is [`ItemTxAction::Unread`];
 /// - `.bit`, `.bit Cell`, did:ckb: the action the indexer recorded on the
 ///   created outpoint, or — when the transaction only consumed the item —
-///   `recycle` (`.bit`) / `burn`;
-/// - Spore, m-NFT: created and consumed is a transfer, created only a mint,
-///   consumed only a burn.
+///   `unread` where it froze the item, else `recycle` (`.bit`) / `burn`;
+/// - Spore, m-NFT: created and consumed is a transfer, and so is a re-read
+///   with its consumed side; created only a mint; consumed only `unread`
+///   where it froze the item, else a burn.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn nft_item_tx_meaning(
     store: &CkbadgerStore,
     standard: NftLifecycleStandard,
@@ -2519,6 +2623,7 @@ pub(super) fn nft_item_tx_meaning(
     tx_hash: &[u8],
     created_output: Option<i16>,
     consumed: bool,
+    passage: ReadPassage,
     protocol_actions: &[ckbadger_store::types::ProtocolAction],
 ) -> Result<NftItemTxMeaning, ApiRouteError> {
     use ckbadger_store::AssetAction;
@@ -2529,8 +2634,25 @@ pub(super) fn nft_item_tx_meaning(
         } else {
             ActedOn::Own
         };
+        let unread = meaning
+            .protocol_actions
+            .iter()
+            .any(|action| action == UNREAD_ACTION);
+        if unread && meaning.protocol_actions.len() > 1 {
+            return Err(ApiError::internal(format!(
+                ".cell lifecycle transaction 0x{} records {:?} for 0x{}: an unread name has no \
+                 other action",
+                hex::encode(tx_hash),
+                meaning.protocol_actions,
+                hex::encode(item_id)
+            )));
+        }
         return Ok(NftItemTxMeaning {
-            action: meaning.asset_action,
+            action: if unread {
+                ItemTxAction::Unread
+            } else {
+                ItemTxAction::Asset(meaning.asset_action)
+            },
             protocol_actions: meaning.protocol_actions,
             ring_relink: meaning.ring_relink,
             acted_on,
@@ -2554,14 +2676,29 @@ pub(super) fn nft_item_tx_meaning(
         ),
         _ => None,
     };
-    let action = match (recorded, created_output.is_some(), consumed) {
-        (Some(action), _, _) => action,
-        (None, true, true) => AssetAction::Transfer,
-        (None, true, false) => AssetAction::Mint,
-        (None, false, true) if matches!(standard, NftLifecycleStandard::DotBit) => {
-            AssetAction::Recycle
+    let consumed = match (passage, created_output.is_some(), consumed) {
+        (ReadPassage::None, ..) => consumed,
+        (ReadPassage::Freeze, false, true) => true,
+        // The frozen state is the transaction's consumed side.
+        (ReadPassage::RereadWithConsumedSide, true, false) => true,
+        (passage, created, consumed) => {
+            return Err(ApiError::internal(format!(
+                "nft lifecycle transaction 0x{} of 0x{} is a {passage:?} but created a cell of \
+                 it: {created}, consumed one: {consumed}",
+                hex::encode(tx_hash),
+                hex::encode(item_id)
+            )))
         }
-        (None, false, true) => AssetAction::Burn,
+    };
+    let action = match (recorded, created_output.is_some(), consumed) {
+        (Some(action), _, _) => ItemTxAction::Asset(action),
+        (None, true, true) => ItemTxAction::Asset(AssetAction::Transfer),
+        (None, true, false) => ItemTxAction::Asset(AssetAction::Mint),
+        (None, false, true) if passage == ReadPassage::Freeze => ItemTxAction::Unread,
+        (None, false, true) if matches!(standard, NftLifecycleStandard::DotBit) => {
+            ItemTxAction::Asset(AssetAction::Recycle)
+        }
+        (None, false, true) => ItemTxAction::Asset(AssetAction::Burn),
         (None, false, false) => {
             return Err(ApiError::internal(format!(
                 "invalid nft lifecycle action state: nft_id=0x{}, tx_hash=0x{}",
@@ -2698,6 +2835,166 @@ pub(super) fn dotcell_own_actions(
         .collect()
 }
 
+/// The [`ReadPassage`] of each of an item's lifecycle transactions that has
+/// one, by transaction hash (lane "protocol drift", U): the indexer's two
+/// rules, `protocol_cell::freezes` and `protocol_cell::reads_back_with_
+/// consumed_side`, over the store's rows, in chain order.
+///
+/// `.cell` has none here: its feed reads the indexer's recorded `dotcell`
+/// actions alone (a freeze is its `dotcell:unread`). For the others, each
+/// transaction that consumed a readable cell of the item and created none is
+/// asked whether it created, under that cell's type script, a cell carrying
+/// the unreadable-protocol marker (read from its outputs and their stored
+/// cells); a freeze remembers those cells. The next transaction that creates
+/// a readable cell of the item and consumes none reads it back with its
+/// consumed side when it is the consumer of one of them, or of an unreadable
+/// successor of one under the same type script (followed by their spends).
+/// Only such transactions read anything; an item no read ever refused costs
+/// one marker read per output of its last consuming transaction.
+fn read_passages(
+    state: &AppState,
+    item_id: &[u8],
+    standard: NftLifecycleStandard,
+    located: &[LocatedItemTx],
+    created_outputs: &HashMap<Vec<u8>, i16>,
+    consumed_by: &HashMap<Vec<u8>, Vec<(Vec<u8>, i16)>>,
+) -> Result<HashMap<Vec<u8>, ReadPassage>, ApiRouteError> {
+    use ckbadger_indexer::parser::protocol_cell::{
+        freezes, reads_back_with_consumed_side, ItemStandard,
+    };
+    let item_standard = match standard {
+        NftLifecycleStandard::DotCell => return Ok(HashMap::new()),
+        NftLifecycleStandard::Spore => ItemStandard::Spore,
+        NftLifecycleStandard::MnftToken => ItemStandard::MnftToken,
+        NftLifecycleStandard::DotBit => ItemStandard::DotbitAccount,
+        NftLifecycleStandard::BitCell => ItemStandard::BitCell,
+        NftLifecycleStandard::DidCkb => ItemStandard::DidCkb,
+    };
+    let error = item_read_error(item_id);
+    // A stored cell's type script hash (any cell the chain created).
+    let type_script = |tx_hash: &[u8], index: i16| -> Result<[u8; 32], ApiRouteError> {
+        state
+            .append_only_store
+            .get_cell_by_outpoint_key(&ckbadger_store::keys::encode_outpoint(tx_hash, index))
+            .map_err(error)?
+            .and_then(|cell| cell.type_script_hash())
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "item 0x{}: cell 0x{}:{index} has no stored cell with a type script",
+                    hex::encode(item_id),
+                    hex::encode(tx_hash)
+                ))
+            })
+    };
+    // The outputs of a transaction that carry the unreadable-protocol marker
+    // under `script`.
+    let unreadable_outputs = |tx_hash: &[u8],
+                              outputs_count: i16,
+                              script: &[u8; 32]|
+     -> Result<Vec<(Vec<u8>, i16)>, ApiRouteError> {
+        let mut cells = Vec::new();
+        for index in 0..outputs_count {
+            if state
+                .store
+                .get_unreadable_protocol_outpoint(tx_hash, index)
+                .map_err(error)?
+                .is_some()
+                && type_script(tx_hash, index)? == *script
+            {
+                cells.push((tx_hash.to_vec(), index));
+            }
+        }
+        Ok(cells)
+    };
+    let mut order: Vec<&LocatedItemTx> = located.iter().collect();
+    order.sort_by_key(|(_, block, index, _)| (*block, *index));
+    let mut passages = HashMap::new();
+    // The cells the read refused that the last freeze left (none: the item
+    // is not frozen).
+    let mut frozen: Vec<(Vec<u8>, i16)> = Vec::new();
+    for (tx_hash, block, index, entry) in order {
+        let created = created_outputs.get(tx_hash).copied();
+        let consumed = consumed_by.get(tx_hash);
+        match (created, consumed) {
+            (None, Some(cells)) => {
+                let mut refused = Vec::new();
+                for (cell_tx, cell_index) in cells {
+                    let script = type_script(cell_tx, *cell_index)?;
+                    let unread = unreadable_outputs(tx_hash, entry.outputs_count, &script)?;
+                    let unread_scripts = vec![script; unread.len().min(1)];
+                    if freezes(
+                        &unread_scripts,
+                        &script,
+                        (item_standard, item_id),
+                        std::iter::empty(),
+                    ) {
+                        refused.extend(unread);
+                    }
+                }
+                if refused.is_empty() {
+                    frozen.clear();
+                } else {
+                    passages.insert(tx_hash.clone(), ReadPassage::Freeze);
+                    frozen = refused;
+                }
+            }
+            (Some(output), None) if !frozen.is_empty() => {
+                let output_script = type_script(tx_hash, output)?;
+                // The unreadable cells the freeze left, followed by their
+                // spends while each spend leaves an unreadable successor.
+                let mut queue = std::mem::take(&mut frozen);
+                let mut spent_here = Vec::new();
+                while let Some((cell_tx, cell_index)) = queue.pop() {
+                    let script = type_script(&cell_tx, cell_index)?;
+                    let Some(meta) = state
+                        .store
+                        .get_consumed_cell_meta_batch(
+                            &[(cell_tx.as_slice(), cell_index)],
+                            &state.append_only_store,
+                        )
+                        .map_err(error)?
+                        .remove(&(cell_tx.clone(), cell_index))
+                    else {
+                        continue;
+                    };
+                    let (spent_block, spent_index) = meta.consumer_position();
+                    if (spent_block, spent_index) == (*block, *index) {
+                        spent_here.push(script);
+                        continue;
+                    }
+                    if (spent_block, spent_index) > (*block, *index) {
+                        continue;
+                    }
+                    let spender = state
+                        .store
+                        .get_tx_index(spent_block, spent_index)
+                        .map_err(error)?
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "item 0x{}: cell 0x{}:{cell_index} is spent at block \
+                                 {spent_block} transaction {spent_index}, which the store does \
+                                 not hold",
+                                hex::encode(item_id),
+                                hex::encode(&cell_tx)
+                            ))
+                        })?;
+                    queue.extend(unreadable_outputs(
+                        &spender.tx_hash,
+                        spender.outputs_count,
+                        &script,
+                    )?);
+                }
+                if reads_back_with_consumed_side(&spent_here, &output_script) {
+                    passages.insert(tx_hash.clone(), ReadPassage::RereadWithConsumedSide);
+                }
+            }
+            (Some(_), _) => frozen.clear(),
+            (None, None) => {}
+        }
+    }
+    Ok(passages)
+}
+
 pub(super) fn collect_nft_item_lifecycle_actions(
     state: &Arc<AppState>,
     nft_id_bytes: &[u8],
@@ -2744,9 +3041,12 @@ pub(super) fn collect_nft_item_lifecycle_actions(
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     let mut consumer_positions = Vec::new();
+    // The item's cells each consumer consumed, in `consumer_positions` order.
+    let mut consumed_cells: Vec<(Vec<u8>, i16)> = Vec::new();
     for (tx_hash, output_index) in outpoints {
         if let Some(meta) = consumed_meta.get(&(tx_hash.clone(), output_index)) {
             consumer_positions.push(meta.consumer_position());
+            consumed_cells.push((tx_hash.clone(), output_index));
         }
         // Rule M (re-sync round E, round 4, J1): a transaction can create
         // two cells of one m-NFT token id (round C, round 2, R1); its created
@@ -2758,7 +3058,8 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             .and_modify(|first| *first = (*first).max(output_index))
             .or_insert(output_index);
     }
-    for consumer in state
+    let mut consumed_by: HashMap<Vec<u8>, Vec<(Vec<u8>, i16)>> = HashMap::new();
+    for (consumer, cell) in state
         .store
         .consumer_tx_hashes(&consumer_positions)
         .map_err(|e| {
@@ -2767,8 +3068,11 @@ pub(super) fn collect_nft_item_lifecycle_actions(
                 hex::encode(nft_id_bytes)
             ))
         })?
+        .into_iter()
+        .zip(consumed_cells)
     {
         consumed_txs.insert(consumer.to_vec());
+        consumed_by.entry(consumer.to_vec()).or_default().push(cell);
     }
 
     let mut lifecycle_txs: HashSet<Vec<u8>> = created_outputs.keys().cloned().collect();
@@ -2788,6 +3092,14 @@ pub(super) fn collect_nft_item_lifecycle_actions(
     } else {
         HashMap::new()
     };
+    let passages = read_passages(
+        state,
+        nft_id_bytes,
+        standard,
+        &located,
+        &created_outputs,
+        &consumed_by,
+    )?;
     let mut rows = Vec::with_capacity(located.len());
     for (tx_hash, block_number, tx_index, entry) in located {
         let protocol_actions = if names_items {
@@ -2804,6 +3116,7 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             &tx_hash,
             created_outputs.get(&tx_hash).copied(),
             consumed_txs.contains(&tx_hash),
+            passages.get(&tx_hash).copied().unwrap_or_default(),
             &protocol_actions,
         )?;
         let mut neighbour_actions: Vec<String> = Vec::new();
@@ -2821,7 +3134,7 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             block_number,
             tx_index,
             entry,
-            action: asset_action_name(meaning.action),
+            action: item_action_name(meaning.action),
             protocol_actions: meaning.protocol_actions,
             ring_relink: meaning.ring_relink,
             acted_on: meaning.acted_on,
@@ -2961,6 +3274,7 @@ fn object_collection_detail(
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let resolved = agg.ok_or_else(|| ApiError::not_found("Object collection not found"))?;
     let activities_count = resolved.activities_count(state, &collection_id_bytes)?;
+    let mut own_unread = resolved.cluster_unread;
     let agg = resolved.aggregate;
 
     let daily = collection_capacity_deltas(
@@ -3107,6 +3421,7 @@ fn object_collection_detail(
                     permissions: super::asset_protocol::mnft_permissions(configure),
                 });
 
+                own_unread = class_entry.unread;
                 let created_at = Some(class_entry.created_at_block);
                 let owner = class_entry
                     .owner_lock_hash
@@ -3136,6 +3451,15 @@ fn object_collection_detail(
         issuer_detail,
         created_at_block,
         owner_lock_hash,
+        unread_count: agg.unread_count,
+        unread: crate::utils::unread::detail_mark(&state.store, own_unread.as_ref()).map_err(
+            |e| {
+                ApiError::internal(format!(
+                    "object collection 0x{}: {e:#}",
+                    hex::encode(&collection_id_bytes)
+                ))
+            },
+        )?,
     })
 }
 
@@ -3379,7 +3703,9 @@ pub(crate) fn list_identity_items_inner(
         // Resolve live outpoints for dotbit accounts
         let live_account_ids: Vec<Vec<u8>> = page_items
             .iter()
-            .filter(|(_, entry)| entry.is_live)
+            .filter(|(_, entry)| {
+                crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref())
+            })
             .map(|(nft_id, _)| nft_id.clone())
             .collect();
         let live_outpoints = store
@@ -3396,7 +3722,10 @@ pub(crate) fn list_identity_items_inner(
                 _ => (None, None, None),
             };
 
-            let (tx_hash, output_index) = if entry.is_live {
+            let (tx_hash, output_index) = if crate::utils::unread::reads_live(
+                entry.is_live,
+                entry.unread.as_ref(),
+            ) {
                 match live_outpoints.get(nft_id) {
                     Some((tx_hash, output_index)) => (
                         Some(format!("0x{}", hex::encode(tx_hash))),
@@ -3432,12 +3761,15 @@ pub(crate) fn list_identity_items_inner(
                 tx_hash,
                 output_index,
                 token_index: None,
+                unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
             });
         }
     } else if identity_standard == IdentityStandard::BitCell {
         let live_identity_ids: Vec<Vec<u8>> = page_items
             .iter()
-            .filter(|(_, entry)| entry.is_live)
+            .filter(|(_, entry)| {
+                crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref())
+            })
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
         let live_outpoints = get_live_item_outpoints_by_ids(
@@ -3459,20 +3791,22 @@ pub(crate) fn list_identity_items_inner(
                     )))
                 }
             };
-            let (tx_hash, output_index) = if entry.is_live {
-                let (tx_hash, output_index) = live_outpoints.get(identity_id).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "live .bit Cell identity missing outpoint index: identity_id=0x{}",
-                        hex::encode(identity_id)
-                    ))
-                })?;
-                (
-                    Some(format!("0x{}", hex::encode(tx_hash))),
-                    Some(*output_index),
-                )
-            } else {
-                (None, None)
-            };
+            let (tx_hash, output_index) =
+                if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+                    let (tx_hash, output_index) =
+                        live_outpoints.get(identity_id).ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "live .bit Cell identity missing outpoint index: identity_id=0x{}",
+                                hex::encode(identity_id)
+                            ))
+                        })?;
+                    (
+                        Some(format!("0x{}", hex::encode(tx_hash))),
+                        Some(*output_index),
+                    )
+                } else {
+                    (None, None)
+                };
 
             let (owner_lock_hash, owner_address) =
                 item_owner(store, entry.owner_lock_hash.as_deref(), network)?;
@@ -3492,13 +3826,16 @@ pub(crate) fn list_identity_items_inner(
                 tx_hash,
                 output_index,
                 token_index: None,
+                unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
             });
         }
     } else if identity_standard == IdentityStandard::DotCell {
         let resolver = super::identities::DotCellPartyResolver::new(store, network);
         let live_identity_ids: Vec<Vec<u8>> = page_items
             .iter()
-            .filter(|(_, entry)| entry.is_live)
+            .filter(|(_, entry)| {
+                crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref())
+            })
             .map(|(identity_id, _)| identity_id.clone())
             .collect();
         let live_outpoints = get_live_item_outpoints_by_ids(
@@ -3522,20 +3859,22 @@ pub(crate) fn list_identity_items_inner(
                     )))
                 }
             };
-            let (tx_hash, output_index) = if entry.is_live {
-                let (tx_hash, output_index) = live_outpoints.get(identity_id).ok_or_else(|| {
-                    ApiError::internal(format!(
-                        "live .cell name missing outpoint index: identity_id=0x{}",
-                        hex::encode(identity_id)
-                    ))
-                })?;
-                (
-                    Some(format!("0x{}", hex::encode(tx_hash))),
-                    Some(*output_index),
-                )
-            } else {
-                (None, None)
-            };
+            let (tx_hash, output_index) =
+                if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+                    let (tx_hash, output_index) =
+                        live_outpoints.get(identity_id).ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "live .cell name missing outpoint index: identity_id=0x{}",
+                                hex::encode(identity_id)
+                            ))
+                        })?;
+                    (
+                        Some(format!("0x{}", hex::encode(tx_hash))),
+                        Some(*output_index),
+                    )
+                } else {
+                    (None, None)
+                };
             // The owner is the 20-byte prefix in the name's data, resolved
             // exactly as the holders view resolves it.
             let owner = resolver.resolve(&owner_hash20)?;
@@ -3555,6 +3894,7 @@ pub(crate) fn list_identity_items_inner(
                 tx_hash,
                 output_index,
                 token_index: None,
+                unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
             });
         }
     } else {
@@ -3587,6 +3927,7 @@ pub(crate) fn list_identity_items_inner(
                 tx_hash: None,
                 output_index: None,
                 token_index: None,
+                unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
             });
         }
     }
@@ -3714,6 +4055,7 @@ fn list_spore_cluster_items(
                 tx_hash: Some(format!("0x{}", hex::encode(&entry.created_at_tx))),
                 output_index: None,
                 token_index: None,
+                unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
             })
         })
         .collect::<Result<_, ApiRouteError>>()?;
@@ -3894,8 +4236,8 @@ async fn list_object_collection_items(
             (matches!(
                 entry.standard,
                 ckbadger_store::types::ObjectStandard::MnftToken
-            ) && entry.is_live)
-                .then_some(nft_id.clone())
+            ) && crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()))
+            .then_some(nft_id.clone())
         })
         .collect();
     let mnft_live_outpoints = state
@@ -3921,21 +4263,22 @@ async fn list_object_collection_items(
                 )))
             }
         };
-        let (tx_hash, output_index) = if entry.is_live {
-            let (tx_hash, output_index) = mnft_live_outpoints.get(nft_id).ok_or_else(|| {
-                ApiError::internal(format!(
-                    "live mNFT token missing outpoint index: collection_id=0x{}, nft_id=0x{}",
-                    hex::encode(&collection_id_bytes),
-                    hex::encode(nft_id)
-                ))
-            })?;
-            (
-                Some(format!("0x{}", hex::encode(tx_hash))),
-                Some(*output_index),
-            )
-        } else {
-            (None, None)
-        };
+        let (tx_hash, output_index) =
+            if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+                let (tx_hash, output_index) = mnft_live_outpoints.get(nft_id).ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "live mNFT token missing outpoint index: collection_id=0x{}, nft_id=0x{}",
+                        hex::encode(&collection_id_bytes),
+                        hex::encode(nft_id)
+                    ))
+                })?;
+                (
+                    Some(format!("0x{}", hex::encode(tx_hash))),
+                    Some(*output_index),
+                )
+            } else {
+                (None, None)
+            };
 
         let (owner_lock_hash, owner_address) = item_owner(
             &state.store,
@@ -3958,6 +4301,7 @@ async fn list_object_collection_items(
             tx_hash,
             output_index,
             token_index: Some(token_index),
+            unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
         });
     }
 
@@ -4409,6 +4753,7 @@ mod tests {
                     &tx,
                     created,
                     true,
+                    ReadPassage::None,
                     actions,
                 )
                 .unwrap()
@@ -4420,18 +4765,18 @@ mod tests {
             Some(0),
             &[dotbit_action("renew_account", valar)],
         );
-        assert_eq!(renew.action, AssetAction::Renew);
+        assert_eq!(renew.action, ItemTxAction::Asset(AssetAction::Renew));
         assert_eq!(renew.protocol_actions, ["dotbit:renew_account"]);
         assert_eq!(renew.acted_on, ActedOn::Own);
 
         let recycle = [dotbit_action("recycle_expired_account", neighbour)];
         let rewritten = meaning(valar, recycle_tx, Some(1), &recycle);
-        assert_eq!(rewritten.action, AssetAction::Update);
+        assert_eq!(rewritten.action, ItemTxAction::Asset(AssetAction::Update));
         assert!(rewritten.protocol_actions.is_empty());
         assert_eq!(rewritten.acted_on, ActedOn::Neighbour);
 
         let recycled = meaning(neighbour, recycle_tx, None, &recycle);
-        assert_eq!(recycled.action, AssetAction::Recycle);
+        assert_eq!(recycled.action, ItemTxAction::Asset(AssetAction::Recycle));
         assert_eq!(
             recycled.protocol_actions,
             ["dotbit:recycle_expired_account"]
@@ -4456,6 +4801,7 @@ mod tests {
             &renew_tx,
             Some(0),
             true,
+            ReadPassage::None,
             &unnamed,
         )
         .unwrap_err();

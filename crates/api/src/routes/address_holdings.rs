@@ -33,6 +33,7 @@ use crate::{
     utils::{address_to_lock_script_hash, is_ckb_address, parse_hash32},
     AppState,
 };
+use ckbadger_indexer::parser::protocol_cell::ProtocolCellRead;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -256,6 +257,12 @@ struct Cell {
     /// detail serve for this cell. Always present.
     type_cell_type: String,
     display: Option<transaction_cells::CellDisplay>,
+    /// Set when the cell is under an item protocol's type script and the
+    /// protocol's read refused it (an ordinary cell: no `display`): the
+    /// protocol and why, by code and in words (`utils::unread`), the cell
+    /// detail's answer. Such a cell can be the successor of an item frozen at
+    /// its last readable state. `null` otherwise.
+    unreadable: Option<crate::utils::unread::UnreadableCellResponse>,
     expires_at: Option<u64>,
     held_since_block: Option<i64>,
     dao: Option<dao::DaoDepositResponse>,
@@ -1239,6 +1246,7 @@ fn cell_response(
     // detail serves it; the caller's context names the outpoint.
     let type_cell_type = transaction_structure::cell_type(network, typed.as_ref())
         .map_err(|(_, error)| anyhow!("type cell type: {}", error.0.message))?;
+    let mut unreadable = None;
     let mut display = if transaction_cells::has_display(network, typed.as_ref())? {
         // The cell's data, and the witness at its own output index in its
         // creating transaction (a `.cell` name's records), for the one read.
@@ -1273,12 +1281,33 @@ fn cell_response(
                 .map(|witness| witness.raw_data().to_vec());
             (data.to_vec(), own_witness)
         };
+        // The protocol's one read, made once for the display and the
+        // cell's verdict (the cell detail's two answers).
+        let read = transaction_cells::read_cell(
+            typed
+                .as_ref()
+                .context("a cell with a display has a type script")?,
+            &data,
+            state.network(),
+            own_witness.as_deref(),
+        )?;
+        if let ProtocolCellRead::Unreadable(cell) = &read {
+            unreadable = Some(crate::utils::unread::unreadable_cell(
+                &state.store,
+                hash,
+                index,
+                cell,
+            )?);
+        }
         transaction_cells::from_parts(
             &state.store,
             state.network(),
             typed.as_ref(),
             &data,
-            transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
+            transaction_cells::ProtocolRead::Item(match &read {
+                ProtocolCellRead::Item(facts) => Some(facts),
+                ProtocolCellRead::NoItemProtocol | ProtocolCellRead::Unreadable(_) => None,
+            }),
             true,
         )?
     } else {
@@ -1365,6 +1394,7 @@ fn cell_response(
         class: evidence.class,
         type_cell_type,
         display,
+        unreadable,
         expires_at,
         held_since_block,
         dao,

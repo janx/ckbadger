@@ -46,6 +46,8 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
   it('writes a .cell action in the boards’ voice, a word per action of the closed set', () => {
     expect(dotcellActionWord('register')).toBe('Registered');
     expect(dotcellActionWord('ring_relink')).toBe('Ring pointer changed');
+    // a name frozen at its last readable state (lane "protocol drift", U): never "recycled"
+    expect(dotcellActionWord('unread')).toBe('Unreadable to this explorer');
     expect(() => dotcellActionWord('fly')).toThrow(/unknown .cell action "fly"/);
     // the indexer's closed set (crates/indexer/src/db/writer/dotcell_detector.rs, action_name)
     expect(Object.keys(DOTCELL_ACTION_WORDS).sort()).toEqual(
@@ -63,6 +65,7 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
         'takeover',
         'touch',
         'transfer',
+        'unread',
       ].sort()
     );
   });

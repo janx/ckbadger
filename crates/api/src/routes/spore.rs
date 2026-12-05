@@ -218,6 +218,14 @@ pub struct ClusterResponse {
     pub owned_capacity: Option<String>,
     pub owned_knowledge: Option<String>,
     pub composition: ClusterCompositionResponse,
+    /// The cluster's own unread mark: a transaction made its cell one the
+    /// read refuses, and the fields above are the last state it read
+    /// (`utils::unread`; the detail's carries the transaction and the
+    /// cells, a list row's the block and position). `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
+    /// The cluster's Spores at their last readable state (its aggregate's
+    /// `unread_count`): counted in `spores_count` as the read left them.
+    pub unread_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -253,6 +261,11 @@ pub struct SporeResponse {
     pub is_live: bool,
     pub created_at_block: i64,
     pub media_profile: Option<SporeMediaProfileResponse>,
+    /// The Spore's unread mark: a transaction made its cell one the read
+    /// refuses, and the fields above are the last state it read
+    /// (`utils::unread`; the detail's carries the transaction and the cells,
+    /// a list row's the block and position). `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// `/spore/objects/{id}`: a spore plus the exact capacity its cell owns,
@@ -442,6 +455,7 @@ pub(super) fn spore_to_response(
         is_live: entry.is_live,
         created_at_block: entry.created_at_block,
         media_profile,
+        unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
     })
 }
 
@@ -850,6 +864,10 @@ fn build_cluster_responses_from_cached_entries(
             owned_capacity: None,
             owned_knowledge: None,
             composition: cluster_composition_from_aggregate(cluster_aggregate, spores_count)?,
+            unread: crate::utils::unread::row_mark(
+                cluster_entry.and_then(|entry| entry.unread.as_ref()),
+            ),
+            unread_count: cluster_aggregate.unread_count,
         };
         clusters.push((cluster_id, response));
     }
@@ -1252,6 +1270,14 @@ async fn get_cluster(
         owned_capacity,
         owned_knowledge,
         composition: cluster_composition_from_aggregate(&cluster_aggregate, spores_count)?,
+        unread: crate::utils::unread::detail_mark(
+            &state.store,
+            cluster_entry
+                .as_ref()
+                .and_then(|entry| entry.unread.as_ref()),
+        )
+        .map_err(|e| ApiError::internal(format!("cluster 0x{}: {e:#}", hex::encode(&id))))?,
+        unread_count: cluster_aggregate.unread_count,
     })
 }
 
@@ -1354,6 +1380,8 @@ async fn get_spore(
             let (owned_capacity, owned_knowledge) =
                 spore_owned_capacity(&id, entry.is_live, daily)?;
             let mut spore = spore_to_response(&id, &entry)?;
+            spore.unread = crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+                .map_err(|e| ApiError::internal(format!("spore {spore_id}: {e:#}")))?;
             spore.owner_address = entry
                 .owner_lock_hash
                 .as_deref()
@@ -1387,10 +1415,14 @@ async fn get_spore(
             let last = versions.last().ok_or_else(|| {
                 ApiError::internal(format!("spore {spore_id} has no canonical cell"))
             })?;
-            if last.response.is_live != entry.is_live
-                || versions[..versions.len() - 1]
-                    .iter()
-                    .any(|version| version.response.is_live)
+            if !crate::utils::unread::last_cell_agrees(
+                entry.is_live,
+                spore.unread.as_ref(),
+                last.response.is_live,
+                last.response.consumed_by_tx.as_deref(),
+            ) || versions[..versions.len() - 1]
+                .iter()
+                .any(|version| version.response.is_live)
             {
                 return Err(ApiError::internal(format!(
                     "spore {spore_id} is_live={} but its last canonical cell {}:{} is_live={}",

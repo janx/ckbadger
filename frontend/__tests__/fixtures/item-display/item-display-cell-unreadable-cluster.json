@@ -219,5 +219,13 @@
     "hashType": "data1"
   },
   "typeCellType": "spore-cluster",
-  "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5"
+  "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5",
+  "unreadable": {
+    "detail": 10,
+    "infrastructure": false,
+    "protocol": "Cluster",
+    "protocolCode": 2,
+    "reason": "data (10 bytes) is not a ClusterData table",
+    "reasonCode": 5
+  }
 }

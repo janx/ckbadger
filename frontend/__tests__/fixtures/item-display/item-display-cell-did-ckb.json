@@ -215,5 +215,6 @@
     "hashType": "type"
   },
   "typeCellType": "did-ckb",
-  "typeScriptHash": "0xf268dcabc5b7421bec5db669d548e059115093a878cb7cd8a78c098f85fe1686"
+  "typeScriptHash": "0xf268dcabc5b7421bec5db669d548e059115093a878cb7cd8a78c098f85fe1686",
+  "unreadable": null
 }

@@ -475,7 +475,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "spore/clusters",
             NERVAPE,
             serde_json::json!({
-                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0,
+                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0, "unread": 0,
                 "items": nervape_items,
             }),
         ),
@@ -483,7 +483,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "assets/objects",
             NERVAPE,
             serde_json::json!({
-                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0,
+                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0, "unread": 0,
                 "items": nervape_items,
             }),
         ),
@@ -491,7 +491,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "assets/objects",
             OTHER_CLUSTER,
             serde_json::json!({
-                "action": "mint", "minted": 1, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 0,
+                "action": "mint", "minted": 1, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 0, "unread": 0,
                 "items": [{"id": format!("0x{}", hex::encode(OTHER_SPORE)), "change": "minted"}],
             }),
         ),
@@ -792,7 +792,7 @@ async fn identity_collection_renewal_is_an_update() {
         assert_eq!(
             row_of(&page, key, &renew_tx)["collectionContext"],
             serde_json::json!({
-                "action": "update", "minted": 0, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 1,
+                "action": "update", "minted": 0, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 1, "unread": 0,
                 "items": [{"id": format!("0x{}", hex::encode(account)), "change": "updated"}],
             }),
             "{route}"
@@ -987,7 +987,7 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
     let context = |action: &str, transferred: u32, remade: u32, items: serde_json::Value| {
         serde_json::json!({
             "action": action, "minted": 0, "burned": 0, "transferred": transferred,
-            "remadeSameLock": remade, "updated": 0, "items": items,
+            "remadeSameLock": remade, "updated": 0, "unread": 0, "items": items,
         })
     };
     let expected = [
@@ -1059,7 +1059,7 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
             [0xE6; 32],
             serde_json::json!({
                 "action": "mint", "minted": 1, "burned": 0, "transferred": 0,
-                "remadeSameLock": 0, "updated": 0,
+                "remadeSameLock": 0, "updated": 0, "unread": 0,
                 "items": [{"id": id(&token(3)), "change": "minted"}],
             }),
         ),

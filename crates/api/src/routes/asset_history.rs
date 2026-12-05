@@ -400,6 +400,11 @@ pub(crate) fn parse_item_id(
         _ => parse_asset_id_max32(raw, "item ID"),
     }
 }
+/// An item's canonical cell versions, held to its row: a live item has a
+/// live cell its owner holds, a gone one none. A frozen item (its row
+/// carries the unread mark: the last state the read read, live) has no live
+/// cell the read reads (`utils::unread::reads_live`): its last readable cell
+/// is spent and the chain's is one the read refused.
 pub(crate) fn checked_versions(
     state: &AppState,
     id: &[u8],
@@ -422,7 +427,10 @@ pub(crate) fn checked_versions(
             if object.standard != expected {
                 return Err(ApiError::bad_request("Item standard mismatch"));
             }
-            (object.is_live, object.owner_lock_hash)
+            (
+                crate::utils::unread::reads_live(object.is_live, object.unread.as_ref()),
+                object.owner_lock_hash,
+            )
         }
         _ => {
             // The route's standard's item of the id (`identity_data` is keyed
@@ -440,7 +448,10 @@ pub(crate) fn checked_versions(
                 .get_identity(expected, id)
                 .map_err(|e| ApiError::internal(e.to_string()))?
                 .ok_or_else(|| ApiError::not_found("Identity not found"))?;
-            (entry.is_live, entry.owner_lock_hash)
+            (
+                crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()),
+                entry.owner_lock_hash,
+            )
         }
     };
     let data = canonical_versions(state, id, standard)

@@ -103,6 +103,9 @@ export const DOTCELL_ACTION_WORDS = {
   recycle: headword(EVENT_WORDS.dotcell.end),
   touch: 'Rewritten',
   ring_relink: 'Ring pointer changed',
+  // The indexer's action for a name whose cell this transaction made one the read refuses (store
+  // layout 15): the name is at its last readable state since. Not a protocol action of its own.
+  unread: 'Unreadable to this explorer',
 } as const satisfies Record<string, string>;
 
 /** A `.cell` action's word. */
