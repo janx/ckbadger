@@ -30,6 +30,7 @@ mod api_mempool;
 mod api_mnft_one_id_two_cells;
 mod api_network;
 mod api_numeric_validation;
+mod api_protocol_reads;
 mod api_registry_pairs;
 mod api_scripts;
 mod api_search;

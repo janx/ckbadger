@@ -302,6 +302,41 @@ describe('api', () => {
       expect(summary.dataBearing).toBe(4);
     });
 
+    // Protocol drift round, lane W: the protocols this explorer reads as items, read from the
+    // network's own route, the answer as the API states it
+    it('getProtocolReads reads the protocol reads of the page network', async () => {
+      const answer = {
+        network: 'mainnet',
+        protocols: [
+          {
+            familyId: 'dotcell-account',
+            references: [
+              {
+                codeHash: `0x${'d9'.repeat(32)}`,
+                hashType: 'type',
+                binary: {
+                  versionHash: `0x${'4e'.repeat(32)}`,
+                  registered: false,
+                  familyId: 'dotcell-account',
+                  codeCell: { txHash: `0x${'b1'.repeat(32)}`, outputIndex: 0, blockNumber: 7 },
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const seen: string[] = [];
+      server.use(
+        http.get('/api/:network/v1/protocol-reads', ({ request }) => {
+          seen.push(new URL(request.url).pathname);
+          return HttpResponse.json(answer);
+        })
+      );
+
+      expect(await api.getProtocolReads()).toEqual(answer);
+      expect(seen).toEqual(['/api/mainnet/v1/protocol-reads']);
+    });
+
     it('builds query params for getTokens with search', async () => {
       server.use(
         http.get('/api/:network/v1/tokens', ({ request }) => {

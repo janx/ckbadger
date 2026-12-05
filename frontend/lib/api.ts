@@ -3790,6 +3790,48 @@ export interface ScriptHistoryMarkerApi {
   custody: ScriptCustodyApi;
 }
 
+/**
+ * `/protocol-reads` (protocol drift round, lane W): the protocols this explorer reads as items on
+ * this network (the indexer's own set: Spore, Cluster, m-NFT issuer / class / token, did:ckb,
+ * `.bit Cell`, `.bit` AccountCell, `.cell` name), each with the pairs the registry registers for it
+ * and the binary each runs. A page asks which families are item protocols here, never a list of
+ * its own.
+ */
+export interface ProtocolReadsResponse {
+  network: string;
+  protocols: ProtocolRead[];
+}
+
+/** One protocol this explorer reads as items, by its script family. */
+export interface ProtocolRead {
+  familyId: string;
+  references: ProtocolReadReference[];
+}
+
+/** One registered reference of an item protocol and the binary it runs now. */
+export interface ProtocolReadReference {
+  codeHash: string;
+  hashType: string;
+  /**
+   * By `type`: the binary the Type ID is bound to, `null` where it runs nothing on this network
+   * (never deployed, or retired). By a data hash type: the reference itself, listed.
+   */
+  binary: ProtocolReadBinary | null;
+}
+
+export interface ProtocolReadBinary {
+  versionHash: string;
+  /**
+   * Whether the registry lists the binary (the API's one decision). `false`: the chain delivered it
+   * under the Type ID after the registry was written, and this explorer's reading of the
+   * protocol's cells was not checked against it.
+   */
+  registered: boolean;
+  familyId: string | null;
+  /** By `type`: the live code cell holding it and the block that created that cell. */
+  codeCell: { txHash: string; outputIndex: number; blockNumber: number } | null;
+}
+
 interface ScriptFamilyDetailApi {
   familyId: string;
   name: string;
@@ -6243,6 +6285,11 @@ export const api = {
     query.set('code_hash', codeHash);
     query.set('hash_type', hashType);
     return fetchApi(`/scripts/code-cell?${query}`);
+  },
+
+  /** The protocols this explorer reads as items and the binary each registered reference runs. */
+  getProtocolReads: (): Promise<ProtocolReadsResponse> => {
+    return fetchApi('/protocol-reads');
   },
 
   getCodeCells: (codeHash: string, hashType: ScriptRefHashType): Promise<CodeCellsResponse> => {

@@ -43,7 +43,7 @@ output_index`; activity cursors encode `block_num:tx_idx`; spore/cluster list cu
 
 ## Modules
 
-`api_routes()` (`crates/api/src/routes/mod.rs`) merges 19 modules.
+`api_routes()` (`crates/api/src/routes/mod.rs`) merges 20 modules.
 Four files in `routes/` are helpers rather than mounted modules: `tx_lookup.rs`
 (imported by `transactions.rs`), `proposal_window.rs` (the shared
 proposal-window scan used by `blocks.rs` and `graph.rs`), `address_presence.rs` (the one
@@ -1899,6 +1899,47 @@ disabled or empty state. A point lookup still returns not found.
 - `ScriptUsageResponse` — totals + `by_deployment: Vec<DeploymentUsage>`
 - `ScriptCapacityHistoryChartResponse` for the two capacity history routes: the `StackedAreaChartResponse` below, `historyPeak` and `firstDay`, both the history's, whatever day the window opens (`null` for an answer of no day). `historyPeak` is the first day of the history holding the greatest CKB (`capacity`), exact, read over every day from the history's first day through the answer's last day: a window that ends at the last complete day (`days`, or no `to`) states the unranged answer's peak, and a window that ends before it the history's peak through its last day (no later day is read). It was `totalPeak`, the window's own first greatest day, which a script page stated as the script's peak (code review 2026-12-04, S1). `firstDay` is the answer's first day where the window opens at or before it, and an earlier day where the window opens inside the history, so a reader knows whether the answer's first day is the history's beginning or only the window's edge.
 - `StackedAreaChartResponse` (from statistics) for capacity history charts. Each day's `values` carry `occupiedCapacity`, `freeCapacity` and `capacity`, the whole its cells hold, all three stated by the route (`held_point` in `asset_calendar.rs`, the free part by the one helper `utils::assets::free_part`, which refuses an occupied part under zero or above the whole, the day failing with its date and its operands), so a page sums nothing; the series are `occupiedCapacity` ("Occupied") and `freeCapacity` ("Free"), from one helper (`held_series`). They were `used` and `unused` (part B, the third read's S4: one name for a held point's parts on every route, as the token history and the cell versions name them).
+
+---
+
+### protocol_reads (crates/api/src/routes/protocol_reads.rs)
+
+| Method | Path                     | Handler              | Purpose                                                                                                   |
+| ------ | ------------------------ | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/protocol-reads` | `get_protocol_reads` | The protocols this explorer reads as items on this network, and the binary each registered reference runs |
+
+**Responses**
+
+- `ProtocolReadsResponse` — `network` (this API's, `mainnet` or `testnet`) and `protocols`, one
+  per item protocol the registry deploys on the network, by `familyId` (its registry file stem,
+  the family label import writes). The set is the indexer's own: the registry's protocol pairs of
+  the network (`PROTOCOL_REGISTRY.protocol_pairs_on`) whose cells the indexer's classifier
+  (`sync::classify_type_script_semantic_tag`) tags with an item protocol
+  (`CellSemanticTag::is_item_protocol`): Spore, Cluster, m-NFT issuer / class / token, did:ckb,
+  `.bit Cell`, `.bit` AccountCell, `.cell` name. Each protocol's `references` are the pairs the
+  registry registers for it there (`codeHash`, `hashType`; `type` first, then by hash type in VM
+  order and by code hash), each with the `binary` it runs:
+  - by `type`: the binary the indexer binds the Type ID to (`script_reference_to_version`, written
+    only from Type ID lineage), with `registered` (`utils::is_registered_version`, the one decision
+    the family detail's versions read), its `familyId` (its version row's) and its `codeCell`
+    (`txHash`, `outputIndex`: the live code cell under the Type ID that holds it; `blockNumber`: the
+    block that created that cell, the version's last `type_id_deployments` entry under the
+    reference). `binary` is `null` where the Type ID is bound to nothing (no live code cell under it
+    on this network: never deployed here, or retired). A binding whose live code cell is missing or
+    holds another binary, and a bound version with no row or no deployment under the reference, are
+    the store contradicting itself: a 500 naming the reference;
+  - by a data hash type: the reference itself, a binary the registry lists by definition
+    (`registered: true`, `codeCell: null`). A binary pair runs alike on either network, so a
+    protocol's data-hash references include the binaries the registry validates for the other
+    network's deployment; a store of this network holds no version row for those (`familyId:
+null`).
+
+  A Type ID reference running a binary the registry does not list is one the chain upgraded after
+  the registry was written: this explorer's reading of the protocol's cells was written against
+  the registered binaries and has not been checked against it (`ckbadger verify` F11
+  `protocol_binaries_registered`). Read only, from existing rows; the request's read view is
+  pinned as every store route's. The answer is per protocol so that what is added of each later
+  joins the same object.
 
 ---
 
