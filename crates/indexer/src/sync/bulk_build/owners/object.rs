@@ -1472,6 +1472,14 @@ impl ObjectOwner {
         // What the insert keeps of the row it reads (its creation); a frozen
         // row is late-consumed first (store layout 15), which keeps it too.
         let (frozen, created) = match self.spore_entries.get(&cluster_id) {
+            Some(entry) if entry.standard != ObjectStandard::SporeCluster => {
+                return Err(crate::db::writer::spore_or_cluster_over_the_others_row(
+                    ObjectStandard::SporeCluster,
+                    entry.standard,
+                    &cluster_id,
+                    tx.block_number,
+                ));
+            }
             Some(entry) => (
                 entry.unread.is_some().then(|| entry.clone()),
                 Some((entry.created_at_block, entry.created_at_tx.clone())),
@@ -1896,15 +1904,17 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.spore_entries.get(&spore_id).cloned();
         let existing = self.object_row_after_late_consume(false, &spore_id, existing, tx)?;
-        if existing
+        if let Some(found) = existing
             .as_ref()
-            .is_some_and(|entry| entry.standard == ObjectStandard::SporeCluster)
+            .map(|entry| entry.standard)
+            .filter(|standard| *standard != ObjectStandard::Spore)
         {
-            bail!(
-                "spore id collides with cluster entry: spore_id=0x{} block={}",
-                hex::encode(&spore_id),
-                tx.block_number
-            );
+            return Err(crate::db::writer::spore_or_cluster_over_the_others_row(
+                ObjectStandard::Spore,
+                found,
+                &spore_id,
+                tx.block_number,
+            ));
         }
 
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);

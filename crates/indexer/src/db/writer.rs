@@ -317,7 +317,9 @@ pub use dao::DaoTransition;
 pub(crate) use dao::LiveDaoBatch;
 pub use reorg::ReorgResult;
 pub use spore::IdentityTransition;
-pub(crate) use spore::{missing_spore_at_consume, spore_id_of_another_standard};
+pub(crate) use spore::{
+    missing_spore_at_consume, spore_id_of_another_standard, spore_or_cluster_over_the_others_row,
+};
 pub use statistics::calculate_knowledge_size;
 pub(crate) use statistics::DaoSnapshotBoundary;
 

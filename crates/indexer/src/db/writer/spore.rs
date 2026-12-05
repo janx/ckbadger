@@ -62,6 +62,33 @@ pub(crate) fn spore_id_of_another_standard(
     )
 }
 
+/// The one error of a Spore or Cluster cell whose creation finds the other
+/// standard's row under its id, on both sync paths (lane "protocol drift",
+/// S: the bulk sync stopped on a Spore over a Cluster's row and the live path
+/// wrote it over; neither looked at a Cluster over a Spore's row). No chain
+/// reaches it: the Spore and Cluster binaries are referenced by a data hash
+/// (`data1`), so no binary but the ones read can run them, and in each a
+/// creation's id is the Type ID of its own cell (spore-contract 0.1.0 to
+/// 0.2.2-beta.2, `lib/utils/src/lib.rs`: `verify_type_id(output_index)` →
+/// `calc_type_id(first_input, output_index)`, `blake2b.update(tx_first_input);
+/// blake2b.update(&(output_index as u64).to_le_bytes())`, the index the
+/// cell's own in `Output`; `ObjectOwner::consume_spore` quotes the group
+/// checks): two creations of one id would be one input and one output index,
+/// one cell. The store contradicts itself.
+pub(crate) fn spore_or_cluster_over_the_others_row(
+    created: ObjectStandard,
+    found: ObjectStandard,
+    id: &[u8],
+    block_number: i64,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a {created:?} cell is created under id 0x{} whose row is a {found:?}'s: block={block_number}: \
+         a Spore's and a Cluster's ids are each the Type ID of their own creation, so the store \
+         contradicts itself",
+        hex::encode(id)
+    )
+}
+
 /// How a collection's per-owner counter key encodes its owner.
 ///
 /// Every identity standard but `.cell` stores a full 32-byte lock hash. `.cell`
@@ -737,6 +764,18 @@ impl BatchWriter {
         state: &mut SporeBatchState,
     ) -> Result<()> {
         let existing = state.get_spore(self.store.as_ref(), &cluster.cluster_id)?;
+        if let Some(found) = existing
+            .as_ref()
+            .map(|entry| entry.standard)
+            .filter(|standard| *standard != ObjectStandard::SporeCluster)
+        {
+            return Err(spore_or_cluster_over_the_others_row(
+                ObjectStandard::SporeCluster,
+                found,
+                &cluster.cluster_id,
+                block_number,
+            ));
+        }
         let entry = ObjectEntry {
             unread: None,
             standard: ObjectStandard::SporeCluster,
@@ -987,6 +1026,18 @@ impl BatchWriter {
         }
 
         let existing = state.get_spore(self.store.as_ref(), &spore.spore_id)?;
+        if let Some(found) = existing
+            .as_ref()
+            .map(|entry| entry.standard)
+            .filter(|standard| *standard != ObjectStandard::Spore)
+        {
+            return Err(spore_or_cluster_over_the_others_row(
+                ObjectStandard::Spore,
+                found,
+                &spore.spore_id,
+                block_number,
+            ));
+        }
         let was_live = existing.as_ref().is_some_and(|e| e.is_live);
         let consumed_in_same_tx = state
             .spores_consumed_in_tx
