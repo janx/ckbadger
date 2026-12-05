@@ -32,6 +32,7 @@ mod api_network;
 mod api_numeric_validation;
 mod api_protocol_reads;
 mod api_registry_pairs;
+mod api_script_family_rule;
 mod api_scripts;
 mod api_search;
 mod api_spore;

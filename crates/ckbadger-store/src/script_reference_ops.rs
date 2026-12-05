@@ -54,10 +54,38 @@ impl ReferenceCode {
 /// ID reference the registry declares retired (registry 14, a family row's
 /// [`crate::RetiredTypeId`]) has the declaring family at or past its declared
 /// block, and the old rule below it.
+///
+/// THE family rule (protocol drift round, lane X, the lead's proposal; the
+/// owner rules it at the gate). Two facts, each stated by its own row, never
+/// asserted to agree, since who deploys which bytes under which Type ID is the
+/// deployer's choice:
+///
+/// - **a binary's family** (`version_families`) is what its version row
+///   holds: the registry's family for a binary it lists, else the family of
+///   the registered Type ID reference first observed deploying it, else none
+///   (`apply_type_id_lineage`, the only writer of a family the registry did
+///   not give; a later deployment under another family's reference never
+///   changes it);
+/// - **a registered Type ID reference's family** (`registered_type_ids`) is
+///   its registration's, whatever binary it runs or ran, once lineage has
+///   observed it (as before lane X: a registered reference no code cell was
+///   observed under is read as any type reference, by what it runs). A registered Type ID
+///   reference of family F that holds a binary of family G is a fact both rows
+///   can state: the binary's version row records the deployment
+///   (`type_id_deployments`), and the reference counts and is named in F.
+///
+/// An unregistered type reference and a data form have the family of what
+/// they run ([`Self::family_of_form`]).
 #[derive(Debug, Default)]
 pub struct ScriptFamilyMembershipIndex {
     version_families: std::collections::HashMap<Vec<u8>, String>,
-    type_id_families: std::collections::HashMap<Vec<u8>, String>,
+    /// Registered Type ID reference -> its registration's family.
+    registered_type_ids: std::collections::HashMap<Vec<u8>, String>,
+    /// The registered Type ID references some version row records a
+    /// deployment under: observed lineage. A registered reference no code
+    /// cell was ever observed under, running nothing, has no family (labels
+    /// alone do not invent observed lineage).
+    observed_registered_type_ids: std::collections::HashSet<Vec<u8>>,
     /// Declared retired Type ID reference -> (declaring family, retired_at_block).
     retired_type_ids: std::collections::HashMap<Vec<u8>, (String, i64)>,
     at_block: i64,
@@ -66,11 +94,13 @@ pub struct ScriptFamilyMembershipIndex {
 impl ScriptFamilyMembershipIndex {
     /// The index of `versions` and of `families`' declared retired Type ID
     /// references, read at `at_block`. Refused, the fault named: a binary or a
-    /// registered Type ID reference in two families, a registered Type ID
-    /// whose observed binaries are another family's, a reference declared
-    /// retired by two families or also registered as a version's reference,
-    /// and a code cell deployed under a declared reference at or past its
-    /// declared block (the registry contradicting itself or the chain).
+    /// registered Type ID reference in two families, a reference declared
+    /// retired by two families or also registered as a version's reference
+    /// (the registry contradicting itself), and a code cell deployed under a
+    /// declared reference at or past its declared block (the registry
+    /// contradicting the chain). A registered Type ID reference observed
+    /// deploying another family's binary is not refused: it is the chain's
+    /// fact, stated by both rows (the type's doc).
     pub fn new<'a, 'f>(
         versions: impl IntoIterator<Item = &'a crate::ScriptVersionInfo>,
         families: impl IntoIterator<Item = &'f crate::ScriptFamilyInfo>,
@@ -131,16 +161,19 @@ impl ScriptFamilyMembershipIndex {
                 if let Some((family, retired_at)) = index.retired_type_ids.get(reference) {
                     anyhow::ensure!(*block < *retired_at, "a code cell is deployed under a declared retired type-id at or past its retirement block: reference=0x{} block={block} retired_at={retired_at} binary=0x{} declared_family={family}", bytes_to_hex(reference), bytes_to_hex(&version.version_hash));
                 }
-                let Some(family) = registered.get(reference) else {
-                    continue;
-                };
-                anyhow::ensure!(version.family_id.as_ref() == Some(family),
-                    "observed registered type-id contradicts family: reference=0x{} block={} binary=0x{} registered_family={} version_family={:?}", bytes_to_hex(reference), block, bytes_to_hex(&version.version_hash), family, version.family_id);
-                index
-                    .type_id_families
-                    .insert(reference.clone(), family.clone());
+                if let Some(family) = registered.get(reference) {
+                    // A binary observed under a registered Type ID has a
+                    // family: the registry's, or (unlisted) the first
+                    // registered Type ID's to deploy it (lane X); none is a
+                    // row no writer leaves (lineage gives it one): the store
+                    // or the registry contradicting itself, refused.
+                    anyhow::ensure!(version.family_id.is_some(),
+                        "observed registered type-id contradicts family: reference=0x{} block={} binary=0x{} registered_family={} version_family=None", bytes_to_hex(reference), block, bytes_to_hex(&version.version_hash), family);
+                    index.observed_registered_type_ids.insert(reference.clone());
+                }
             }
         }
+        index.registered_type_ids = registered;
         Ok(index)
     }
 
@@ -166,6 +199,17 @@ impl ScriptFamilyMembershipIndex {
             .map(|(family, _)| family)
     }
 
+    /// The family a registered Type ID reference's registration gives it
+    /// (lane X: whatever binary it runs or ran), once lineage has observed it
+    /// (a version row records a deployment under it); `None` for a reference
+    /// no version registers by `type` or that no code cell was observed under.
+    pub fn registered_type_id_family(&self, reference_hash: &[u8]) -> Option<&str> {
+        self.registered_type_ids
+            .get(reference_hash)
+            .filter(|_| self.observed_registered_type_ids.contains(reference_hash))
+            .map(String::as_str)
+    }
+
     /// Every declared retired Type ID reference in force at the index's block,
     /// with the family it has there (none below its declared block).
     pub fn declared_references(&self) -> impl Iterator<Item = (&[u8], &str)> {
@@ -176,8 +220,9 @@ impl ScriptFamilyMembershipIndex {
     }
 
     /// THE family of one reference form from what it runs (the one rule,
-    /// lane rd/api-lock-names): one binary, its family (a Type ID reference's
-    /// observed lineage first); several live binaries, the family they are
+    /// lane rd/api-lock-names): one binary, its family (a registered Type ID
+    /// reference's registration first, whatever binary it runs: lane X);
+    /// several live binaries, the family they are
     /// ALL versions of, else none (several families, or any binary outside
     /// the registry: a second binary stood beside a registered one does not
     /// earn the registered family's name or count); no binary, the family of
@@ -245,20 +290,23 @@ impl ScriptFamilyMembershipIndex {
                     }
                     return Ok(Some(family));
                 }
-                let historical_family = self.type_id_families.get(reference_hash);
-                let current_family =
-                    current_version_hash.and_then(|hash| self.version_families.get(hash));
-                if let (Some(historical), Some(current)) = (historical_family, current_version_hash)
-                {
-                    anyhow::ensure!(current_family == Some(historical), "current type-id binary contradicts observed family: reference=0x{} binary=0x{} historical_family={} current_family={:?}", bytes_to_hex(reference_hash), bytes_to_hex(current), historical, current_family);
+                // A registered Type ID reference observed deploying code (its
+                // lineage: a version row records a deployment under it): its
+                // registration's family, whatever binary it runs or ran (lane
+                // X: a registered Type ID of family F running a binary of
+                // family G is the chain's fact, not a contradiction).
+                if let Some(family) = self.registered_type_id_family(reference_hash) {
+                    return Ok(Some(family));
                 }
-                // These are separate facts: known lineage determines family
-                // even with no executable; an active binary can supply its
-                // imported family before any Type ID lineage is observed.
-                Ok(match historical_family {
-                    Some(family) => Some(family.as_str()),
-                    None => current_family.map(String::as_str),
-                })
+                // Any other type reference: the family of the binary it runs
+                // (an unregistered Type ID copy follows its code and has none
+                // once retired; a registered reference no code cell was
+                // observed under, a generic type script the registry
+                // registers by `type` among them, is read as any type
+                // reference: labels alone do not invent observed lineage).
+                Ok(current_version_hash
+                    .and_then(|hash| self.version_families.get(hash))
+                    .map(String::as_str))
             }
             _ => anyhow::bail!(
                 "unsupported family reference hash type: reference=0x{} hash_type={}",
@@ -693,9 +741,15 @@ mod tests {
             "labels alone do not invent observed lineage"
         );
         assert_eq!(index.resolve_family(&[0x99; 32], 1, None).unwrap(), None);
-        assert!(index
-            .resolve_family(&reference, 1, Some(&[0x99; 32]))
-            .is_err());
+        // Lane X (re-pinned: this pinned a refusal): a registered Type ID
+        // running a binary of another family, or of none, is its
+        // registration's family.
+        assert_eq!(
+            index
+                .resolve_family(&reference, 1, Some(&[0x99; 32]))
+                .unwrap(),
+            Some("family")
+        );
         assert!(index
             .resolve_family(&old.version_hash, 0, Some(&new.version_hash))
             .is_err());
@@ -710,6 +764,112 @@ mod tests {
             .to_string();
         assert!(error.contains("conflicting families"));
         assert!(error.contains(&hex::encode(reference)));
+    }
+
+    /// Protocol drift round, lane X (testnet, read from a node on 2026-12-06):
+    /// USDI Asset's registered Type ID `0xcc9dc33e…7037` first deployed the
+    /// standard xUDT binary `0x50bd8d66…1b95` (block 15,069,956), which the
+    /// registry lists under xUDT's own Type ID `0x25c29dc3…75bb`, and ran it
+    /// until block 15,880,637 replaced it with USDI Asset's binary
+    /// `0x28a734e1…94d8`. Each row states its own fact: the binary stays xUDT's
+    /// (the registry's word for it), the Type ID counts and is named as USDI
+    /// Asset's (its registration's), whatever it runs; no index refuses it.
+    #[test]
+    fn a_registered_type_id_running_another_familys_binary_keeps_its_registrations_family() {
+        use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
+        let hash = |text: &str| hex::decode(text).unwrap();
+        let xudt_type_id = hash("25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb");
+        let usdi_type_id = hash("cc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037");
+        let xudt_binary = hash("50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95");
+        let usdi_binary = hash("28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8");
+        let xudt = |deployments: Vec<(Vec<u8>, i64)>| ScriptVersionInfo {
+            version_hash: xudt_binary.clone(),
+            family_id: Some("xudt".into()),
+            registered_references: vec![(xudt_type_id.clone(), 1), (xudt_binary.clone(), 2)],
+            type_id_deployments: deployments,
+            ..Default::default()
+        };
+        let usdi = |deployments: Vec<(Vec<u8>, i64)>| ScriptVersionInfo {
+            version_hash: usdi_binary.clone(),
+            family_id: Some("usdi-asset".into()),
+            registered_references: vec![(usdi_type_id.clone(), 1)],
+            type_id_deployments: deployments,
+            ..Default::default()
+        };
+        // Before 15,069,956, between, after 15,880,637: what the reference
+        // runs, and the version rows' deployments there.
+        for (height, usdi_runs, xudt_row, usdi_row) in [
+            (
+                15_069_955,
+                None,
+                xudt(vec![(xudt_type_id.clone(), 1)]),
+                usdi(vec![]),
+            ),
+            (
+                15_069_956,
+                Some(xudt_binary.clone()),
+                xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                usdi(vec![]),
+            ),
+            (
+                15_880_637,
+                Some(usdi_binary.clone()),
+                xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                usdi(vec![(usdi_type_id.clone(), 15_880_637)]),
+            ),
+        ] {
+            let index = ScriptFamilyMembershipIndex::new(
+                [&xudt_row, &usdi_row],
+                std::iter::empty(),
+                height,
+            )
+            .unwrap_or_else(|error| panic!("at {height}: {error:#}"));
+            assert_eq!(
+                index
+                    .resolve_family(&xudt_type_id, 1, Some(&xudt_binary))
+                    .unwrap(),
+                Some("xudt"),
+                "xUDT's own Type ID at {height}"
+            );
+            for kind in [0, 2, 4] {
+                assert_eq!(
+                    index.resolve_family(&xudt_binary, kind, None).unwrap(),
+                    Some("xudt"),
+                    "the xUDT binary by a data hash type at {height}"
+                );
+            }
+            assert_eq!(
+                index
+                    .resolve_family(&usdi_type_id, 1, usdi_runs.as_deref())
+                    .unwrap(),
+                usdi_runs.as_ref().map(|_| "usdi-asset"),
+                "USDI Asset's Type ID at {height}: its registration's family once it runs code"
+            );
+        }
+        // Retired after the replacement's own retirement, the reference keeps
+        // its family (observed lineage), whatever it ran.
+        let index = ScriptFamilyMembershipIndex::new(
+            [
+                &xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                &usdi(vec![(usdi_type_id.clone(), 15_880_637)]),
+            ],
+            std::iter::empty(),
+            20_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            index.resolve_family(&usdi_type_id, 1, None).unwrap(),
+            Some("usdi-asset")
+        );
     }
 
     #[test]
@@ -756,9 +916,14 @@ mod tests {
             index.resolve_family(&[0x52; 32], 1, None).unwrap(),
             Some("a")
         );
-        assert!(index
-            .resolve_family(&[0x51; 32], 1, Some(&b.version_hash))
-            .is_err());
+        // Lane X (re-pinned: this pinned a refusal): a registered Type ID
+        // running another family's binary is its registration's family.
+        assert_eq!(
+            index
+                .resolve_family(&[0x51; 32], 1, Some(&b.version_hash))
+                .unwrap(),
+            Some("a")
+        );
     }
 
     #[test]

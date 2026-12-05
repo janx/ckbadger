@@ -4504,4 +4504,52 @@ No service restart or user-store mutation is part of this source fix.
 `crates/indexer/src/db/writer/addresses.rs`,
 `crates/indexer/tests/fixtures/native_typeid_lineage_mainnet_startup_cases.json`
 
-_Last updated: 2026-10-27_
+### PROTO-015: A registered Type ID running another family's binary stopped a testnet sync
+
+**Date**: 2026-12-06
+
+**Symptom**: The protocol drift round's first testnet bed (a scratch store from genesis, by the
+integration build of 2026-12-05) read every block to 23,287,707 and stopped in bulk finalize,
+phase 5 `owners_build`: a WARN `type-id lineage priority: rebinding binary to registered template
+family block=15069956 reference=0xcc9dc33e…7037 binary=0x50bd8d66…1b95 expected=Some("usdi-asset")
+actual=xudt`, then `registered type-id resolved outside its observed binary family:
+reference=0x25c29dc3…75bb binary=0x50bd8d66…1b95 family=Some("xudt")`. No store of main had met
+testnet before; no release tag holds the code.
+
+**Chain facts** (a testnet node, read 2026-12-06): USDI Asset's registered Type ID
+`0xcc9dc33e…7037` (args `0xf0bad054…0f0b`, `usdi-asset.toml`) first deployed, at block 15,069,956
+(`0x03d02948…4e61:0`), the standard xUDT binary `0x50bd8d66…1b95` (33,696 bytes), which
+`xudt.toml` lists under xUDT's own Type ID `0x25c29dc3…75bb`; block 15,880,637
+(`0xaec423c2…4fee:0`) replaced it with USDI Asset's own `0x28a734e1…94d8` (107,920 bytes, live).
+For 810,681 blocks one binary ran under two registered Type IDs of two families. Mainnet met the
+shape once (USDI's mainnet Type ID deploys the xUDT binary) and it was answered by a registry
+edit (`ee1f3a1e`), which a later deployer undoes.
+
+**Root cause**: The script registry code held "one binary, one family" as an invariant about
+other people's deployments. `apply_type_id_lineage` re-labelled the binary as the Type ID's family
+(name, words, registrations cleared: a false row), the rollup then refused xUDT's own Type ID
+running its own binary, and the same assertion stood in `ScriptFamilyMembershipIndex::new` /
+`resolve_family` (which the API builds per request: every script route would answer 500) and in
+label import's preflight (every restart refused).
+
+**Fix** (lane X; the rule is the lead's proposal for the owner's gate): the two facts are stated
+by their own rows and never asserted to agree. A binary's family is the registry's word for it,
+else the family of the registered Type ID first observed deploying it (chain order on both sync
+paths: the bulk path recorded deployments by block only and ordered a block's by type hash; it
+now keeps block, transaction and output), else none; no deployment re-labels it. A registered Type
+ID reference's family is its registration's, whatever it runs. The rollup counts a version by the
+references that run it now and a family by its reference forms; nothing stops on the shape. The
+API answers which registered Type IDs of other families deployed a version and which binaries of
+other families a family's Type IDs ran, and "registered" (lane W) is registered for the
+reference's family.
+
+**Store boundary / re-sync required**: `domain` only (version and family rows, the same CFs);
+no append-only write. Layout 15 (unreleased) carries the change; a testnet store must be built by
+a build with the fix.
+
+**Files**: `crates/ckbadger-store/src/script_reference_ops.rs`,
+`crates/indexer/src/db/writer/addresses.rs`, `crates/indexer/src/sync/bulk_build/owners/script.rs`,
+`crates/indexer/src/label_import.rs`, `crates/api/src/utils/script_naming.rs`,
+`crates/api/src/routes/{scripts,cells,protocol_reads}.rs`
+
+_Last updated: 2026-12-06_

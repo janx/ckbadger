@@ -1741,10 +1741,18 @@ fn family_member_reference_forms(
             }
             continue;
         }
-        if member
-            .current_version_hash
-            .as_ref()
-            .is_some_and(|hash| !allowed_versions.contains(hash))
+        // A registered Type ID of this family may run another family's
+        // binary (lane X: the family rule): its form is the family's member
+        // while its code is not one of the family's versions. Any other form
+        // runs a version of its own family.
+        let registered_type_id_of_family = member.hash_type == 1
+            && family_id.is_some()
+            && membership.registered_type_id_family(&member.reference_hash) == family_id;
+        if !registered_type_id_of_family
+            && member
+                .current_version_hash
+                .as_ref()
+                .is_some_and(|hash| !allowed_versions.contains(hash))
         {
             return Err(ApiError::internal(format!(
                 "script family membership resolved to an unlisted version: context={}, reference_hash=0x{}, hash_type={}",
@@ -1985,6 +1993,7 @@ fn script_version_to_detail_response(
     family: Option<&ckbadger_store::types::ScriptFamilyInfo>,
     observed_references: Vec<ScriptObservedReferenceResponse>,
     cells: VersionCells,
+    deployed_under_other_families: Vec<crate::response::ScriptDeploymentUnderOtherFamilyResponse>,
 ) -> Result<ScriptVersionDetailResponse, ApiRouteError> {
     let words = crate::utils::version_words(version_hash, info, family)
         .map_err(|error| ApiError::internal(format!("{error:#}")))?;
@@ -2015,8 +2024,13 @@ fn script_version_to_detail_response(
         script_kind: version_script_kind(info),
         website: words.as_ref().and_then(|words| words.website.clone()),
         deprecated: info.deprecated,
-        registered: crate::utils::is_registered_version(version_hash, info)
-            .map_err(|error| ApiError::internal(format!("{error:#}")))?,
+        // Registered for the family whose page lists it (lane X: one rule).
+        registered: crate::utils::is_registered_for_reference(
+            version_hash,
+            info,
+            family.map(|family| family.family_id.as_str()),
+        )
+        .map_err(|error| ApiError::internal(format!("{error:#}")))?,
         canonical_reference_hash: info
             .canonical_reference_hash
             .as_ref()
@@ -2036,6 +2050,7 @@ fn script_version_to_detail_response(
         code_cells_total,
         deployments,
         references: observed_references,
+        deployed_under_other_families,
     })
 }
 
@@ -2466,9 +2481,15 @@ fn build_lookup_info(
             .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
         code_cell_output_index: code_cell
             .map(|(_, output_index, _, _, _)| i32::from(*output_index)),
+        // Registered for the pair's family (lane X): a registered Type ID
+        // running another family's binary is not.
         registered: Some(
-            crate::utils::is_registered_version(version_hash, version_info)
-                .map_err(|error| ApiError::internal(format!("{error:#}")))?,
+            crate::utils::is_registered_for_reference(
+                version_hash,
+                version_info,
+                pair.family_id().as_deref(),
+            )
+            .map_err(|error| ApiError::internal(format!("{error:#}")))?,
         ),
         cells_count,
         live_cells_count,
@@ -3059,11 +3080,49 @@ async fn get_script(
             .map(|(hash, _)| hash.as_slice())
             .collect::<Vec<_>>(),
     )?;
+    // Where a registered Type ID and the binary it ran are two families'
+    // (lane X): both ways, from the one list.
+    let all_versions = state
+        .store
+        .list_script_versions()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let all_families: HashMap<String, ckbadger_store::types::ScriptFamilyInfo> = state
+        .store
+        .list_script_families()
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .into_iter()
+        .collect();
+    let membership =
+        crate::utils::script_membership(&state.store, &all_versions, all_families.values())
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+    let across = crate::utils::deployments_across_families(&all_versions, &membership);
+    let name_of = |id: &str| -> Result<String, ApiRouteError> {
+        all_families
+            .get(id)
+            .map(|row| crate::utils::family_name(row).to_string())
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "script family detail: family {id} has no family row"
+                ))
+            })
+    };
     let mut versions = family_versions
         .iter()
         .zip(cells)
         .map(|((version_hash, version_info), cells)| {
             let refs = observed_references.remove(version_hash).unwrap_or_default();
+            let under_others = across
+                .iter()
+                .filter(|crossing| &crossing.version_hash == version_hash)
+                .map(|crossing| {
+                    Ok(crate::response::ScriptDeploymentUnderOtherFamilyResponse {
+                        type_script_hash: format!("0x{}", hex::encode(&crossing.type_script_hash)),
+                        family_id: crossing.type_id_family.clone(),
+                        family_name: name_of(&crossing.type_id_family)?,
+                        block_number: crossing.block_number,
+                    })
+                })
+                .collect::<Result<Vec<_>, ApiRouteError>>()?;
             script_version_to_detail_response(
                 &state,
                 version_hash,
@@ -3071,9 +3130,27 @@ async fn get_script(
                 Some(&family),
                 refs,
                 cells,
+                under_others,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let binaries_of_other_families = across
+        .iter()
+        .filter(|crossing| crossing.type_id_family == family_id)
+        .map(|crossing| {
+            Ok(crate::response::ScriptBinaryOfOtherFamilyResponse {
+                version_hash: format!("0x{}", hex::encode(&crossing.version_hash)),
+                family_id: crossing.version_family.clone(),
+                family_name: crossing
+                    .version_family
+                    .as_deref()
+                    .map(name_of)
+                    .transpose()?,
+                type_script_hash: format!("0x{}", hex::encode(&crossing.type_script_hash)),
+                block_number: crossing.block_number,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiRouteError>>()?;
 
     let history = script_history(
         &state,
@@ -3119,6 +3196,7 @@ async fn get_script(
         references: all_references,
         code_classes,
         history,
+        binaries_of_other_families,
     })
 }
 

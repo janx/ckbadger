@@ -376,9 +376,10 @@ hash_type`: Zero Lock is `(0x00…00, data)`, Type ID is `(0x…545950455f4944, 
   (`ckbadger_store::ReferenceCode`, decided by `ScriptFamilyMembershipIndex::family_of_form`, the
   one function the indexer's family counts and every API name read, so counting and naming agree):
   - by `data*`: the binary whose data hash it is;
-  - a native Type ID reference: the binary its Type ID is bound to (the indexer's
-    `script_reference_to_version` binding, written only from Type ID lineage), or, retired, the
-    family of its observed lineage; a retired one the registry declares as a script of its own
+  - a registered native Type ID reference: its registration's family, whatever binary it runs or
+    ran, from its first observed deployment (lane X); an unregistered one: the binary its Type ID
+    is bound to (the indexer's `script_reference_to_version` binding, written only from Type ID
+    lineage), and, retired, none; a retired one the registry declares as a script of its own
     (registry 14) has, from its declared block on, the declaring family, and nothing beside its
     name (it is the registry's own reference for that script);
   - a generic (non Type ID) type reference: the binaries its live code cells hold (only code is a
@@ -857,8 +858,23 @@ never add registrations or replace the imported preferred canonical reference. T
 entry for that binary is the preferred display reference; the complete registration set is sorted
 and deduplicated independently of that preference.
 `ScriptVersionInfo.type_id_deployments` separately stores exact `(type_script_hash, block_number)`
-observations of ELF code. Only registered Type ID lineage propagates permanent family membership
-to newly observed binaries. An unregistered Type ID may deploy binaries from different families;
+observations of ELF code, in chain order (block, transaction, output: the order both sync paths
+apply them in). Only registered Type ID lineage propagates permanent family membership
+to newly observed binaries. **The family rule** (protocol drift round, lane X; store layout 15):
+a version row's `family_id` is what the registry says of that binary (a version entry by its data
+hash); for a binary the registry does not list, the family of the registered Type ID reference
+first observed deploying it; else none. A later deployment under another family's registered
+Type ID never changes it (no path re-labels a version row; before lane X lineage re-labelled the
+binary as the Type ID's family and cleared its registrations, and the rollup then stopped on the
+binary's own family's Type ID). A registered Type ID reference's family is its registration's,
+whatever binary it runs or ran (`ScriptFamilyMembershipIndex`, the one rule the rollup, label
+import and the API read). So a registered Type ID of family F holding a binary of family G is a
+fact both rows state: the binary's row records the deployment and stays G's; the reference is
+counted and named in F; the version's usage is the sum over the references that run it now (F's
+reference among them while it runs it), a family's usage the sum over its reference forms, each
+form in one family. The testnet USDI Asset Type ID ran the xUDT binary from block 15,069,956 to
+15,880,637 (`docs/POSTMORTEM.md`, PROTO-015). A binary observed under a registered Type ID with
+no family is a row no writer leaves (lineage gives it one), refused by the index and label import. An unregistered Type ID may deploy binaries from different families;
 its active binary determines its current family without creating a permanent registration, and
 retired it has none, except a retired Type ID reference the registry declares as a script of its
 own (registry 14, `ScriptFamilyInfo.retired_type_id`): at or past its declared block it has the
@@ -886,8 +902,8 @@ family attribution fails with reference, binary and block context instead of bei
 A version row's `name`, `description`, `website` and `category` are copies of its family's, and
 nothing reads them (lane I6B). The registry gives a version no words of its own (a version entry
 has no `name`); label import copies its family's into a registered version, and the block writer
-copies its registered template's into a Type ID lineage version when it binds the binary
-(`apply_type_id_lineage`, both sync paths). A rename in the registry reaches the family row, its
+copies its registered template's into a Type ID lineage version when it first binds a binary of
+no family (`apply_type_id_lineage`, both sync paths; a binary that has a family keeps its words). A rename in the registry reaches the family row, its
 `script_family_by_name` row and the registered versions, never a lineage copy. Every reader takes a
 version's words from its family row (`ckbadger_api::utils::version_words`, one rule; a version with
 no family has none, and one that holds a name all the same is refused). The four copies, and
@@ -1135,7 +1151,11 @@ namespace includes:
   stated under "Protocol items the read cannot read" above): `ObjectEntry`, `IdentityEntry` and `DotCellRingRoot` gain a last field, `unread`, and
   the three collection aggregates `unread_count`, so every such row's bytes change; the
   unreadable-protocol marker (`object_outpoints` `0x05`) holds protocol ‖ reason ‖ detail instead
-  of nothing, and the DAS root AccountCell moves to its own kind (`0x09`). A layout-14 store
+  of nothing, and the DAS root AccountCell moves to its own kind (`0x09`). Lane X (same layout,
+  no row format change): a version row's family is the family rule's (above) on both paths, never
+  re-labelled by a deployment under another family's registered Type ID, and the bulk path applies
+  Type ID deployments in chain order, so a layout-15 store of a chain with that shape holds rows a
+  store written before lane X does not (testnet: no such store finished a sync). A layout-14 store
   recorded the testnet `.cell` name `up1127consent`, rewritten into data layout 4 at block
   23,206,788, as recycled. No column family changes. A store stamped 2, 3, 4, 5, 6, 7, 8, 9, 10,
   11, 12, 13 or 14 is refused.

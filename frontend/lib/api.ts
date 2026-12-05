@@ -3856,6 +3856,20 @@ interface ScriptFamilyDetailApi {
   references?: ScriptObservedReferenceApi[];
   codeClasses?: ScriptCodeClassTotalApi[];
   history?: ScriptHistoryMarkerApi[];
+  /**
+   * The binaries the family's registered Type IDs deployed that are other families' versions
+   * (protocol drift round, lane X): `versions` lists the family's own binaries only.
+   */
+  binariesOfOtherFamilies?: ScriptBinaryOfOtherFamilyApi[];
+}
+
+/** A binary a family's registered Type ID deployed that is another family's version (lane X). */
+export interface ScriptBinaryOfOtherFamilyApi {
+  versionHash: string;
+  familyId: string | null;
+  familyName: string | null;
+  typeScriptHash: string;
+  blockNumber: number;
 }
 
 interface ScriptQueryParams {
