@@ -5143,8 +5143,12 @@ mod tests {
     }
 
     /// An AccountCell output whose protocol facts named no account (the DAS
-    /// root AccountCell) materializes the unindexed-outpoint marker live sync
-    /// reads after the handoff — and no account row.
+    /// root AccountCell) materializes the never-an-item row live sync reads
+    /// after the handoff — and no account row. Re-pinned for store layout 15
+    /// (lane "protocol drift", T): the facts builder keeps the read's verdict
+    /// on the transaction (`TxUnread`), which a hand-built transaction now
+    /// carries, and the root, protocol infrastructure, has its own kind
+    /// (0x09, value empty) instead of the unreadable-protocol marker (0x05).
     #[test]
     fn object_owner_records_unindexed_account_cell_outpoint_marker() {
         let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
@@ -5152,7 +5156,17 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx = ResolvedTxFacts {
-            unread: None,
+            unread: Some(Box::new(crate::sync::bulk_build::facts::TxUnread {
+                outputs: vec![(
+                    1,
+                    crate::parser::protocol_cell::UnreadableProtocolCell {
+                        protocol: crate::parser::protocol_cell::DOTBIT_ACCOUNT,
+                        reason: crate::parser::protocol_cell::UnreadableReason::DasRootAccountCell,
+                        infrastructure: true,
+                    },
+                )],
+                frozen: Vec::new(),
+            })),
             tx_hash: [0x35; 32],
             block_number: 310,
             block_hash: [0xa5; 32],
@@ -5202,7 +5216,13 @@ mod tests {
                 Ok(())
             })
             .expect("emit snapshot rows");
-        let marker = keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec();
+        let marker = keys::encode_protocol_infrastructure_outpoint_key(&[0x35; 32], 1).to_vec();
+        assert!(
+            !rows.iter().any(|row| row.cf_name == CF_OBJECT_OUTPOINTS
+                && row.key
+                    == keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec()),
+            "the root is no unreadable cell"
+        );
         assert!(
             !rows.iter().any(|row| row.cf_name == CF_STATS_MNFT),
             "stats_mnft holds statistics only"
