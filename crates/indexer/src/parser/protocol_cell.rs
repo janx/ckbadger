@@ -1099,38 +1099,7 @@ mod tests {
     /// the DAS root AccountCell (infrastructure: its own kind).
     #[test]
     fn every_reason_has_its_stable_code_its_protocol_and_its_text() {
-        use ckbadger_store::unread::{protocol_code as p, reason_code as r};
-        let mut not_utf8 = b"ab".to_vec();
-        not_utf8.push(0xff);
-        let utf8 = std::str::from_utf8(&not_utf8).unwrap_err();
-        let cases: Vec<(UnreadableReason, u8, u8, u64, String)> = vec![
-            (UnreadableReason::SporeIdWidth { len: 31 }, p::SPORE, r::SPORE_ID_WIDTH, 31, "type args are 31 bytes, a Spore id is 32".into()),
-            (UnreadableReason::SporeData { len: 3 }, p::SPORE, r::SPORE_DATA, 3, "data (3 bytes) is not a SporeData table".into()),
-            (UnreadableReason::SporeClusterIdWidth { len: 5 }, p::SPORE, r::SPORE_CLUSTER_ID_WIDTH, 5, "cluster id is 5 bytes, a Cluster id is 32".into()),
-            (UnreadableReason::ClusterIdWidth { len: 2 }, p::CLUSTER, r::CLUSTER_ID_WIDTH, 2, "type args are 2 bytes, a Cluster id is 32".into()),
-            (UnreadableReason::ClusterData { len: 7 }, p::CLUSTER, r::CLUSTER_DATA, 7, "data (7 bytes) is not a ClusterData table".into()),
-            (UnreadableReason::MnftIssuerTypeScriptHashWidth { len: 0 }, p::MNFT_ISSUER, r::MNFT_ISSUER_TYPE_SCRIPT_HASH_WIDTH, 0, "type script hash is 0 bytes".into()),
-            (UnreadableReason::MnftIssuerData { len: 4 }, p::MNFT_ISSUER, r::MNFT_ISSUER_DATA, 4, "data (4 bytes) is not m-NFT issuer data".into()),
-            (UnreadableReason::MnftClassIdWidth { len: 23 }, p::MNFT_CLASS, r::MNFT_CLASS_ID_WIDTH, 23, "type args are 23 bytes, an m-NFT class id is 24".into()),
-            (UnreadableReason::MnftClassData { len: 9 }, p::MNFT_CLASS, r::MNFT_CLASS_DATA, 9, "data (9 bytes) is not m-NFT class data".into()),
-            (UnreadableReason::MnftTokenIdWidth { len: 27 }, p::MNFT_TOKEN, r::MNFT_TOKEN_ID_WIDTH, 27, "type args are 27 bytes, an m-NFT token id is at least 28".into()),
-            (UnreadableReason::MnftTokenData { len: 10 }, p::MNFT_TOKEN, r::MNFT_TOKEN_DATA, 10, "data (10 bytes) is not m-NFT token data".into()),
-            (UnreadableReason::MnftNotADeployment { script: None }, p::MNFT_TOKEN, r::MNFT_NOT_A_DEPLOYMENT, 0, "the m-NFT tag's type script is None, not an m-NFT deployment".into()),
-            (UnreadableReason::DidCkbIdWidth { len: 33 }, p::DID_CKB, r::DID_CKB_ID_WIDTH, 33, "type args are 33 bytes, a did:ckb item id is 20 to 32".into()),
-            (UnreadableReason::BitCellData { len: 1 }, p::BIT_CELL, r::BIT_CELL_DATA, 1, "data (1 bytes) names no .bit account".into()),
-            (UnreadableReason::BitCellIdArgs { len: 31 }, p::BIT_CELL, r::BIT_CELL_ID_ARGS, 31, "type args (31 bytes) are neither empty nor a non-zero 32-byte id".into()),
-            (UnreadableReason::DasRootAccountCell, p::DOTBIT_ACCOUNT, r::DAS_ROOT_ACCOUNT_CELL, 0, "DAS root AccountCell, not an account".into()),
-            (UnreadableReason::DotbitAccountData { len: 12 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_DATA, 12, "unparseable DotBit AccountCell: its data (12 bytes) names no account".into()),
-            (UnreadableReason::DotbitAccountIdWidth { len: 19 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_ID_WIDTH, 19, "account id is 19 bytes, expected 20".into()),
-            (UnreadableReason::DotCellNamespaceWidth { len: 19 }, p::DOTCELL_NAME, r::DOTCELL_NAMESPACE_WIDTH, 19, "type args are 19 bytes, a .cell namespace is 20".into()),
-            (UnreadableReason::DotCellForeignNamespace { args: [0x86; 20], namespace: [0x25; 20] }, p::DOTCELL_NAME, r::DOTCELL_FOREIGN_NAMESPACE, 0, format!("type args 0x{} are not this network's .cell namespace 0x{}", "86".repeat(20), "25".repeat(20))),
-            (UnreadableReason::DotCellName(DotCellNameError::TooShort { len: 10 }), p::DOTCELL_NAME, r::DOTCELL_DATA_TOO_SHORT, 10, "dotcell name data too short: len=10 need>=98".into()),
-            (UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout { version: 4 }), p::DOTCELL_NAME, r::DOTCELL_UNSUPPORTED_LAYOUT, 4, "dotcell layout version 4 unsupported (expected 3)".into()),
-            (UnreadableReason::DotCellName(DotCellNameError::LabelNotUtf8(utf8)), p::DOTCELL_NAME, r::DOTCELL_LABEL_NOT_UTF8, 2, format!("dotcell label is not UTF-8: {utf8}")),
-            (UnreadableReason::DotCellNoOwnWitness, p::DOTCELL_NAME, r::DOTCELL_NO_OWN_WITNESS, 0, "no witness at its output index".into()),
-            (UnreadableReason::DotCellRecords(DotCellRecordsError::Mismatch { cell: [1; 32], payload: [2; 32] }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_MISMATCH, 0, format!("records: dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}", "01".repeat(32), "02".repeat(32))),
-            (UnreadableReason::DotCellRecords(DotCellRecordsError::Unreadable { message: "WitnessArgs too short: 3 bytes".into() }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_UNREADABLE, 0, "records: WitnessArgs too short: 3 bytes".into()),
-        ];
+        let cases = every_reason();
         assert_eq!(
             cases.len(),
             ckbadger_store::unread::REASON_PROTOCOLS.len(),
@@ -1162,6 +1131,97 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Lane "protocol drift", U, step 1: the words the API, verify, the CLI
+    /// and the TUI give a stored reason (`ckbadger_store::unread::
+    /// reason_words`, from its code and detail alone) ARE the read's own text
+    /// wherever that text needs nothing else; the five reasons whose text
+    /// names what the store does not keep are named here with their general
+    /// words. The protocol's name from its stored code is the read's name.
+    #[test]
+    fn the_words_of_a_stored_reason_are_the_reads_own_text() {
+        use ckbadger_store::unread::{protocol_name, reason_code as r, reason_words};
+        let general: Vec<(u8, &str)> = vec![
+            (
+                r::MNFT_NOT_A_DEPLOYMENT,
+                "the m-NFT tag's type script is not an m-NFT deployment",
+            ),
+            (
+                r::DOTCELL_FOREIGN_NAMESPACE,
+                "type args are not this network's .cell namespace",
+            ),
+            (
+                r::DOTCELL_LABEL_NOT_UTF8,
+                "dotcell label is not UTF-8 from index 2",
+            ),
+            (
+                r::DOTCELL_RECORDS_MISMATCH,
+                "records: dotcell records hash mismatch",
+            ),
+            (
+                r::DOTCELL_RECORDS_UNREADABLE,
+                "records: the witness or its records payload does not decode",
+            ),
+        ];
+        for (reason, protocol, code, detail, text) in every_reason() {
+            assert_eq!(
+                protocol_name(protocol).unwrap(),
+                reason.protocol(),
+                "{reason:?}"
+            );
+            let words = reason_words(code, detail).unwrap();
+            match general
+                .iter()
+                .find(|(general_code, _)| *general_code == code)
+            {
+                None => assert_eq!(words, text, "{reason:?}: the read's own text"),
+                Some((_, general_words)) => {
+                    assert_eq!(words, *general_words, "{reason:?}");
+                    assert_ne!(
+                        words, text,
+                        "{reason:?}: its text names what the store does not keep"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every reason the reads give, one a code: (reason, protocol code,
+    /// reason code, detail, the read's text).
+    fn every_reason() -> Vec<(UnreadableReason, u8, u8, u64, String)> {
+        use ckbadger_store::unread::{protocol_code as p, reason_code as r};
+        let mut not_utf8 = b"ab".to_vec();
+        not_utf8.push(0xff);
+        let utf8 = std::str::from_utf8(&not_utf8).unwrap_err();
+        vec![
+            (UnreadableReason::SporeIdWidth { len: 31 }, p::SPORE, r::SPORE_ID_WIDTH, 31, "type args are 31 bytes, a Spore id is 32".into()),
+            (UnreadableReason::SporeData { len: 3 }, p::SPORE, r::SPORE_DATA, 3, "data (3 bytes) is not a SporeData table".into()),
+            (UnreadableReason::SporeClusterIdWidth { len: 5 }, p::SPORE, r::SPORE_CLUSTER_ID_WIDTH, 5, "cluster id is 5 bytes, a Cluster id is 32".into()),
+            (UnreadableReason::ClusterIdWidth { len: 2 }, p::CLUSTER, r::CLUSTER_ID_WIDTH, 2, "type args are 2 bytes, a Cluster id is 32".into()),
+            (UnreadableReason::ClusterData { len: 7 }, p::CLUSTER, r::CLUSTER_DATA, 7, "data (7 bytes) is not a ClusterData table".into()),
+            (UnreadableReason::MnftIssuerTypeScriptHashWidth { len: 0 }, p::MNFT_ISSUER, r::MNFT_ISSUER_TYPE_SCRIPT_HASH_WIDTH, 0, "type script hash is 0 bytes".into()),
+            (UnreadableReason::MnftIssuerData { len: 4 }, p::MNFT_ISSUER, r::MNFT_ISSUER_DATA, 4, "data (4 bytes) is not m-NFT issuer data".into()),
+            (UnreadableReason::MnftClassIdWidth { len: 23 }, p::MNFT_CLASS, r::MNFT_CLASS_ID_WIDTH, 23, "type args are 23 bytes, an m-NFT class id is 24".into()),
+            (UnreadableReason::MnftClassData { len: 9 }, p::MNFT_CLASS, r::MNFT_CLASS_DATA, 9, "data (9 bytes) is not m-NFT class data".into()),
+            (UnreadableReason::MnftTokenIdWidth { len: 27 }, p::MNFT_TOKEN, r::MNFT_TOKEN_ID_WIDTH, 27, "type args are 27 bytes, an m-NFT token id is at least 28".into()),
+            (UnreadableReason::MnftTokenData { len: 10 }, p::MNFT_TOKEN, r::MNFT_TOKEN_DATA, 10, "data (10 bytes) is not m-NFT token data".into()),
+            (UnreadableReason::MnftNotADeployment { script: None }, p::MNFT_TOKEN, r::MNFT_NOT_A_DEPLOYMENT, 0, "the m-NFT tag's type script is None, not an m-NFT deployment".into()),
+            (UnreadableReason::DidCkbIdWidth { len: 33 }, p::DID_CKB, r::DID_CKB_ID_WIDTH, 33, "type args are 33 bytes, a did:ckb item id is 20 to 32".into()),
+            (UnreadableReason::BitCellData { len: 1 }, p::BIT_CELL, r::BIT_CELL_DATA, 1, "data (1 bytes) names no .bit account".into()),
+            (UnreadableReason::BitCellIdArgs { len: 31 }, p::BIT_CELL, r::BIT_CELL_ID_ARGS, 31, "type args (31 bytes) are neither empty nor a non-zero 32-byte id".into()),
+            (UnreadableReason::DasRootAccountCell, p::DOTBIT_ACCOUNT, r::DAS_ROOT_ACCOUNT_CELL, 0, "DAS root AccountCell, not an account".into()),
+            (UnreadableReason::DotbitAccountData { len: 12 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_DATA, 12, "unparseable DotBit AccountCell: its data (12 bytes) names no account".into()),
+            (UnreadableReason::DotbitAccountIdWidth { len: 19 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_ID_WIDTH, 19, "account id is 19 bytes, expected 20".into()),
+            (UnreadableReason::DotCellNamespaceWidth { len: 19 }, p::DOTCELL_NAME, r::DOTCELL_NAMESPACE_WIDTH, 19, "type args are 19 bytes, a .cell namespace is 20".into()),
+            (UnreadableReason::DotCellForeignNamespace { args: [0x86; 20], namespace: [0x25; 20] }, p::DOTCELL_NAME, r::DOTCELL_FOREIGN_NAMESPACE, 0, format!("type args 0x{} are not this network's .cell namespace 0x{}", "86".repeat(20), "25".repeat(20))),
+            (UnreadableReason::DotCellName(DotCellNameError::TooShort { len: 10 }), p::DOTCELL_NAME, r::DOTCELL_DATA_TOO_SHORT, 10, "dotcell name data too short: len=10 need>=98".into()),
+            (UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout { version: 4 }), p::DOTCELL_NAME, r::DOTCELL_UNSUPPORTED_LAYOUT, 4, "dotcell layout version 4 unsupported (expected 3)".into()),
+            (UnreadableReason::DotCellName(DotCellNameError::LabelNotUtf8(utf8)), p::DOTCELL_NAME, r::DOTCELL_LABEL_NOT_UTF8, 2, format!("dotcell label is not UTF-8: {utf8}")),
+            (UnreadableReason::DotCellNoOwnWitness, p::DOTCELL_NAME, r::DOTCELL_NO_OWN_WITNESS, 0, "no witness at its output index".into()),
+            (UnreadableReason::DotCellRecords(DotCellRecordsError::Mismatch { cell: [1; 32], payload: [2; 32] }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_MISMATCH, 0, format!("records: dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}", "01".repeat(32), "02".repeat(32))),
+            (UnreadableReason::DotCellRecords(DotCellRecordsError::Unreadable { message: "WitnessArgs too short: 3 bytes".into() }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_UNREADABLE, 0, "records: WitnessArgs too short: 3 bytes".into()),
+        ]
     }
 
     /// The freeze rule: the consumed item's type script among the

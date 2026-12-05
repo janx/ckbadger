@@ -177,6 +177,88 @@ pub const REASON_PROTOCOLS: &[(u8, u8)] = &[
     ),
 ];
 
+/// The name of the protocol a code names: the names the indexer's read gives
+/// its protocols (`ckbadger_indexer::parser::protocol_cell::SPORE`, …; the
+/// indexer's test holds the two together). An unknown code is the store
+/// contradicting itself.
+pub fn protocol_name(protocol: u8) -> Result<&'static str> {
+    use protocol_code::*;
+    Ok(match protocol {
+        SPORE => "Spore",
+        CLUSTER => "Cluster",
+        MNFT_ISSUER => "m-NFT issuer",
+        MNFT_CLASS => "m-NFT class",
+        MNFT_TOKEN => "m-NFT token",
+        DID_CKB => "did:ckb",
+        BIT_CELL => ".bit Cell",
+        DOTBIT_ACCOUNT => ".bit AccountCell",
+        DOTCELL_NAME => ".cell name",
+        other => bail!("unknown unreadable-protocol protocol code {other}"),
+    })
+}
+
+/// THE words of an unreadable reason from what the store keeps of it: its
+/// code and its detail (lane "protocol drift", U, step 1). The API, verify,
+/// `ckbadger status` and the TUI all say a reason by this one function.
+///
+/// Where the read's own text (`ckbadger_indexer::parser::protocol_cell::
+/// UnreadableReason`'s `Display`, the log line) needs nothing but the code
+/// and the detail, these are its words, letter for letter (the indexer's test
+/// holds them together). Five reasons' text names what the store does not
+/// keep (a type script, two namespaces, two hashes, a decoder's message, the
+/// length of an invalid UTF-8 sequence); they keep general words:
+/// [`reason_code::MNFT_NOT_A_DEPLOYMENT`],
+/// [`reason_code::DOTCELL_FOREIGN_NAMESPACE`],
+/// [`reason_code::DOTCELL_LABEL_NOT_UTF8`],
+/// [`reason_code::DOTCELL_RECORDS_MISMATCH`],
+/// [`reason_code::DOTCELL_RECORDS_UNREADABLE`]. The DAS root AccountCell
+/// (infrastructure, never in a marker) has its words too: a cell's own read
+/// gives that reason. An unknown code is the store contradicting itself.
+pub fn reason_words(reason: u8, detail: u64) -> Result<String> {
+    use reason_code::*;
+    Ok(match reason {
+        SPORE_ID_WIDTH => format!("type args are {detail} bytes, a Spore id is 32"),
+        SPORE_DATA => format!("data ({detail} bytes) is not a SporeData table"),
+        SPORE_CLUSTER_ID_WIDTH => format!("cluster id is {detail} bytes, a Cluster id is 32"),
+        CLUSTER_ID_WIDTH => format!("type args are {detail} bytes, a Cluster id is 32"),
+        CLUSTER_DATA => format!("data ({detail} bytes) is not a ClusterData table"),
+        MNFT_ISSUER_TYPE_SCRIPT_HASH_WIDTH => format!("type script hash is {detail} bytes"),
+        MNFT_ISSUER_DATA => format!("data ({detail} bytes) is not m-NFT issuer data"),
+        MNFT_CLASS_ID_WIDTH => format!("type args are {detail} bytes, an m-NFT class id is 24"),
+        MNFT_CLASS_DATA => format!("data ({detail} bytes) is not m-NFT class data"),
+        MNFT_TOKEN_ID_WIDTH => {
+            format!("type args are {detail} bytes, an m-NFT token id is at least 28")
+        }
+        MNFT_TOKEN_DATA => format!("data ({detail} bytes) is not m-NFT token data"),
+        MNFT_NOT_A_DEPLOYMENT => "the m-NFT tag's type script is not an m-NFT deployment".into(),
+        DID_CKB_ID_WIDTH => {
+            format!("type args are {detail} bytes, a did:ckb item id is 20 to 32")
+        }
+        BIT_CELL_DATA => format!("data ({detail} bytes) names no .bit account"),
+        BIT_CELL_ID_ARGS => {
+            format!("type args ({detail} bytes) are neither empty nor a non-zero 32-byte id")
+        }
+        DAS_ROOT_ACCOUNT_CELL => "DAS root AccountCell, not an account".into(),
+        DOTBIT_ACCOUNT_DATA => {
+            format!("unparseable DotBit AccountCell: its data ({detail} bytes) names no account")
+        }
+        DOTBIT_ACCOUNT_ID_WIDTH => format!("account id is {detail} bytes, expected 20"),
+        DOTCELL_NAMESPACE_WIDTH => format!("type args are {detail} bytes, a .cell namespace is 20"),
+        DOTCELL_FOREIGN_NAMESPACE => "type args are not this network's .cell namespace".into(),
+        DOTCELL_DATA_TOO_SHORT => format!("dotcell name data too short: len={detail} need>=98"),
+        DOTCELL_UNSUPPORTED_LAYOUT => {
+            format!("dotcell layout version {detail} unsupported (expected 3)")
+        }
+        DOTCELL_LABEL_NOT_UTF8 => format!("dotcell label is not UTF-8 from index {detail}"),
+        DOTCELL_NO_OWN_WITNESS => "no witness at its output index".into(),
+        DOTCELL_RECORDS_MISMATCH => "records: dotcell records hash mismatch".into(),
+        DOTCELL_RECORDS_UNREADABLE => {
+            "records: the witness or its records payload does not decode".into()
+        }
+        other => bail!("unknown unreadable-protocol reason code {other}"),
+    })
+}
+
 /// The width of a marker's value: protocol (1) ‖ reason (1) ‖ detail (8,
 /// big-endian).
 pub const UNREADABLE_PROTOCOL_MARKER_LEN: usize = 10;
@@ -443,6 +525,33 @@ mod tests {
         );
         assert_eq!(reason_code::DOTCELL_UNSUPPORTED_LAYOUT, 22);
         assert_eq!(reason_code::DAS_ROOT_ACCOUNT_CELL, 16);
+    }
+
+    /// Every code of the tables has its words; any other code is refused
+    /// (the words are held to the read's own text by the indexer's
+    /// `the_words_of_a_stored_reason_are_the_reads_own_text`).
+    #[test]
+    fn every_stored_code_has_its_words_and_no_other_code_does() {
+        for &(reason, protocol) in REASON_PROTOCOLS {
+            assert!(!reason_words(reason, 7).unwrap().is_empty(), "{reason}");
+            assert!(!protocol_name(protocol).unwrap().is_empty(), "{protocol}");
+        }
+        assert_eq!(
+            reason_words(reason_code::DOTCELL_UNSUPPORTED_LAYOUT, 4).unwrap(),
+            "dotcell layout version 4 unsupported (expected 3)"
+        );
+        assert_eq!(
+            protocol_name(protocol_code::DOTCELL_NAME).unwrap(),
+            ".cell name"
+        );
+        for code in [0u8, 27, 255] {
+            let error = reason_words(code, 0).unwrap_err().to_string();
+            assert!(error.contains(&format!("reason code {code}")), "{error}");
+        }
+        for code in [0u8, 10, 255] {
+            let error = protocol_name(code).unwrap_err().to_string();
+            assert!(error.contains(&format!("protocol code {code}")), "{error}");
+        }
     }
 
     #[test]
