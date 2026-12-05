@@ -92,6 +92,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { factList, Facts, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
+import { ProtocolReadNote } from '@/components/asset/protocol-read-note';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -696,6 +697,10 @@ export function ScriptFamilyPage({
     reference.hashType === 'type' && reference.binary && !reference.binary.registered
       ? [reference.binary.versionHash]
       : []
+  );
+  // what this explorer could not read of the family's cells, when it is an item protocol (lane U)
+  const protocolRead = protocolReads.data?.protocols.find(
+    (protocol) => protocol.familyId === family.familyId
   );
   // its tag widens the Version column only where a row writes it (readability F3-e: a column is
   // budgeted from the widest value it writes)
@@ -1336,6 +1341,13 @@ export function ScriptFamilyPage({
                   {readingUnchecked(family.name, versionName(versionHash, numbers))}
                 </p>
               ))}
+              {/* an item protocol's cells its read refused, beside the sentence above (protocol
+                  drift round, lane U): nothing when there are none */}
+              {protocolRead && protocolRead.unreadableCells.total > 0 && (
+                <div className="mb-[18px]">
+                  <ProtocolReadNote read={protocolRead} />
+                </div>
+              )}
               {protocolReads.error && (
                 <p role="alert" className="text-negative text-small max-w-measure mb-[18px]">
                   Which protocols this explorer reads as items is unavailable:{' '}
