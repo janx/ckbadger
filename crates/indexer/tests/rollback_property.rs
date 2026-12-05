@@ -16355,3 +16355,263 @@ async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_in
     }
     assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
 }
+
+// ---------------------------------------------------------------------------
+// The way-back rule's second condition: a frozen item beside a readable cell
+// of it (store layout 15, lane "protocol drift", T, third dispatch)
+// ---------------------------------------------------------------------------
+
+/// Two live cells of one item, one frozen and one read: block 1 creates the
+/// item (cell A, held by 0x61), block 2 a second readable cell of it (cell
+/// B, 0x62), block 3 spends A into a cell the read refuses (the item
+/// frozen), block 4 spends B, and the unreadable cell when
+/// `with_unreadable`, and creates the item readable for 0x63. Only a
+/// protocol's contract forbids two live cells of one id (the m-NFT token's
+/// allows them: re-sync round C, round 2, R1).
+fn two_live_cells_chain(item: UnreadItem, with_unreadable: bool) -> Vec<BlockResponseWithCycles> {
+    let shape = unread_shape(item);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut created = shape.created.clone();
+    created.push(plain(FUND - 2_001, 0x20));
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            created,
+            shape.creation_witnesses.clone(),
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7102,
+            vec![funding(1)],
+            vec![readable_item_cell(item, 0x62), plain(FUND - 1_001, 0x21)],
+            reread_witnesses(item),
+        )],
+    );
+    chain.push(
+        t(3),
+        vec![tx(
+            0x7301,
+            vec![input(tx_hash(0x7101), shape.item_index), funding(2)],
+            vec![unreadable_successor(item, 0x61), plain(FUND - 1_500, 0x22)],
+            shape.successor_witnesses.clone(),
+        )],
+    );
+    let mut inputs = vec![input(tx_hash(0x7102), 0)];
+    if with_unreadable {
+        inputs.push(input(tx_hash(0x7301), 0));
+    }
+    inputs.push(funding(3));
+    chain.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            inputs,
+            vec![readable_item_cell(item, 0x63), plain(FUND - 1_500, 0x23)],
+            reread_witnesses(item),
+        )],
+    );
+    chain.blocks
+}
+
+/// The three ways' stop lines, in their order (bulk, live a block per
+/// batch, live the chain in one batch).
+const THREE_WAYS: [&str; 3] = [
+    "the bulk sync stopped",
+    "the live path (a block per batch) stopped",
+    "the live path (the chain in one batch) stopped",
+];
+
+/// The way-back rule's second condition (`protocol_cell::
+/// reads_back_with_consumed_side`), both paths: a transaction that consumes
+/// a readable cell of a frozen item reads no consumed side back from the
+/// frozen state, whether or not it also spends the item's unreadable cell
+/// ([`two_live_cells_chain`]); the readable cell's consume is its consumed
+/// side. The m-NFT class and token, whose consumes take a row already
+/// consumed as a chain shape, write one store on the three ways. Every other
+/// protocol stops on all three where the insert's late consume meets the
+/// frozen row the readable cell's consume left not live ("already
+/// consumed", the family of the protocol-drift plan's appendix C, Lane
+/// S's), the `.bit` AccountCell's live path where that late consume reads
+/// the row's holder ("no 32-byte holder"): pinned here so that the lane
+/// that settles a second consume of one item turns them into parity. Red on
+/// bb19d295: where the unreadable cell was spent too, the live path read the
+/// row after the consume and stopped at its missing holder ("a frozen
+/// item's row has no holder"); for the m-NFT token without it, its late
+/// consume took back the record of the move its grouped input had deferred
+/// to it (one hourly transfer fewer than the bulk sync).
+#[tokio::test]
+async fn a_frozen_item_spent_beside_a_readable_cell_of_it_reads_nothing_back_on_either_path() {
+    let mut failures = Vec::new();
+    for item in UNREAD_ITEMS {
+        for with_unreadable in [true, false] {
+            let what = format!("{item:?}, its unreadable cell spent too: {with_unreadable}");
+            let chain = two_live_cells_chain(item, with_unreadable);
+            let expected_stops = match item {
+                UnreadItem::MnftClass | UnreadItem::MnftToken => None,
+                UnreadItem::DotbitAccount => {
+                    Some(["already consumed", "no 32-byte holder", "no 32-byte holder"])
+                }
+                _ => Some(["already consumed"; 3]),
+            };
+            let outcome = std::panic::AssertUnwindSafe(async {
+                three_ways_on(NETWORK, &chain, 3)
+                    .await
+                    .unwrap_or_else(|stops| panic!("{what}, to block 3: {stops}"));
+                match (three_ways_on(NETWORK, &chain, 4).await, expected_stops) {
+                    (Ok((bulk, per_block, one_batch)), None) => {
+                        assert_three_ways_write_one_store_at(
+                            &format!("{what}: "),
+                            &bulk,
+                            &per_block,
+                            &one_batch,
+                        );
+                    }
+                    (Err(stops), Some(expected)) => {
+                        let lines: Vec<&str> = stops.lines().collect();
+                        assert_eq!(lines.len(), 3, "{what}: each path stops:\n{stops}");
+                        for ((line, way), needle) in lines.iter().zip(THREE_WAYS).zip(expected) {
+                            assert!(
+                                line.starts_with(way) && line.contains(needle),
+                                "{what}: expected {way} … {needle}, got:\n{stops}"
+                            );
+                        }
+                    }
+                    (Ok(_), Some(_)) => panic!("{what}: no path stops"),
+                    (Err(stops), None) => panic!("{what}:\n{stops}"),
+                }
+            });
+            if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                failures.push(message);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Block 1 creates the item (0x61), block 2 spends its cell into a cell the
+/// read refuses (the item frozen), block 3 spends that cell and creates two
+/// readable cells of the item (0x62, 0x63).
+fn frozen_item_created_twice_chain(item: UnreadItem) -> Vec<BlockResponseWithCycles> {
+    let shape = unread_shape(item);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut created = shape.created.clone();
+    created.push(plain(FUND - 2_001, 0x20));
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            created,
+            shape.creation_witnesses.clone(),
+        )],
+    );
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7201,
+            vec![input(tx_hash(0x7101), shape.item_index), funding(1)],
+            vec![unreadable_successor(item, 0x61), plain(FUND - 1_500, 0x21)],
+            shape.successor_witnesses.clone(),
+        )],
+    );
+    let witnesses = match item {
+        UnreadItem::DotCell => vec![
+            witness_with_records(&[0, 0]),
+            witness_with_records(&[0, 0]),
+            "0x".to_string(),
+        ],
+        _ => vec!["0x".to_string(); 3],
+    };
+    chain.push(
+        t(3),
+        vec![tx(
+            0x7301,
+            vec![input(tx_hash(0x7201), 0), funding(2)],
+            vec![
+                readable_item_cell(item, 0x62),
+                readable_item_cell(item, 0x63),
+                plain(FUND - 2_500, 0x22),
+            ],
+            witnesses,
+        )],
+    );
+    chain.blocks
+}
+
+/// One re-read of an item a transaction, on both paths: a transaction that
+/// spends a frozen item's unreadable cell and creates two readable cells of
+/// it ([`frozen_item_created_twice_chain`]) reads the frozen state back
+/// once. Spore and m-NFT token: the three ways write one store, and the
+/// frozen holder gives the item up once. `.cell`: every path stops where the
+/// classifier finds the name created twice (Lane S's family), pinned. Red on
+/// bb19d295: the live path read the frozen state back once per readable cell
+/// (Spore and token: an activity row other than the bulk sync's; `.cell`: it
+/// stopped at "consumed twice … (a cell and its frozen state)").
+#[tokio::test]
+async fn a_frozen_item_created_twice_by_one_transaction_is_read_back_once_on_both_sync_paths() {
+    for item in [UnreadItem::Spore, UnreadItem::MnftToken] {
+        let chain = frozen_item_created_twice_chain(item);
+        let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 3)
+            .await
+            .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+        let id = unread_shape(item).id;
+        for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+            let hash = tx_hash(0x7301);
+            let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+            let departures: Vec<ckbadger_store::types::ParticipantId> = store
+                .get_tx_actions(block, tx_index, &hash)
+                .unwrap()
+                .expect("the activity row")
+                .participants
+                .iter()
+                .flat_map(|participant| {
+                    participant
+                        .item_deltas
+                        .iter()
+                        .filter(|delta| delta.negative && delta.item_id == id)
+                        .map(|_| participant.id)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            assert_eq!(
+                departures,
+                vec![ckbadger_store::types::ParticipantId::Lock(lock_hash_of(
+                    0x61
+                ))],
+                "{item:?}, {path}: the frozen holder gives the item up once"
+            );
+        }
+        assert_three_ways_write_one_store_at(&format!("{item:?}: "), &bulk, &per_block, &one_batch);
+    }
+    let stops = match three_ways_on(
+        NETWORK,
+        &frozen_item_created_twice_chain(UnreadItem::DotCell),
+        3,
+    )
+    .await
+    {
+        Ok(_) => panic!(".cell: no path stops"),
+        Err(stops) => stops,
+    };
+    let lines: Vec<&str> = stops.lines().collect();
+    assert_eq!(lines.len(), 3, ".cell: each path stops:\n{stops}");
+    for (line, way) in lines.iter().zip(THREE_WAYS) {
+        assert!(
+            line.starts_with(way) && line.contains("created twice"),
+            ".cell: expected {way} … created twice, got:\n{stops}"
+        );
+    }
+}
