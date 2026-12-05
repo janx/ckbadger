@@ -116,6 +116,11 @@ export const DOTCELL_ACTION_WORDS = {
   // The indexer's action for a name whose cell this transaction made one the read refuses (store
   // layout 15): the name is at its last readable state since. Not a protocol action of its own.
   unread: UNREAD_WORDS,
+  // The indexer's record of a name whose expiry went down while its owner stayed (protocol drift
+  // round, lane S: no contract action is known to do it; metadata `expiryFrom`, `expiryTo`,
+  // `changes`). As the unattributed ring link's words, it says what changed, never an action of
+  // the contract: not "renewed", not "shortened by the owner".
+  expiry_decrease: 'Expiry moved earlier',
 } as const satisfies Record<string, string>;
 
 /** A `.cell` action's word. */
