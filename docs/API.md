@@ -812,6 +812,10 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     `nameBy` (the pair's hash type where it is not the registry's reference for this code),
     `codeHash`, `hashType`, `deploymentTypeHash` (omitted for a cell with no type script) and
     `deploymentDataHash`.
+  - `codeCell.typeIdVersions[]` — the Type ID lineage of the code cell's binary: each code cell of
+    each Type ID the binary was deployed under, with its version, block and `registered`, whether
+    the registry names that version (`utils::is_registered_version`, the one decision; `false` for
+    a binary the chain delivered under the Type ID that the registry does not list).
 - `AddressResponse` — lock_script_hash, balance, used_capacity, lock_script (`ScriptResponse`) + `lock_script_info: LockScriptInfo`, the name of the code the lock's pair (code hash, hash type) runs, with its `nameBy`: a lock whose pair runs no code the registry names has none, whatever another hash type of its code hash is named (`deprecated` reflects the pair's label, e.g. an address on a superseded ACP deployment reports `true`).
   `address` is always the canonical lowercase RFC-0021 encoding of the lock script on the serving
   network — never the raw input echoed back. Every address route and the search take an address
@@ -1845,6 +1849,9 @@ disabled or empty state. A point lookup still returns not found.
   (registry 14, fix round P1).
   Every deployment-scoped field describes **the queried pair**, never a sibling deployment
   that happens to share the same bytecode, nor the code hash by another hash type:
+  `registered` is whether the registry names the binary the pair resolves to (`codeHash`, by the
+  one decision of the family detail's versions, below), `null` where the pair resolves to no one
+  binary.
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose
   lock or type script is exactly the pair, as lock plus as type) and `scriptKind` come from the
   pair's own `script_reference_info` row (zero when the pair has no indexed usage), and `codeCellTxHash`/`codeCellOutputIndex`/`codeCellsLiveCount`/`codeCellsTotal`
@@ -1853,7 +1860,12 @@ disabled or empty state. A point lookup still returns not found.
   ambiguous references too, from the reference's own record.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
-- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). `category` is the
+- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). Each version's
+  `registered` is whether the registry names it (`utils::is_registered_version`, the one decision:
+  it is registered under a hash type, the list `/hardforks` states as a marker's `hashTypes`):
+  `false` for a binary the chain delivered under the family's Type ID that the registry does not
+  list, a version of the family by its Type ID lineage (`apply_type_id_lineage`: its family, its
+  code cell, its block, no registered reference), observed on chain and not in the registry. `category` is the
   family's category as the store holds it: the label label import wrote, from the bundled registry
   (`docs/metadata/scripts/`) with the operator's overlay over it
   (`<work_dir>/metadata/scripts/*.toml`); always sent, `null` for a family that has none. The

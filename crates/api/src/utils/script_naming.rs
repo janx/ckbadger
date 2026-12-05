@@ -428,6 +428,67 @@ pub fn version_words(
     }
 }
 
+/// The hash type bytes in VM order: `type` (resolved by Type ID), then the
+/// data-hash forms by the CKB-VM version they run on (`data1`, `data2`,
+/// `data`). The order of `/hardforks`' lanes and of a version's registered
+/// hash types ([`registered_hash_types`]).
+pub const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
+
+/// The hash types the registry registers a version under: the forms of its
+/// `registered_references` (label import is their one writer; chain
+/// observations never add one), each hash type once, in [`HASH_TYPE_LANES`]
+/// order. Empty for a binary the registry does not name: one the chain
+/// delivered under a registered Type ID (the indexer's Type ID lineage gives it
+/// a version row, its family, the deployment block and the reference's
+/// binding, and no registration: `apply_type_id_lineage`), and one of no family.
+///
+/// A form whose byte is no CKB hash type is a row no writer makes (label
+/// import writes the registry's hash type labels' bytes): refused, naming the
+/// version, so that "registered" ([`is_registered_version`]) and these hash
+/// types cannot disagree.
+pub fn registered_hash_types(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+) -> anyhow::Result<Vec<&'static str>> {
+    for (reference, form) in &version.registered_references {
+        anyhow::ensure!(
+            HASH_TYPE_LANES.contains(form),
+            "script version 0x{} registers the reference 0x{} by the byte {form}, which is no \
+             CKB hash type",
+            hex::encode(version_hash),
+            hex::encode(reference)
+        );
+    }
+    HASH_TYPE_LANES
+        .iter()
+        .filter(|lane| {
+            version
+                .registered_references
+                .iter()
+                .any(|(_, form)| form == *lane)
+        })
+        .map(|lane| {
+            hash_type_to_string(*lane)
+                .ok_or_else(|| anyhow::anyhow!("hash type lane {lane} has no label"))
+        })
+        .collect()
+}
+
+/// THE decision whether the registry names a script version (protocol drift
+/// round, lane W): it is registered under at least one hash type
+/// ([`registered_hash_types`], whose list `/hardforks` states as a marker's
+/// `hashTypes`, so the two read one rule). A version the chain delivered under
+/// a registered Type ID and the registry does not list is not: it carries its
+/// family's name and is counted with its family, but no one has read the
+/// registry's entry for it, and the explorer's reading of the protocol's cells
+/// was written against the binaries the registry lists.
+pub fn is_registered_version(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+) -> anyhow::Result<bool> {
+    Ok(!registered_hash_types(version_hash, version)?.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +726,56 @@ mod tests {
                 assert_eq!(names.name(&copy, hash_type).unwrap(), None);
             }
         }
+    }
+
+    /// Protocol drift round, lane W: whether the registry names a version and
+    /// the hash types it registers it under are one rule. A version the chain
+    /// delivered under a registered Type ID (the lineage's row: its family, its
+    /// deployment, no registration) has no hash type and is not registered; a
+    /// registered one lists each form's hash type once, in lane order; a form
+    /// whose byte is no CKB hash type is refused rather than dropped (dropped,
+    /// the list would be empty while the version holds a form).
+    #[test]
+    fn registered_is_exactly_a_version_with_a_registered_hash_type() {
+        let reference = [0xd9; 32];
+        let binary = [0xe4; 32];
+        let observed = ScriptVersionInfo {
+            version_hash: binary.to_vec(),
+            family_id: Some("dotcell-account".into()),
+            type_id_deployments: vec![(reference.to_vec(), 23_201_400)],
+            canonical_reference_hash: Some(reference.to_vec()),
+            canonical_hash_type: Some(1),
+            ..Default::default()
+        };
+        assert!(registered_hash_types(&binary, &observed)
+            .unwrap()
+            .is_empty());
+        assert!(!is_registered_version(&binary, &observed).unwrap());
+
+        let registered = ScriptVersionInfo {
+            registered_references: vec![
+                (binary.to_vec(), 0),
+                (binary.to_vec(), 2),
+                (reference.to_vec(), 1),
+                (binary.to_vec(), 4),
+            ],
+            ..observed.clone()
+        };
+        assert_eq!(
+            registered_hash_types(&binary, &registered).unwrap(),
+            vec!["type", "data1", "data2", "data"]
+        );
+        assert!(is_registered_version(&binary, &registered).unwrap());
+
+        let malformed = ScriptVersionInfo {
+            registered_references: vec![(reference.to_vec(), 3)],
+            ..observed
+        };
+        let error = is_registered_version(&binary, &malformed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("by the byte 3"), "{error}");
+        assert!(error.contains(&hex::encode(binary)), "{error}");
+        assert!(registered_hash_types(&binary, &malformed).is_err());
     }
 }

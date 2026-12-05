@@ -205,6 +205,11 @@ pub struct ScriptLookupInfo {
     pub deployment_data_hash: Option<String>,
     pub code_cell_tx_hash: Option<String>,
     pub code_cell_output_index: Option<i32>,
+    /// Whether the registry names the binary the pair resolves to
+    /// (`utils::is_registered_version`, the one decision, of the resolved
+    /// version, not of the pair); `null` where the pair resolves to no one
+    /// binary (`resolutionState` `ambiguous` or `unresolved`).
+    pub registered: Option<bool>,
     /// The pair's own usage (`script_reference_info`): cells ever and live
     /// whose lock or type script is exactly this pair, and the live ones'
     /// capacity and occupied capacity.
@@ -2010,6 +2015,8 @@ fn script_version_to_detail_response(
         script_kind: version_script_kind(info),
         website: words.as_ref().and_then(|words| words.website.clone()),
         deprecated: info.deprecated,
+        registered: crate::utils::is_registered_version(version_hash, info)
+            .map_err(|error| ApiError::internal(format!("{error:#}")))?,
         canonical_reference_hash: info
             .canonical_reference_hash
             .as_ref()
@@ -2380,6 +2387,7 @@ impl LookupPair {
             deployment_data_hash: deployment_data_hash.map(|h| format!("0x{}", hex::encode(h))),
             code_cell_tx_hash: None,
             code_cell_output_index: None,
+            registered: None,
             cells_count,
             live_cells_count,
             owned_capacity_sum: owned_capacity_sum.to_string(),
@@ -2458,6 +2466,10 @@ fn build_lookup_info(
             .map(|(tx_hash, _, _, _, _)| format!("0x{}", hex::encode(tx_hash))),
         code_cell_output_index: code_cell
             .map(|(_, output_index, _, _, _)| i32::from(*output_index)),
+        registered: Some(
+            crate::utils::is_registered_version(version_hash, version_info)
+                .map_err(|error| ApiError::internal(format!("{error:#}")))?,
+        ),
         cells_count,
         live_cells_count,
         owned_capacity_sum: owned_capacity_sum.to_string(),

@@ -544,6 +544,13 @@ pub struct ScriptVersionDetailResponse {
     pub script_kind: Option<String>,
     pub website: Option<String>,
     pub deprecated: bool,
+    /// Whether the registry names this version (`utils::is_registered_version`,
+    /// the one decision: it is registered under a hash type, the list
+    /// `/hardforks` states as a marker's `hashTypes`). `false` for a binary the
+    /// chain delivered under the family's Type ID that the registry does not
+    /// list: it is the family's version by its Type ID lineage, observed on
+    /// chain, and not in the registry.
+    pub registered: bool,
     pub canonical_reference_hash: Option<String>,
     pub canonical_hash_type: Option<String>,
     pub deployed_at: Option<i64>,

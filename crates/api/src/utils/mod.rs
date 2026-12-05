@@ -38,8 +38,9 @@ pub use params::{
     validate_block_number, MAX_OUTPUT_INDEX,
 };
 pub use script_naming::{
-    family_name, reference_form_family, script_membership, version_words, ReferenceFormFamily,
-    ScriptName, ScriptNamer, ScriptRegistry, VersionWords,
+    family_name, is_registered_version, reference_form_family, registered_hash_types,
+    script_membership, version_words, ReferenceFormFamily, ScriptName, ScriptNamer, ScriptRegistry,
+    VersionWords, HASH_TYPE_LANES,
 };
 pub use script_resolution::{
     hash_type_to_string, hash_type_to_u8, historical_family_member_candidate, is_known_script_name,

@@ -10,11 +10,11 @@ use std::sync::Arc;
 use crate::consensus::{load_hardfork_features, HardforkFeature};
 use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::scripts::first_code_cell_deployment;
-use crate::utils::hash_type_to_string;
 use crate::utils::script_resolution::{
     observed_type_id_references_from_versions, reference_form_member_version_with_lineage,
 };
 use crate::utils::type_id_entries::{type_id_entry_cells, EntryCandidate};
+use crate::utils::{hash_type_to_string, registered_hash_types, HASH_TYPE_LANES};
 use crate::AppState;
 use ckbadger_store::ReferenceCode;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -264,10 +264,6 @@ pub struct HashTypeLaneResponse {
     /// hash type the registry's forms.
     pub live_references: String,
 }
-
-/// The lanes in VM order: `type` (resolved by type id), then the
-/// data-hash forms by the CKB-VM version they run on.
-const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 
 /// Count, per `hash_type`, the known versions of its lane and the live
 /// references of their forms, both of one set (polish lane H3, fix rounds,
@@ -787,24 +783,6 @@ fn type_id_bindings(
     Ok(bindings)
 }
 
-/// A version's registered reference hash types, in [`HASH_TYPE_LANES`] order.
-fn registered_hash_types(
-    info: &ckbadger_store::ScriptVersionInfo,
-) -> anyhow::Result<Vec<&'static str>> {
-    HASH_TYPE_LANES
-        .iter()
-        .filter(|lane| {
-            info.registered_references
-                .iter()
-                .any(|(_, form)| form == *lane)
-        })
-        .map(|lane| {
-            hash_type_to_string(*lane)
-                .ok_or_else(|| anyhow::anyhow!("hash type lane {lane} has no label"))
-        })
-        .collect()
-}
-
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/hardforks", get(list_hardforks))
@@ -998,7 +976,9 @@ async fn list_hardforks(
                     )
                 })?
                 .epoch_number;
-            let hash_types = registered_hash_types(&info)?;
+            // the one rule of "registered" (`utils::is_registered_version`):
+            // a version whose list is empty is one the registry does not name
+            let hash_types = registered_hash_types(&version_hash, &info)?;
             let type_id_bindings = bindings.remove(&version_hash).ok_or_else(|| {
                 anyhow::anyhow!(
                     "known script version 0x{} has no binding list",

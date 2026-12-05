@@ -2041,6 +2041,10 @@ pub struct CodeCellTypeIdVersion {
     pub observed_at_block: i64,
     pub reactivation: bool,
     pub this_binary: bool,
+    /// Whether the registry names this version (`utils::is_registered_version`,
+    /// the one decision): `false` for a binary the chain delivered under the
+    /// Type ID that the registry does not list.
+    pub registered: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -2819,6 +2823,7 @@ fn code_cell_type_id_versions(
                 ))
             })?;
             let (ordinal, reactivation) = version_ordinal(&mut first_appearance, marker_version);
+            let registered = type_id_version_registered(state, marker_version, outpoint)?;
             result.push(CodeCellTypeIdVersion {
                 type_script_hash: format!("0x{}", hex::encode(&reference)),
                 ordinal,
@@ -2828,10 +2833,43 @@ fn code_cell_type_id_versions(
                 observed_at_block: marker.block_number,
                 reactivation,
                 this_binary: *marker_version == this_hash,
+                registered,
             });
         }
     }
     Ok(result)
+}
+
+/// Whether the registry names the version `version_hex` (`0x` + its hash) a
+/// Type ID history marker names ([`crate::utils::is_registered_version`]). The
+/// history is read from the version rows, so a marker's version has one; a
+/// marker naming a version with no row is the store contradicting itself.
+fn type_id_version_registered(
+    state: &AppState,
+    version_hex: &str,
+    outpoint: &str,
+) -> Result<bool, ApiRouteError> {
+    let version_hash = hex::decode(version_hex.trim_start_matches("0x")).map_err(|error| {
+        ApiError::internal(format!(
+            "cell {outpoint} Type ID version {version_hex} is not hex: {error}"
+        ))
+    })?;
+    let info = state
+        .store
+        .get_script_version(&version_hash)
+        .map_err(|error| {
+            ApiError::internal(format!(
+                "cell {outpoint} Type ID version {version_hex} read: {error}"
+            ))
+        })?
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "cell {outpoint} Type ID history names version {version_hex}, which has no \
+                 script_versions row"
+            ))
+        })?;
+    crate::utils::is_registered_version(&version_hash, &info)
+        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))
 }
 
 fn version_ordinal(first_appearance: &mut HashMap<String, usize>, version: &str) -> (usize, bool) {
