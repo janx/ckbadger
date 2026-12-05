@@ -2984,7 +2984,14 @@ fn read_passages(
                         &script,
                     )?);
                 }
-                if reads_back_with_consumed_side(&spent_here, &output_script) {
+                // This branch is a transaction that consumed no readable
+                // cell of the item: its consumed readable items name none.
+                if reads_back_with_consumed_side(
+                    &spent_here,
+                    &output_script,
+                    (item_standard, item_id),
+                    std::iter::empty(),
+                ) {
                     passages.insert(tx_hash.clone(), ReadPassage::RereadWithConsumedSide);
                 }
             }

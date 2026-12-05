@@ -352,6 +352,9 @@ mod tests {
             tx_index,
             capacity: 20_500_000_000,
             occupied_capacity: 20_500_000_000,
+            // The frozen cell's lock hash (lane "protocol drift", S); no
+            // answer of a mark carries it.
+            lock_hash: [0x58; 32],
         };
         let answer = mark_response(&store, &mark(23_206_788, 1)).unwrap();
         assert_eq!(answer.tx_hash, Some(format!("0x{}", hex::encode(tx))));
