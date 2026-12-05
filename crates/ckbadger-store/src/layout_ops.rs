@@ -490,6 +490,14 @@ use rocksdb::DB;
 ///   AccountCell has its own kind (0x09, value empty). Every item row and
 ///   aggregate row's bytes change (a row written before lacks the field and
 ///   is refused when read), so a layout-14 store is rebuilt from genesis.
+///   Lane S (the same layout, unreleased): the mark also keeps the frozen
+///   cell's lock hash, the holder who gives the item up at its re-read on
+///   both paths; a second live cell of an item that only a contract its Type
+///   ID can replace forbids (the m-NFT issuer, did:ckb, the `.bit Cell`, the
+///   `.bit` AccountCell) is consumed as the m-NFT class's and token's were,
+///   changing nothing of a row already consumed; a Spore and a Cluster of
+///   one id stop both paths alike; a `.cell` expiry that goes down is a
+///   `dotcell:expiry_decrease` action where both paths stopped.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash

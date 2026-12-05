@@ -1011,19 +1011,18 @@ impl BatchWriter {
         // "protocol drift", S). Consuming the row again changes nothing, and
         // that cell's consume left this transaction's consumed side where it
         // was this transaction's (the bulk sync's `ObjectOwner::consume_dotbit`
-        // of such a row is the same no-op). A live row holds its holder: the
-        // writers write one with every live `.bit` row.
+        // of such a row is the same no-op).
         if entry.is_live {
-            let holder: [u8; 32] = entry
-                .owner_lock_hash
-                .as_deref()
-                .and_then(|owner| owner.try_into().ok())
-                .ok_or_else(|| {
-                    anyhow!(
-                        "a frozen .bit account's live row has no 32-byte holder: 0x{}",
-                        hex::encode(account_id)
-                    )
-                })?;
+            // The frozen holder: the lock of the cell that was frozen, as the
+            // mark keeps it (never the row's owner, which a second live
+            // cell's creation rewrites). `frozen_dotbit_account` returns
+            // marked rows only.
+            let holder = entry.unread.map(|mark| mark.lock_hash).ok_or_else(|| {
+                anyhow!(
+                    "a frozen .bit account's row has no unread mark: 0x{}",
+                    hex::encode(account_id)
+                )
+            })?;
             self.consume_dotbit_account_with_state(
                 account_id,
                 &holder,

@@ -1090,6 +1090,7 @@ mod tests {
                     tx_index: 1,
                     capacity: 1_000,
                     occupied_capacity: 100,
+                    lock_hash: [0x61; 32],
                 },
                 owner_lock_hash: [0x61; 32],
             },

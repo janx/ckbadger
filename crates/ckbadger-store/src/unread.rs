@@ -274,13 +274,20 @@ pub enum NeverAnItem {
 /// the item's last readable cell and created, under the same type script, a
 /// cell the read refused (by its block number and position: a pointer, not a
 /// hash), and the frozen cell's capacity and occupied capacity, which the
-/// re-read's consume debits from the item's day.
+/// re-read's consume debits from the item's day, and its lock hash: the
+/// frozen holder, who gives the item up where its re-read takes the frozen
+/// state as its consumed side (lane "protocol drift", S: every fact about the
+/// frozen item from its frozen state, never the row's owner, which a second
+/// live cell of the item's creation rewrites; a `.cell` name's holders are
+/// in its data, so its mark's lock hash is the name cell's lock and names
+/// nobody).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadMark {
     pub block_number: i64,
     pub tx_index: u32,
     pub capacity: u64,
     pub occupied_capacity: u64,
+    pub lock_hash: [u8; 32],
 }
 
 /// One row of [`CkbadgerStore::list_unreadable_protocol_outpoints`].
