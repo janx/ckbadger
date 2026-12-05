@@ -402,3 +402,117 @@ async fn the_real_edit_into_layout_4_leaves_the_name_held_on_both_sync_paths() {
     let live = live_store(&chain).await;
     assert_the_name_is_not_recorded_as_gone("live", &live.domain);
 }
+
+/// T11 (`dotcell_fixtures::T11_EDIT_AFTER_LAYOUT_4`, the real transaction that
+/// consumed `up1127consent`'s layout-4 cell next) with ONE synthetic step:
+/// its output 0, the name in layout 4, re-encoded in layout 3 — the layout
+/// byte 4 → 3, and the 32-byte owner `[58..90]` and manager `[90..122]` cut
+/// to their first 20 bytes (layout 3's `[58..78]`, `[78..98]`); the records
+/// hash, the next id, the expiry and the label are its own bytes, and its
+/// witness 0 (the records) is real. With the read as it is (layout 3 only)
+/// every later cell of the name is unreadable too: this is the cell a read
+/// that knows the name's layout would read, the way back on real bytes.
+fn t11_with_output0_in_layout_3() -> TransactionView {
+    let mut tx = fixture::T11_EDIT_AFTER_LAYOUT_4.transaction();
+    let v4 = parse_hex_to_bytes(fixture::T11_EDIT_AFTER_LAYOUT_4.outputs[0].data);
+    assert_eq!(v4[0], 4, "T11's output 0 is the name in layout 4");
+    let mut v3 = vec![3u8];
+    v3.extend_from_slice(&v4[1..58]);
+    v3.extend_from_slice(&v4[58..78]);
+    v3.extend_from_slice(&v4[90..110]);
+    v3.extend_from_slice(&v4[122..]);
+    tx.outputs_data[0] = format!("0x{}", hex::encode(v3));
+    tx
+}
+
+/// T, step 5, the real shape: T10 froze `up1127consent`; the next real
+/// transaction of the name, its output read again (above), is an
+/// `edit_records` of the frozen name (its records hash changed, its owner
+/// did not), on both sync paths: no register, no recycle, no unread, nobody
+/// gains or loses the name, the row live and held as before, its mark
+/// cleared, the collection's unread count back to 0.
+#[tokio::test]
+async fn the_real_way_back_of_up1127consent_is_an_edit_not_a_register() {
+    let _guard = crate::db::writer::activities::test_detector_override::without_extra_detectors();
+    let mut chain = real_case_chain();
+    chain.push(block(4, vec![t11_with_output0_in_layout_3()]));
+    let tx_hash = parse_hex_to_bytes(fixture::T11_EDIT_AFTER_LAYOUT_4.tx_hash);
+    let id = up1127consent_id();
+    let owner20 = up1127consent_owner20();
+    for (path, stores) in [
+        ("bulk", bulk_store(&chain)),
+        ("live", live_store(&chain).await),
+    ] {
+        let store = &stores.domain;
+        let (block, tx_index) = store
+            .get_tx_location(&tx_hash)
+            .unwrap()
+            .expect("T11 is indexed");
+        let actions = store
+            .get_tx_actions(block, tx_index, &tx_hash)
+            .unwrap()
+            .expect("its activity row");
+        let dotcell_actions: Vec<&str> = actions
+            .protocol_actions
+            .iter()
+            .filter(|action| action.protocol == "dotcell")
+            .map(|action| action.action.as_str())
+            .collect();
+        assert_eq!(
+            dotcell_actions,
+            vec!["edit_records"],
+            "{path}: the name read again is an edit of the frozen name"
+        );
+        assert!(
+            actions.participants.iter().all(|participant| participant
+                .item_deltas
+                .iter()
+                .all(|delta| delta.item_id != id)),
+            "{path}: nobody gains or loses the name: {:?}",
+            actions.participants
+        );
+        let row = store
+            .get_identity(IdentityStandard::DotCell, &id)
+            .unwrap()
+            .expect("the name's row");
+        assert!(row.is_live, "{path}: the name's row is live");
+        assert_eq!(row.unread, None, "{path}: the unread mark is cleared");
+        match &row.extra {
+            IdentityExtra::DotCell { owner_hash20, .. } => {
+                assert_eq!(*owner_hash20, owner20, "{path}: the owner")
+            }
+            other => panic!("{path}: {other:?}"),
+        }
+        assert_eq!(
+            store
+                .get_dotcell_owner20_count(&DOTCELL_SENTINEL_COLLECTION, &owner20)
+                .unwrap(),
+            1,
+            "{path}: the owner holds the one name"
+        );
+        let agg = store
+            .get_identity_collection_aggregate(&DOTCELL_SENTINEL_COLLECTION)
+            .unwrap()
+            .expect("the .cell collection aggregate");
+        assert_eq!(agg.live_count, 1, "{path}: the collection's live names");
+        assert_eq!(agg.unread_count, 0, "{path}: no name unread");
+        // The feed: the registration at block 1, the name passing out of
+        // the read at block 3 (an update) and its edit at block 4 (an
+        // update); no recycle, no second registration.
+        let feed: Vec<(i64, Vec<AssetAction>)> = store
+            .list_identity_collection_activities(&DOTCELL_SENTINEL_COLLECTION, 10, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|(block, _, entry)| (block, entry.actions))
+            .collect();
+        assert_eq!(
+            feed,
+            vec![
+                (4, vec![AssetAction::Update]),
+                (3, vec![AssetAction::Update]),
+                (1, vec![AssetAction::Mint]),
+            ],
+            "{path}: the .cell feed"
+        );
+    }
+}

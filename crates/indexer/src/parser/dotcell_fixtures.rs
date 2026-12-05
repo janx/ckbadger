@@ -12,7 +12,8 @@
 //!
 //! Fixture ids match the design plan's table: M1..M5 mainnet, T1..T9 testnet.
 //! T10 (2026-12-05, lane "protocol drift") is the first name cell of data
-//! layout 4, from a public testnet RPC (its header says where).
+//! layout 4, and T11 the transaction that consumes it, from a public testnet
+//! RPC (their headers say where).
 
 use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
 
@@ -1300,6 +1301,76 @@ pub const T10_EDIT_INTO_LAYOUT_4: TxFixture = TxFixture {
     input_outpoints: &[
         ("0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264", 1),
         ("0x5465972d260c0deda0374cb48519765eadb019513b4ba4e92916668b41b8495d", 2),
+    ],
+};
+
+/// `T11_edit_after_layout_4` — testnet tx `0x602b7b6c302959493f572dab04a5e1d61b699146579f3ca9eca9747201ff9298` at block
+/// 23,206,802 (tx index 1), fetched 2026-12-05 with `get_transaction` from a
+/// public testnet RPC (lane "protocol drift", F-3; the JSON-RPC answer is in the
+/// review's `facts/data/rpc/batch-res-00.json`). The transaction that consumes
+/// `up1127consent`'s cell again after T10: an `edit_records` (witness 0's
+/// `input_type`) whose input 0 is T10's output 0 (the name in layout 4) and
+/// input 1 T10's output 1 (a plain cell), and whose output 0 is the name in
+/// layout 4 again, with new records (its witness 0 carries them). The read
+/// knows layout 3 only, so both of the name's cells here are ordinary cells
+/// to it.
+pub const T11_EDIT_AFTER_LAYOUT_4: TxFixture = TxFixture {
+    label: "T11_edit_after_layout_4",
+    network: "testnet",
+    tx_hash: "0x602b7b6c302959493f572dab04a5e1d61b699146579f3ca9eca9747201ff9298",
+    block_number: 23206802,
+    block_hash: "0x236891785fc6fc2f62c07ce7218fa6a12ffed2b483f4d85613f82d192049ee54",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04131bde6dcef6ae34ceb9f00b15575ed8604d788cd086e6b51d79a27f33284ac6ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x6aa6d5f2f3b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x4f0000001000000010000000200000000c000000656469745f7265636f7264732b00000001000f70726f66696c652e77656273697465001200746573746e65742e63656c6c756c612e69642c010000",
+        "0x5500000010000000550000005500000041000000a5f6f4672328ccaa9ae653331e888632bee6312ddac5fa7d48375e03b6a3fb1e026c1a0435ce8cd3a9ec4581c084dc9851e4f518a30fd4211cbb554c6cf5958101",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0495752a88016c9e17b3f5e854d6609b2cbfb779433aeb07fa045e3fb5ddad1883ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x6aa6d5f35ed",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671", 0),
+        ("0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671", 1),
     ],
 };
 
