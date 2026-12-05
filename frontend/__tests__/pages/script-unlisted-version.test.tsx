@@ -5,7 +5,7 @@ import { stubLayoutWidths } from '@/__tests__/utils/phone-row';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
 import { byScript, rowDetail } from '@/__tests__/utils/script-newest-cells';
 import ScriptDetailPage from '@/app/scripts/[name]/client-page';
-import { api, type Cell } from '@/lib/api';
+import { api, type Cell, type ProtocolReadsResponse } from '@/lib/api';
 
 vi.mock('@/lib/api', () => ({
   api: {
@@ -17,6 +17,7 @@ vi.mock('@/lib/api', () => ({
     getCellsByScriptRef: vi.fn(),
     getCodeCells: vi.fn(),
     lookupScripts: vi.fn(),
+    getProtocolReads: vi.fn(),
   },
   isNotFoundApiError: () => false,
 }));
@@ -55,8 +56,46 @@ const codeCell = (txHash: string, outputIndex: number): Cell => {
   };
 };
 
-async function mount(list: number, unlisted: readonly string[]) {
+/** The family's type id, the reference its versions are bound to. */
+const TYPE_ID = '0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323';
+
+/** `/protocol-reads` naming JoyID an item protocol whose type id runs `binary`, listed or not. */
+const readsOf = (binary: string, registered: boolean): ProtocolReadsResponse => ({
+  network: 'mainnet',
+  protocols: [
+    { familyId: 'spore', references: [] },
+    {
+      familyId: fixture.family.familyId,
+      references: [
+        {
+          codeHash: TYPE_ID,
+          hashType: 'type',
+          binary: {
+            versionHash: binary,
+            registered,
+            familyId: fixture.family.familyId,
+            codeCell: { txHash: `0x${'b1'.repeat(32)}`, outputIndex: 0, blockNumber: 17894900 },
+          },
+        },
+      ],
+    },
+  ],
+});
+
+/** No item protocol is JoyID. */
+const NOT_AN_ITEM_PROTOCOL: ProtocolReadsResponse = {
+  network: 'mainnet',
+  protocols: [{ familyId: 'spore', references: [] }],
+};
+
+async function mount(
+  list: number,
+  unlisted: readonly string[],
+  reads: ProtocolReadsResponse | Error = NOT_AN_ITEM_PROTOCOL
+) {
   stubLayoutWidths({ chart: 900, list });
+  if (reads instanceof Error) vi.mocked(api.getProtocolReads).mockRejectedValue(reads);
+  else vi.mocked(api.getProtocolReads).mockResolvedValue(reads);
   vi.mocked(api.getScriptFamilyDetail).mockResolvedValue(familyWith(unlisted) as never);
   vi.mocked(api.getScriptUsage).mockResolvedValue(fixture.usage);
   vi.mocked(api.getScriptCapacityChart).mockResolvedValue(fixture.chart);
@@ -144,5 +183,65 @@ describe('Script page · a version the registry does not list', () => {
     const row = line.parentElement as HTMLElement;
     expect(row).toHaveTextContent(CURRENT);
     expect(within(list).getAllByText('not in the registry')).toHaveLength(1);
+  });
+});
+
+// Protocol drift round, lane W, step 1: on the page of a family this explorer reads as items (the
+// API says which, `/protocol-reads`) whose type id runs a binary the registry does not list, one
+// plain sentence: the reading of its cells was written against the registered versions and has not
+// been checked against that binary. Not for a listed binary, not for a family the explorer reads
+// no items of; a failed read says so.
+describe('Script page · an item protocol whose type id runs a binary the registry does not list', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const SENTENCE =
+    "This explorer's reading of JoyID cells was written against the registered versions of its code and has not been checked against v5, the binary its type id runs now.";
+
+  it('says the reading was not checked against the binary, by its version number', async () => {
+    await mount(1248, [CURRENT], readsOf(CURRENT, false));
+    const sentence = await screen.findByTestId('reading-unchecked');
+    expect(sentence).toHaveTextContent(SENTENCE);
+    expect(sentence.textContent).toBe(SENTENCE);
+    expect(sentence.tagName).toBe('P');
+    expect(sentence).toHaveClass('text-text', 'text-body', 'max-w-measure');
+    // in the versions' section, above the table whose v5 row carries the tag
+    const section = screen.getByRole('region', { name: 'Code versions' });
+    expect(section).toContainElement(sentence);
+    expect(within(section).getAllByTestId('reading-unchecked')).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('names a binary the family detail does not list yet by its short hash', async () => {
+    const newer = `0x${'4e'.repeat(32)}`;
+    await mount(1248, [], readsOf(newer, false));
+    expect((await screen.findByTestId('reading-unchecked')).textContent).toBe(
+      "This explorer's reading of JoyID cells was written against the registered versions of its code and has not been checked against 0x4e4e4e4e…4e4e4e, the binary its type id runs now."
+    );
+  });
+
+  it('says nothing of a listed binary', async () => {
+    await mount(1248, [], readsOf(CURRENT, true));
+    await versionsList();
+    await waitFor(() => expect(api.getProtocolReads).toHaveBeenCalled());
+    expect(screen.queryByTestId('reading-unchecked')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says nothing of the reading for a family it reads no items of: the row’s tag alone', async () => {
+    await mount(1248, [CURRENT], NOT_AN_ITEM_PROTOCOL);
+    const table = (await versionsList()) as HTMLElement;
+    await waitFor(() => expect(api.getProtocolReads).toHaveBeenCalled());
+    expect(within(table).getByText('not in the registry')).toBeInTheDocument();
+    expect(screen.queryByTestId('reading-unchecked')).toBeNull();
+  });
+
+  it('says so when the protocols it reads cannot be read', async () => {
+    await mount(1248, [CURRENT], new Error('protocol reads 500'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Which protocols this explorer reads as items is unavailable: protocol reads 500'
+    );
+    expect(screen.queryByTestId('reading-unchecked')).toBeNull();
   });
 });

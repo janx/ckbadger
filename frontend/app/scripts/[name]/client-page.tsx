@@ -458,6 +458,17 @@ const familyCapacityChartQuery = (name: string | null, range: CapacityRangeKey) 
     queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range)),
   });
 
+/**
+ * The protocols this explorer reads as items on this network and the binary each registered
+ * reference runs (protocol drift round, lane W): which families are item protocols is the API's
+ * answer, never a list of the page's.
+ */
+const protocolReadsQuery = () =>
+  queryOptions({
+    queryKey: ['protocol-reads'] as const,
+    queryFn: () => api.getProtocolReads(),
+  });
+
 /** The range the capacity history opens on. */
 const OPENING_RANGE: CapacityRangeKey = 'all';
 
@@ -530,6 +541,10 @@ export default function ScriptDetailPage({
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: familyCapacityChart, error: familyCapacityChartError } = familyCapacityChartRead;
+  const protocolReadsRead = useQuery({
+    ...protocolReadsQuery(),
+    enabled: Boolean(name) && !isCodeHashMode,
+  });
   // The reference page reads one script, by its pair: the code hash and the hash type asked
   // (lane rd/api-lock-names; a code hash alone names no script).
   const codeHashLookupRead = useQuery({
@@ -1421,6 +1436,7 @@ export default function ScriptDetailPage({
         )}
         codeCells={codeCells}
         newest={newest}
+        protocolReads={{ data: protocolReadsRead.data, error: protocolReadsRead.error }}
         cells={{
           read: selectedVersionCellsData,
           walk: cellsPagination,

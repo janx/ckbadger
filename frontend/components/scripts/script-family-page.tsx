@@ -41,7 +41,12 @@ import {
   noVersionRegistered,
   scriptCodeWord,
 } from '@/components/scripts/script-family-board';
-import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
+import type {
+  Cell,
+  ProtocolReadsResponse,
+  ScriptFamilyDetail,
+  StackedAreaChartResponse,
+} from '@/lib/api';
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
 import { formatCapacity, formatCkbAmount, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -107,6 +112,12 @@ export interface ScriptFamilyPageProps {
   codeCells: ReadonlyMap<string, CodeCellState>;
   /** Lane S: the newest live cells, from `/cells/by-script?order=desc` (one index). */
   newest: NewestCellsState;
+  /**
+   * `/protocol-reads` (protocol drift round, lane W): whether this family is a protocol this
+   * explorer reads as items, and the binary each of its registered references runs; none yet while
+   * it loads.
+   */
+  protocolReads: { data?: ProtocolReadsResponse; error: Error | null };
   /**
    * The family's cells, a page of them, merged from its references' pages, as the walk asked for
    * it: the pager's figures and ways are lib/pagination.ts rankedPageAt's, from the page alone.
@@ -548,6 +559,25 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   );
 }
 
+/**
+ * The sentence of an item protocol whose type id runs a binary the registry does not list
+ * (protocol drift round, lane W): the reading of its cells was written against the registered
+ * versions and not checked against this binary. `binary` is its version number on this page.
+ */
+export function readingUnchecked(familyName: string, binary: string): string {
+  return `This explorer's reading of ${familyName} cells was written against the registered versions of its code and has not been checked against ${binary}, the binary its type id runs now.`;
+}
+
+/**
+ * A binary by its version number on the family page ("v11"); by its short hash where the page's
+ * versions do not hold it (the protocol reads answered after a version the family detail had not
+ * yet listed).
+ */
+function versionName(versionHash: string, numbers: ReadonlyMap<string, number>): string {
+  const number = numbers.get(versionHash);
+  return number === undefined ? shortenHash(versionHash, 'row') : `v${number}`;
+}
+
 /** A column head at 11 px (T5). */
 function Head({ label }: { label: string }) {
   return <span className="text-meta">{label}</span>;
@@ -600,6 +630,7 @@ export function ScriptFamilyPage({
   versionUsage,
   codeCells,
   newest,
+  protocolReads,
   cells,
 }: ScriptFamilyPageProps) {
   // C1: the page's own header (not DetailLayout) names the tab.
@@ -655,6 +686,17 @@ export function ScriptFamilyPage({
     unlisted: version.registered === false,
   }));
   type Row = (typeof rows)[number];
+  // An item protocol whose type id runs a binary the registry does not list: this explorer's
+  // reading of its cells was written against the registered versions (protocol drift round, lane
+  // W; the API decides which families are item protocols)
+  const uncheckedBinaries = (
+    protocolReads.data?.protocols.find((protocol) => protocol.familyId === family.familyId)
+      ?.references ?? []
+  ).flatMap((reference) =>
+    reference.hashType === 'type' && reference.binary && !reference.binary.registered
+      ? [reference.binary.versionHash]
+      : []
+  );
   // its tag widens the Version column only where a row writes it (readability F3-e: a column is
   // budgeted from the widest value it writes)
   const anyUnlisted = rows.some((row) => row.unlisted);
@@ -1285,6 +1327,21 @@ export function ScriptFamilyPage({
               note={declaredWithoutVersions(family) ? undefined : 'newest first'}
               className="mt-[72px]"
             >
+              {uncheckedBinaries.map((versionHash) => (
+                <p
+                  key={versionHash}
+                  data-testid="reading-unchecked"
+                  className="text-text text-body max-w-measure mb-[18px]"
+                >
+                  {readingUnchecked(family.name, versionName(versionHash, numbers))}
+                </p>
+              ))}
+              {protocolReads.error && (
+                <p role="alert" className="text-negative text-small max-w-measure mb-[18px]">
+                  Which protocols this explorer reads as items is unavailable:{' '}
+                  {protocolReads.error.message}
+                </p>
+              )}
               {declaredWithoutVersions(family) ? (
                 <p data-role="caption" className="text-text text-body max-w-measure">
                   {noVersionRegistered(family)}

@@ -26,6 +26,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getCellsByScriptRef: vi.fn(),
     getCodeCells: vi.fn(),
     lookupScripts: vi.fn(),
+    // the protocols this explorer reads as items (protocol drift round, lane W): none here
+    getProtocolReads: vi.fn(async () => ({ network: 'mainnet', protocols: [] })),
   },
   isNotFoundApiError: (error: unknown) =>
     typeof error === 'object' && error !== null && 'status' in error && error.status === 404,
