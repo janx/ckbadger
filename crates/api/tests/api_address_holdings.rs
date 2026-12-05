@@ -1222,8 +1222,8 @@ enum RootAccountCellRecord {
 /// An address holding the DAS root AccountCell beside one plain cell, as the
 /// indexer leaves them on both sync paths: the root cell (account hash, the
 /// all-zero account id, a next id, `expired_at = u64::MAX`, no name) gets no
-/// account id row, only the unindexed-protocol marker
-/// (`object_outpoints`, `UNINDEXED_PROTOCOL_OUTPUT`). Block 7, one transaction, its
+/// account id row, only the protocol infrastructure row
+/// (`object_outpoints`, `PROTOCOL_INFRASTRUCTURE_OUTPUT`). Block 7, one transaction, its
 /// canonical rows written so the cell page can place the cells.
 async fn das_root_account_cell_fixture(
     record: RootAccountCellRecord,
@@ -1288,7 +1288,9 @@ async fn das_root_account_cell_fixture(
         batch.put_cell_by_lock(&owner, 7, &hash, i as i16);
     }
     if record == RootAccountCellRecord::NoAccountMarker {
-        batch.put_unindexed_protocol_outpoint(&hash, 1);
+        // The DAS root AccountCell is protocol infrastructure: its own kind
+        // (store layout 15).
+        batch.put_protocol_infrastructure_outpoint(&hash, 1);
     }
     batch.put_addr_balance(
         &owner,

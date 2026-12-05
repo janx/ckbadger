@@ -1631,9 +1631,17 @@ mod tests {
         let tx = [0x7a; 32];
         let mut batch = ckbadger_store::StoreBatch::new(&store);
         batch.put_dotbit_account_outpoint(&tx, 0, &[0x5a; 20]);
-        batch.put_unindexed_protocol_outpoint(&tx, 1);
+        // An AccountCell whose data names no account: the unreadable-protocol
+        // marker the indexer writes for it (store layout 15).
+        let names_no_account = ckbadger_store::UnreadableProtocolMarker::new(
+            ckbadger_store::unread::protocol_code::DOTBIT_ACCOUNT,
+            ckbadger_store::unread::reason_code::DOTBIT_ACCOUNT_DATA,
+            12,
+        )
+        .unwrap();
+        batch.put_unreadable_protocol_outpoint(&tx, 1, &names_no_account);
         batch.put_dotbit_account_outpoint(&tx, 3, &[0x5b; 20]);
-        batch.put_unindexed_protocol_outpoint(&tx, 3);
+        batch.put_unreadable_protocol_outpoint(&tx, 3, &names_no_account);
         batch.commit().unwrap();
         assert_eq!(
             recorded_dotbit_account(&store, &tx, 0).unwrap(),

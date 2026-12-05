@@ -1204,6 +1204,7 @@ mod tests {
     #[test]
     fn script_daily_delta_overflow_names_kind_hash_type_and_tx() {
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xcd; 32],
             block_number: 777,
             block_hash: [0x01; 32],
@@ -1272,6 +1273,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1330,6 +1332,7 @@ mod tests {
             .into(),
         };
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1524,6 +1527,7 @@ mod tests {
     #[test]
     fn parse_hash_type_u8_rejects_unsupported_value() {
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1562,6 +1566,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x41; 32],
             block_number: 200,
             block_hash: [0x09; 32],
@@ -1726,6 +1731,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x51; 32],
             block_number: 300,
             block_hash: [0x0a; 32],
@@ -1998,6 +2004,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x61; 32],
             block_number: 400,
             block_hash: [0x11; 32],
@@ -2134,6 +2141,7 @@ mod tests {
             let frozen = interner.snapshot_for_reads();
             let ctx = ReducerContext::new(&frozen);
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x61; 32],
                 block_number: 400,
                 block_hash: [0x11; 32],
@@ -2380,6 +2388,7 @@ mod tests {
         let final_version_hash = [0xb2; 32];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x61; 32],
             block_number: 400,
             block_hash: [0x11; 32],
@@ -2439,6 +2448,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x62; 32],
             block_number: 401,
             block_hash: [0x12; 32],
@@ -2726,6 +2736,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x71; 32],
             block_number: 500,
             block_hash: [0x21; 32],
@@ -2785,6 +2796,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x72; 32],
             block_number: 501,
             block_hash: [0x22; 32],
@@ -2970,6 +2982,7 @@ mod tests {
                 ..base(binaries.len() as u32)
             });
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x41; 32],
                 block_number: 200,
                 block_hash: [0x09; 32],
@@ -3085,6 +3098,7 @@ mod tests {
                 protocol_facts: None,
             };
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x41; 32],
             block_number: 200,
             block_hash: [0x09; 32],

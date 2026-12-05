@@ -3354,6 +3354,7 @@ mod tests {
                 0,
                 1,
             )
+            .into_item()
             .expect("did:ckb cell must produce protocol facts");
             match facts {
                 CellProtocolFacts::DidCkb(did) => {

@@ -100,9 +100,11 @@ pub(crate) struct LiveProtocolOutputs {
     mnft_classes: Vec<(usize, crate::parser::mnft::ParsedMnftClass)>,
     mnft_tokens: Vec<(usize, crate::parser::mnft::ParsedMnftToken)>,
     dotbit_accounts: Vec<crate::parser::ParsedDotbitAccountOutput>,
-    /// Ordinary cells under an item protocol's type script: each gets the
-    /// unindexed-protocol marker (re-sync round C, rule 2).
-    pub(crate) unindexed_output_indices: Vec<i16>,
+    /// Ordinary cells under an item protocol's type script, each with the
+    /// read's verdict on it (the protocol and why): each gets the
+    /// unreadable-protocol marker, or for protocol infrastructure its own
+    /// kind (re-sync round C, rule 2; store layout 15).
+    pub(crate) unread_outputs: Vec<(i16, crate::parser::protocol_cell::UnreadableProtocolCell)>,
     /// The read's verdict per output, in output order: the item's facts, or
     /// `None` (no item protocol, or unreadable). The activity builder takes
     /// it from the output's view and never reads protocol data itself.
@@ -115,12 +117,20 @@ impl LiveProtocolOutputs {
     pub(crate) fn dotbit_accounts_for_test(&self) -> &[crate::parser::ParsedDotbitAccountOutput] {
         &self.dotbit_accounts
     }
+
+    /// The output indices of the cells the read could not read.
+    pub(crate) fn unread_output_indices_for_test(&self) -> Vec<i16> {
+        self.unread_outputs
+            .iter()
+            .map(|(index, _)| *index)
+            .collect()
+    }
 }
 
 /// Read every output of `tx_data` that the classification puts under an item
 /// protocol, once, by the one read, and log each read the way the bulk sync
 /// does (`facts::parse_protocol_facts`). A cell the read cannot read is an
-/// ordinary cell, never an error: it lands in `unindexed_output_indices`.
+/// ordinary cell, never an error: it lands in `unread_outputs`.
 /// `network` is the indexer's network (`Config::network`).
 pub(crate) fn live_protocol_outputs(
     tx_data: &TxData,
@@ -170,8 +180,8 @@ pub(crate) fn live_protocol_outputs(
         log_protocol_cell_read(network, block_number, &tx_data.hash, output_index, &read);
         let facts = match read {
             ProtocolCellRead::Item(facts) => facts,
-            ProtocolCellRead::Unreadable(_) => {
-                outputs.unindexed_output_indices.push(output_index_i16);
+            ProtocolCellRead::Unreadable(cell) => {
+                outputs.unread_outputs.push((output_index_i16, cell));
                 continue;
             }
             ProtocolCellRead::NoItemProtocol => continue,
@@ -433,7 +443,7 @@ pub(crate) fn consumed_item_dailies(
                 );
             }
         }
-        for index in &outputs.unindexed_output_indices {
+        for (index, _) in &outputs.unread_outputs {
             created.insert((tx_data.hash.to_vec(), *index), None);
         }
     }
@@ -3689,7 +3699,7 @@ impl Indexer {
                         mnft_classes,
                         mnft_tokens,
                         dotbit_accounts,
-                        unindexed_output_indices,
+                        unread_outputs,
                         items,
                     } = {
                         let reads = protocol_outputs.len();
@@ -3706,10 +3716,12 @@ impl Indexer {
                         )?)
                     };
                     block_output_items[tx_idx] = items;
-                    for output_index in unindexed_output_indices {
-                        self.writer.insert_unindexed_protocol_outpoint(
+                    for (output_index, cell) in &unread_outputs {
+                        let output_index = *output_index;
+                        self.writer.insert_unread_protocol_outpoint(
                             &tx_data.hash,
                             output_index,
+                            cell,
                             &mut data_batch,
                         )?;
                         batch_unindexed_protocol_outpoints
@@ -6409,6 +6421,7 @@ mod tests {
             ..TxFacts::default()
         };
         let resolved = ResolvedTxFacts {
+            unread: None,
             tx_hash: DOTBIT_PARITY_TX,
             block_number: 5_867_661,
             block_hash: [0xA9; 32],
@@ -6602,7 +6615,7 @@ mod tests {
                 Network::Mainnet,
             )
             .unwrap();
-            assert_eq!(live.unindexed_output_indices, vec![0]);
+            assert_eq!(live.unread_output_indices_for_test(), vec![0]);
             let bulk = parse_protocol_facts(
                 &parsed_with(data),
                 CellSemanticTag::Dotbit,
@@ -6612,7 +6625,8 @@ mod tests {
                 &DOTBIT_PARITY_TX,
                 0,
                 1,
-            );
+            )
+            .into_item();
             assert!(bulk.is_none());
         };
 
@@ -6705,7 +6719,7 @@ mod tests {
             Network::Mainnet,
         )
         .unwrap();
-        assert!(live.unindexed_output_indices.is_empty(), "{live:?}");
+        assert!(live.unread_outputs.is_empty(), "{live:?}");
         assert_eq!(live.dotbit_accounts.len(), 1);
         let live_id: [u8; 20] = live.dotbit_accounts[0]
             .account
@@ -6723,7 +6737,9 @@ mod tests {
             &DOTBIT_PARITY_TX,
             0,
             1,
-        ) {
+        )
+        .into_item()
+        {
             Some(CellProtocolFacts::Dotbit(dotbit)) => dotbit.account_id,
             other => panic!("bulk must index the nameless account: {other:?}"),
         };
@@ -7487,7 +7503,7 @@ mod tests {
         let (read, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
             live_protocol_outputs(&tx_data_of_rpc(&tx), 22_365_400, Network::Testnet).unwrap()
         });
-        assert_eq!(read.unindexed_output_indices, vec![1]);
+        assert_eq!(read.unread_output_indices_for_test(), vec![1]);
         assert_eq!(read.dotcells.len(), 1);
         assert!(read.items[0].is_some() && read.items[1].is_none());
         for expected in [
@@ -7502,7 +7518,7 @@ mod tests {
         let clean = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
         let read = live_protocol_outputs(&tx_data_of_rpc(&clean), 1, Network::Testnet).unwrap();
         assert_eq!(read.dotcells.len(), 2);
-        assert!(read.unindexed_output_indices.is_empty());
+        assert!(read.unread_outputs.is_empty());
     }
 
     // ── Live write-path DAO phase-2 fee regression tests ─────────────────

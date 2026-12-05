@@ -1569,6 +1569,7 @@ mod tests {
             protocol_facts: None,
         };
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xcd; 32],
             block_number: 900,
             block_hash: [0x01; 32],
@@ -1815,6 +1816,7 @@ mod tests {
                   ar: u64,
                   inputs: Vec<ResolvedInputFacts>,
                   cells: Vec<CellFacts>| ResolvedTxFacts {
+            unread: None,
             tx_hash,
             block_number: block,
             block_hash: [block as u8; 32],
@@ -1930,6 +1932,7 @@ mod tests {
         let mut owner = DaoOwner::default();
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x04; 32],
@@ -1975,6 +1978,7 @@ mod tests {
         );
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 101,
             block_hash: [0x04; 32],
@@ -2041,6 +2045,7 @@ mod tests {
         assert_eq!(phase1_compensation.frozen_phase1().unwrap(), 11_60000000);
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x33; 32],
             block_number: 102,
             block_hash: [0x04; 32],
@@ -2180,6 +2185,7 @@ mod tests {
         let deposit_a = OutPointKey::new([0x31; 32], 0);
         let deposit_b = OutPointKey::new([0x31; 32], 1);
         let deposits = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x04; 32],
@@ -2225,6 +2231,7 @@ mod tests {
         // Output 0 is A's request under B's lock (114 CKB occupied), output 1
         // is B's request under A's lock (102 CKB).
         let requests = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 200,
             block_hash: [0x05; 32],
@@ -2268,6 +2275,7 @@ mod tests {
         let mut fresh = DaoOwner::default();
         fresh.apply_tx(&deposits, &ctx).expect("apply deposits");
         let mismatched = ResolvedTxFacts {
+            unread: None,
             cells: vec![
                 dao_cell(
                     OutPointKey::new([0x33; 32], 0),
@@ -2313,6 +2321,7 @@ mod tests {
 
         // Create deposit with deposit_lock
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 5668752,
             block_hash: [0x04; 32],
@@ -2350,6 +2359,7 @@ mod tests {
 
         // Withdraw request with request_lock (different from deposit_lock)
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 5733774,
             block_hash: [0x05; 32],
@@ -2435,6 +2445,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
         let mut owner = DaoOwner::default();
         let spend = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x71; 32],
             block_number: 77,
             block_hash: [0x07; 32],
@@ -2525,6 +2536,7 @@ mod tests {
             .insert(request_outpoint, origin_outpoint);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x33; 32],
             block_number: 102,
             block_hash: [0x44; 32],

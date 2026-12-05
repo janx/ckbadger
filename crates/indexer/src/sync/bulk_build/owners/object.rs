@@ -852,19 +852,49 @@ impl ObjectOwner {
                 // facts: its protocol's one read could not read it
                 // (`facts::parse_protocol_facts`), so it is an ordinary cell.
                 // Live sync spends these after the handoff and must find
-                // them recorded (`object_outpoints`, kind
-                // UNINDEXED_PROTOCOL_OUTPUT). One test on the tag, where a
-                // factless output was compared with the `.bit` tag.
+                // them recorded (`object_outpoints`): the unreadable-protocol
+                // marker, or for protocol infrastructure its own kind, by the
+                // read's verdict the transaction keeps (`TxUnread`) and the
+                // one rule the live writer writes by
+                // (`UnreadableProtocolCell::marker`). One test on the tag,
+                // where a factless output was compared with the `.bit` tag.
                 let output_index =
                     Self::as_i16_outpoint_index(&cell.outpoint, "unindexed protocol output")?;
-                self.object_outpoints.insert(
-                    keys::encode_unindexed_protocol_outpoint_key(
-                        &cell.outpoint.tx_hash,
-                        output_index,
-                    )
-                    .to_vec(),
-                    Vec::new(),
-                );
+                let verdict = tx
+                    .unread
+                    .as_ref()
+                    .and_then(|unread| {
+                        unread
+                            .outputs
+                            .iter()
+                            .find(|(index, _)| *index == cell.outpoint.index)
+                    })
+                    .map(|(_, verdict)| verdict)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "an output under an item protocol's type script has no facts and no verdict of the read: outpoint=0x{}:{}, tag={:?}",
+                            hex::encode(cell.outpoint.tx_hash),
+                            cell.outpoint.index,
+                            cell.semantic_tag
+                        )
+                    })?;
+                let (key, value) = match verdict.marker()? {
+                    Some(marker) => (
+                        keys::encode_unindexed_protocol_outpoint_key(
+                            &cell.outpoint.tx_hash,
+                            output_index,
+                        ),
+                        marker.encode().to_vec(),
+                    ),
+                    None => (
+                        keys::encode_protocol_infrastructure_outpoint_key(
+                            &cell.outpoint.tx_hash,
+                            output_index,
+                        ),
+                        Vec::new(),
+                    ),
+                };
+                self.object_outpoints.insert(key.to_vec(), value);
             }
             return Ok(());
         };
@@ -3988,6 +4018,7 @@ mod tests {
         type_hash: InternId,
     ) -> ResolvedTxFacts<'static> {
         ResolvedTxFacts {
+            unread: None,
             tx_hash,
             block_number: 21_080_336,
             block_hash: [0x80; 32],
@@ -4247,6 +4278,7 @@ mod tests {
         let did_id = [0x33; 32];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x01; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4285,6 +4317,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x02; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4349,6 +4382,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x03; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4410,6 +4444,7 @@ mod tests {
         };
 
         let tx3 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x04; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4656,6 +4691,7 @@ mod tests {
         token_id.extend_from_slice(&9u32.to_be_bytes());
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x21; 32],
             block_number: 200,
             block_hash: [0x90; 32],
@@ -4756,6 +4792,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x22; 32],
             block_number: 201,
             block_hash: [0x91; 32],
@@ -4821,6 +4858,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x23; 32],
             block_number: 202,
             block_hash: [0x92; 32],
@@ -4984,6 +5022,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x35; 32],
             block_number: 310,
             block_hash: [0xa5; 32],
@@ -5066,6 +5105,7 @@ mod tests {
         let account_id = [0x51; 20];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 300,
             block_hash: [0xa0; 32],
@@ -5107,6 +5147,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 301,
             block_hash: [0xa1; 32],
@@ -5172,6 +5213,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x33; 32],
             block_number: 302,
             block_hash: [0xa2; 32],
@@ -5437,6 +5479,7 @@ mod tests {
                   dotbit_action: Option<&str>,
                   resolved_inputs: Vec<ResolvedInputFacts>,
                   cells: Vec<CellFacts>| ResolvedTxFacts {
+            unread: None,
             tx_hash: [tx_byte; 32],
             block_number,
             block_hash: [block_number as u8; 32],

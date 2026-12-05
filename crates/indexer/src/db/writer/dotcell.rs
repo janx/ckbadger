@@ -601,7 +601,7 @@ mod tests {
         };
         assert_eq!(cell.protocol, DOTCELL_NAME);
         assert_eq!(
-            cell.reason,
+            cell.reason.to_string(),
             format!(
                 "type args 0x{} are not this network's .cell namespace 0x{}",
                 "ff".repeat(20),

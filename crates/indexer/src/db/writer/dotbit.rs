@@ -947,18 +947,28 @@ impl BatchWriter {
         Ok(action)
     }
 
-    /// Record an AccountCell-typed output that names no indexable account, so
-    /// its later consumption is classified as "never an account" instead of
-    /// failing as a lost `CF_DOTBIT_OUTPOINT` row. Domain store
-    /// (`stats_mnft`), in the writing block's scope like the account outpoint
-    /// rows (the block journal records its creation).
-    pub(crate) fn insert_unindexed_protocol_outpoint(
+    /// Record an output under an item protocol's type script that the
+    /// protocol's one read could not read, so its later consumption is
+    /// classified as "never an item" instead of failing as a lost item row:
+    /// the unreadable-protocol marker (protocol ‖ reason ‖ detail), or the
+    /// infrastructure kind for the protocol's own infrastructure (the DAS
+    /// root AccountCell), as [`UnreadableProtocolCell::marker`] says, the one
+    /// rule the bulk sync writes by too. Domain store (`object_outpoints`),
+    /// in the writing block's scope like the item out-point rows (the block
+    /// journal records its creation).
+    ///
+    /// [`UnreadableProtocolCell::marker`]: crate::parser::protocol_cell::UnreadableProtocolCell::marker
+    pub(crate) fn insert_unread_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
+        cell: &crate::parser::protocol_cell::UnreadableProtocolCell,
         batch: &mut StoreBatch,
     ) -> Result<()> {
-        batch.put_unindexed_protocol_outpoint(tx_hash, output_index);
+        match cell.marker()? {
+            Some(marker) => batch.put_unreadable_protocol_outpoint(tx_hash, output_index, &marker),
+            None => batch.put_protocol_infrastructure_outpoint(tx_hash, output_index),
+        }
         Ok(())
     }
 
@@ -2582,6 +2592,17 @@ mod tests {
     /// The unindexed-AccountCell marker is journaled in its block: a rollback
     /// past its block removes it, and a marker written at or below the fork
     /// point survives.
+    /// The read's verdict on a `.cell` name of layout 4.
+    fn layout_4() -> crate::parser::protocol_cell::UnreadableProtocolCell {
+        crate::parser::protocol_cell::UnreadableProtocolCell {
+            protocol: crate::parser::protocol_cell::DOTCELL_NAME,
+            reason: crate::parser::protocol_cell::UnreadableReason::DotCellName(
+                crate::parser::dotcell::DotCellNameError::UnsupportedLayout { version: 4 },
+            ),
+            infrastructure: false,
+        }
+    }
+
     #[test]
     fn test_dotbit_unindexed_marker_is_undone_by_rollback_and_survivor_stays() {
         let (domain, append) = test_split_stores();
@@ -2594,13 +2615,13 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&survivor_tx, 0, batch)
+                .insert_unread_protocol_outpoint(&survivor_tx, 0, &layout_4(), batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&rolled_back_tx, 1, batch)
+                .insert_unread_protocol_outpoint(&rolled_back_tx, 1, &layout_4(), batch)
                 .unwrap();
         })
         .unwrap();

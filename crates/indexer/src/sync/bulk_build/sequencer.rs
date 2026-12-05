@@ -153,6 +153,7 @@ impl BulkSequencer {
                 dotbit_action: tx.dotbit_action.clone(),
                 resolved_inputs,
                 cells: Cow::Borrowed(outputs),
+                unread: tx.unread.clone(),
             });
 
             let processed_txs = tx_position.checked_add(1).ok_or_else(|| {
@@ -492,6 +493,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: Vec::new(),
                     output_range: 0..1,
+                    unread: None,
                 },
                 TxFacts {
                     hash: [0xbb; 32],
@@ -509,6 +511,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: vec![OutPointKey::new([0xaa; 32], 0)],
                     output_range: 1..2,
+                    unread: None,
                 },
             ],
             cells: vec![

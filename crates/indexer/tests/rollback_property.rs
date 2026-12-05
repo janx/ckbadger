@@ -7584,22 +7584,34 @@ const DAS_ROOT_ACCOUNT_CELL_DATA: &str = "0xd58e4b5c3c1a2e5687de0bc1ed0bc2039fd8
 const MNFT_CLASS_BINARY_MAINNET: &str =
     "0xc9aa394982bf0b7b1f8b19fbbbae42a5437516f8d908c84e87778eb19cd95125";
 
-/// The unindexed-protocol marker of an out point: `object_outpoints`, kind
-/// byte 0x05, then the out point (tx hash, index big-endian).
+/// The out point an unindexed-protocol marker is written under (tx hash,
+/// index big-endian). Re-pinned for store layout 15 (lane "protocol drift",
+/// T): the record of a cell that is never an item has two kinds, the
+/// unreadable-protocol marker (0x05) and protocol infrastructure (0x09, the
+/// DAS root AccountCell), so the marker is compared by its out point.
 fn unindexed_marker_key(tx: [u8; 32], index: i16) -> Vec<u8> {
-    let mut key = vec![0x05u8];
-    key.extend_from_slice(&keys::encode_outpoint(&tx, index));
-    key
+    keys::encode_outpoint(&tx, index).to_vec()
 }
 
-/// Every unindexed-protocol marker a store holds, as out point keys.
+/// Whether an `object_outpoints` key is a record of a cell that is never an
+/// item, of either kind.
+fn is_never_an_item_key(key: &[u8]) -> bool {
+    matches!(
+        key.first().copied(),
+        Some(
+            keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT
+                | keys::object_outpoint_kind::PROTOCOL_INFRASTRUCTURE_OUTPUT
+        )
+    )
+}
+
+/// Every record of a cell that is never an item a store holds (either
+/// kind), as out points.
 fn unindexed_markers(store: &CkbadgerStore) -> Vec<Vec<u8>> {
     dump_domain(store)
         .into_keys()
-        .filter(|(cf, key)| {
-            *cf == ckbadger_store::CF_OBJECT_OUTPOINTS && key.first() == Some(&0x05)
-        })
-        .map(|(_, key)| key)
+        .filter(|(cf, key)| *cf == ckbadger_store::CF_OBJECT_OUTPOINTS && is_never_an_item_key(key))
+        .map(|(_, key)| key[1..].to_vec())
         .collect()
 }
 
@@ -7947,7 +7959,7 @@ fn item_rows(store: &CkbadgerStore) -> Dump {
         .into_iter()
         .filter(|((cf, key), _)| {
             ITEM_ROW_CFS.contains(cf)
-                && !(*cf == ckbadger_store::CF_OBJECT_OUTPOINTS && key.first() == Some(&0x05))
+                && !(*cf == ckbadger_store::CF_OBJECT_OUTPOINTS && is_never_an_item_key(key))
         })
         .collect()
 }
@@ -8204,7 +8216,7 @@ async fn a_protocol_cell_spent_with_neither_its_item_row_nor_the_marker_stops_th
         domain
             .delete_cf(
                 domain.cf(ckbadger_store::CF_OBJECT_OUTPOINTS),
-                &unindexed_marker_key(tx_hash(0x0201), 1),
+                &keys::encode_unindexed_protocol_outpoint_key(&tx_hash(0x0201), 1),
             )
             .unwrap();
         let error = write_live_batch(&indexer, vec![chain[3].clone()])

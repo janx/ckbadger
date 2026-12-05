@@ -76,6 +76,36 @@ pub fn dotcell_namespace(network: Network) -> &'static [u8; 20] {
     }
 }
 
+/// Why a `.cell` name cell's data is no name the read knows
+/// ([`DotCellParser::parse_name_data`]). The text is the read's reason, word
+/// for word as it always was (the unreadable-protocol log line and its
+/// marker's reason code: `protocol_cell::UnreadableReason`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DotCellNameError {
+    #[error("dotcell name data too short: len={len} need>={DOTCELL_HEADER_LEN}")]
+    TooShort { len: usize },
+    #[error("dotcell layout version {version} unsupported (expected {DOTCELL_LAYOUT_VERSION})")]
+    UnsupportedLayout { version: u8 },
+    #[error("dotcell label is not UTF-8: {0}")]
+    LabelNotUtf8(std::str::Utf8Error),
+}
+
+/// Why a name cell's records do not read
+/// ([`DotCellParser::parse_witness_records_bytes`]): the payload does not
+/// hash to the cell's records hash, or the witness or the payload does not
+/// decode (the decoder's own words).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DotCellRecordsError {
+    #[error(
+        "dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}",
+        hex::encode(cell),
+        hex::encode(payload)
+    )]
+    Mismatch { cell: [u8; 32], payload: [u8; 32] },
+    #[error("{message}")]
+    Unreadable { message: String },
+}
+
 pub struct DotCellParser;
 
 impl DotCellParser {
@@ -136,25 +166,18 @@ impl DotCellParser {
     /// [98..  ] label, UTF-8 ("" only on the ring root)
     /// ```
     ///
-    /// Anything that does not match is an error, not a cell to skip: a name
-    /// cell the indexer cannot decode is chain state it would silently lose.
-    pub fn parse_name_data(data: &[u8]) -> Result<DotCellNameData> {
+    /// Anything that does not match is a [`DotCellNameError`] naming why (the
+    /// one read, `protocol_cell::read_dotcell_name`, makes it the cell's
+    /// unreadable reason: the cell is an ordinary cell).
+    pub fn parse_name_data(data: &[u8]) -> Result<DotCellNameData, DotCellNameError> {
         if data.len() < DOTCELL_HEADER_LEN {
-            bail!(
-                "dotcell name data too short: len={} need>={}",
-                data.len(),
-                DOTCELL_HEADER_LEN
-            );
+            return Err(DotCellNameError::TooShort { len: data.len() });
         }
         if data[0] != DOTCELL_LAYOUT_VERSION {
-            bail!(
-                "dotcell layout version {} unsupported (expected {})",
-                data[0],
-                DOTCELL_LAYOUT_VERSION
-            );
+            return Err(DotCellNameError::UnsupportedLayout { version: data[0] });
         }
         let label = std::str::from_utf8(&data[DOTCELL_HEADER_LEN..])
-            .map_err(|e| anyhow!("dotcell label is not UTF-8: {e}"))?
+            .map_err(DotCellNameError::LabelNotUtf8)?
             .to_string();
         let mut expiry = [0u8; 8];
         expiry[..DOTCELL_EXPIRY_RANGE.len()].copy_from_slice(&data[DOTCELL_EXPIRY_RANGE]);
@@ -309,26 +332,34 @@ impl DotCellParser {
     pub fn parse_witness_records_bytes(
         witness: &[u8],
         expected_hash: &[u8; 32],
-    ) -> Result<Vec<DotCellRecord>> {
-        let payload = Self::witness_output_type(witness)?.ok_or_else(|| {
-            anyhow!("dotcell name cell has no records payload in its witness output_type")
-        })?;
+    ) -> Result<Vec<DotCellRecord>, DotCellRecordsError> {
+        let unreadable = |error: anyhow::Error| DotCellRecordsError::Unreadable {
+            message: format!("{error:#}"),
+        };
+        let payload = Self::witness_output_type(witness)
+            .map_err(unreadable)?
+            .ok_or_else(|| DotCellRecordsError::Unreadable {
+                message: "dotcell name cell has no records payload in its witness output_type"
+                    .to_string(),
+            })?;
         let actual = Self::records_hash(payload);
         if &actual != expected_hash {
-            bail!(
-                "dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}",
-                hex::encode(expected_hash),
-                hex::encode(actual)
-            );
+            return Err(DotCellRecordsError::Mismatch {
+                cell: *expected_hash,
+                payload: actual,
+            });
         }
-        Self::parse_records(payload)
+        Self::parse_records(payload).map_err(unreadable)
     }
 
     pub fn parse_witness_records(
         witness_hex: &str,
         expected_hash: &[u8; 32],
     ) -> Result<Vec<DotCellRecord>> {
-        Self::parse_witness_records_bytes(&parse_hex_to_bytes(witness_hex), expected_hash)
+        Ok(Self::parse_witness_records_bytes(
+            &parse_hex_to_bytes(witness_hex),
+            expected_hash,
+        )?)
     }
 
     /// Sale Lock args: `seller_lock_hash(32) ‖ price_shannons(u64 LE)`.
@@ -363,7 +394,7 @@ impl DotCellParser {
         ) {
             return Ok(None);
         }
-        Self::parse_name_data(&parse_hex_to_bytes(data_hex)).map(Some)
+        Ok(Some(Self::parse_name_data(&parse_hex_to_bytes(data_hex))?))
     }
 
     /// Bulk path: an already-parsed cell. Same contract as `parse_name_cell`.
@@ -382,7 +413,7 @@ impl DotCellParser {
         ) {
             return Ok(None);
         }
-        Self::parse_name_data(&cell.data).map(Some)
+        Ok(Some(Self::parse_name_data(&cell.data)?))
     }
 
     /// Every name cell a transaction creates, with its records decoded from

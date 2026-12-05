@@ -81,6 +81,21 @@ pub(crate) struct TxFacts {
     pub(crate) dotbit_action: Option<String>,
     pub(crate) input_outpoints: Vec<OutPointKey>,
     pub(crate) output_range: Range<usize>,
+    /// The outputs under an item protocol's type script that the read could
+    /// not read, set by the facts builder where it branches on the read's
+    /// verdict ([`parse_protocol_facts`]); `None` for a transaction with none
+    /// (one branch for every other transaction).
+    pub(crate) unread: Option<Box<TxUnread>>,
+}
+
+/// What a transaction holds of cells an item protocol's read could not read
+/// (store layout 15, lane "protocol drift", T). Allocated only for a
+/// transaction that has one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TxUnread {
+    /// Each output the read refused, by its position in the transaction,
+    /// with the read's verdict (the protocol and why), in output order.
+    pub(crate) outputs: Vec<(u32, crate::parser::protocol_cell::UnreadableProtocolCell)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
@@ -424,6 +439,8 @@ pub(crate) struct ResolvedTxFacts<'a> {
     pub(crate) dotbit_action: Option<String>,
     pub(crate) resolved_inputs: Vec<ResolvedInputFacts>,
     pub(crate) cells: Cow<'a, [CellFacts]>,
+    /// The transaction's [`TxUnread`], as its facts carry it.
+    pub(crate) unread: Option<Box<TxUnread>>,
 }
 
 impl ResolvedTxFacts<'_> {
@@ -474,8 +491,9 @@ impl FactsArenaSnapshot {
 /// (`parser::protocol_cell::read_protocol_cell`), logged where the cell is
 /// created ([`log_protocol_cell_read`], the line the live path logs too).
 /// Never an error: a cell under an item protocol's type script that the read
-/// cannot read has no facts and is an ordinary cell (re-sync round C, rule 2;
-/// the reducer records its marker).
+/// cannot read has no facts and is an ordinary cell (re-sync round C, rule 2);
+/// the caller keeps the verdict on the transaction ([`TxUnread`]) and the
+/// reducer records its marker.
 ///
 /// `witness` is the raw `WitnessArgs` at **this output's own index** in the
 /// transaction, or `None` when the transaction has no witness there. `.cell`
@@ -492,17 +510,19 @@ pub(crate) fn parse_protocol_facts(
     tx_hash: &[u8; 32],
     output_index: usize,
     block_number: i64,
-) -> Option<CellProtocolFacts> {
+) -> crate::parser::protocol_cell::ProtocolCellRead {
     use crate::parser::protocol_cell::{
-        log_protocol_cell_read, read_protocol_cell, ProtocolCellBytes,
+        log_protocol_cell_read, read_protocol_cell, ProtocolCellBytes, ProtocolCellRead,
     };
     if !semantic_tag.is_item_protocol() {
-        return None;
+        return ProtocolCellRead::NoItemProtocol;
     }
-    let bytes = ProtocolCellBytes::of_parsed(cell)?;
+    let Some(bytes) = ProtocolCellBytes::of_parsed(cell) else {
+        return ProtocolCellRead::NoItemProtocol;
+    };
     let read = read_protocol_cell(bytes, semantic_tag, network, witness_bundle, witness);
     log_protocol_cell_read(network, block_number, tx_hash, output_index, &read);
-    read.into_item()
+    read
 }
 
 #[cfg(test)]
@@ -677,7 +697,8 @@ mod tests {
             &[0x7b; 32],
             0,
             1,
-        );
+        )
+        .into_item();
         let expected_id = crate::rpc::parse_hex_to_bytes(MAINNET_ACCOUNT_CELL_ID);
         match facts {
             Some(CellProtocolFacts::Dotbit(dotbit)) => {
@@ -707,6 +728,7 @@ mod tests {
             0,
             1,
         )
+        .into_item()
         .is_none());
     }
 
@@ -747,6 +769,7 @@ mod tests {
                 4,
                 9,
             )
+            .into_item()
         });
         assert_eq!(facts, None, "an unreadable .bit Cell has no facts");
         for expected in [

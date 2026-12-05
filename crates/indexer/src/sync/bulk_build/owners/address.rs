@@ -894,6 +894,7 @@ mod tests {
             protocol_facts: None,
         };
         let tx = |tx_hash: [u8; 32], block: i64, tx_index: i32| ResolvedTxFacts {
+            unread: None,
             tx_hash,
             block_number: block,
             block_hash: [block as u8; 32],
@@ -928,6 +929,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x11; 32],
             block_number: 100,
             block_hash: [0x01; 32],
@@ -962,6 +964,7 @@ mod tests {
             .into(),
         };
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x22; 32],
             block_number: 100,
             block_hash: [0x01; 32],

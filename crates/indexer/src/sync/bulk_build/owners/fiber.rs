@@ -441,6 +441,7 @@ mod tests {
         cells: Vec<CellFacts>,
     ) -> ResolvedTxFacts<'a> {
         ResolvedTxFacts {
+            unread: None,
             tx_hash,
             block_number,
             block_hash: [0x99; 32],

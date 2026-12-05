@@ -9264,6 +9264,7 @@ mod tests {
         let resolved = vec![
             // TX1: Mint token_a
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x41; 32],
                 block_number: 400,
                 block_hash: [0xb0; 32],
@@ -9283,6 +9284,7 @@ mod tests {
             },
             // TX2: Transfer token_a (consume + create same token)
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x42; 32],
                 block_number: 401,
                 block_hash: [0xb1; 32],
@@ -9307,6 +9309,7 @@ mod tests {
             },
             // TX3: Burn token_b (consume only)
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x43; 32],
                 block_number: 402,
                 block_hash: [0xb2; 32],
@@ -9667,6 +9670,7 @@ mod tests {
 
         fn tx() -> ResolvedTxFacts<'static> {
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcd; 32],
                 block_number: 123_456,
                 block_hash: [0x01; 32],
@@ -9850,6 +9854,7 @@ mod tests {
             ),
         ];
         let tx_with = |inputs: Vec<ResolvedInputFacts>, cells: Vec<CellFacts>| ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xcd; 32],
             block_number: 123_456,
             block_hash: [0x01; 32],
@@ -10549,6 +10554,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: Vec::new(),
                     output_range: 0..1,
+                    unread: None,
                 },
                 // Block 101: cellbase
                 facts::TxFacts {
@@ -10567,6 +10573,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: Vec::new(),
                     output_range: 1..2,
+                    unread: None,
                 },
                 // Block 101: spend tx (consumes cell from block 100 cellbase)
                 facts::TxFacts {
@@ -10585,6 +10592,7 @@ mod tests {
                     dotbit_action: None,
                     input_outpoints: vec![facts::OutPointKey::new([0xaa; 32], 0)],
                     output_range: 2..3,
+                    unread: None,
                 },
             ],
             cells: vec![
@@ -10688,6 +10696,7 @@ mod tests {
         let resolved: Vec<facts::ResolvedTxFacts<'_>> = vec![
             // Block 100 cellbase
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xaa; 32],
                 block_number: 100,
                 block_hash: [0x01; 32],
@@ -10701,6 +10710,7 @@ mod tests {
             },
             // Block 101 cellbase
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xbb; 32],
                 block_number: 101,
                 block_hash: [0x02; 32],
@@ -10714,6 +10724,7 @@ mod tests {
             },
             // Block 101 spend
             facts::ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcc; 32],
                 block_number: 101,
                 block_hash: [0x02; 32],
@@ -11375,6 +11386,7 @@ mod tests {
             dotbit_action: None,
             input_outpoints: vec![],
             output_range: 0..1,
+            unread: None,
         };
 
         // Build a minimal ResolvedInputFacts for the WithdrawRequest input.
@@ -11432,6 +11444,7 @@ mod tests {
         };
 
         let resolved_tx = facts::ResolvedTxFacts {
+            unread: None,
             tx_hash: tx.hash,
             block_number: tx.block_number,
             block_hash: tx.block_hash,
@@ -11475,6 +11488,7 @@ mod tests {
             dotbit_action: None,
             input_outpoints: vec![],
             output_range: 0..1,
+            unread: None,
         };
         let dummy_intern = InternId::new(0);
         let resolved_input = ResolvedInputFacts {
@@ -11522,6 +11536,7 @@ mod tests {
             protocol_facts: None,
         };
         let resolved_tx = facts::ResolvedTxFacts {
+            unread: None,
             tx_hash: tx.hash,
             block_number: tx.block_number,
             block_hash: tx.block_hash,

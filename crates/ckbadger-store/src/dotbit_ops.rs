@@ -30,25 +30,17 @@ impl CkbadgerStore {
     }
 
     /// Whether this outpoint is under an item protocol's type script and was
-    /// never an item: its creation's one read could not read it (see
-    /// `keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT`). The marker
-    /// value is empty; any other value is corruption.
+    /// never an item: its creation's one read could not read it
+    /// (`keys::object_outpoint_kind::UNINDEXED_PROTOCOL_OUTPUT`, whose value
+    /// is the marker's one encoding) or it is the protocol's infrastructure
+    /// (`PROTOCOL_INFRASTRUCTURE_OUTPUT`, value empty). A value either kind
+    /// does not hold is corruption ([`Self::never_an_item`]).
     pub fn is_unindexed_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
     ) -> anyhow::Result<bool> {
-        let key = keys::encode_unindexed_protocol_outpoint_key(tx_hash, output_index);
-        match self.get_cf(self.cf_object_outpoints(), &key)? {
-            Some(value) if !value.is_empty() => anyhow::bail!(
-                "unindexed protocol outpoint marker carries a value: tx_hash=0x{}, output_index={}, value_len={}",
-                bytes_to_hex(tx_hash),
-                output_index,
-                value.len()
-            ),
-            Some(_) => Ok(true),
-            None => Ok(false),
-        }
+        Ok(self.never_an_item(tx_hash, output_index)?.is_some())
     }
 
     pub fn get_dotbit_account_ids_by_outpoints_batch(
@@ -247,13 +239,23 @@ mod tests {
         assert_eq!(dotbit_results[0].2, dotbit_account_id.to_vec());
     }
 
+    /// A dotcell layout-4 marker: a value the codec accepts.
+    fn layout_4_marker() -> crate::unread::UnreadableProtocolMarker {
+        crate::unread::UnreadableProtocolMarker::new(
+            crate::unread::protocol_code::DOTCELL_NAME,
+            crate::unread::reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
+            4,
+        )
+        .unwrap()
+    }
+
     #[test]
     fn test_unindexed_protocol_outpoint_marker_roundtrip_is_separate_from_account_rows() {
         let (_dir, store) = test_store();
         let tx = [0xC3u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_unindexed_protocol_outpoint(&tx, 0);
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
         batch.commit().unwrap();
 
         assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());
@@ -272,14 +274,17 @@ mod tests {
 
     /// Ruling 4 (C-4b follow-up): the unindexed AccountCell marker is an
     /// `object_outpoints` row of its own kind, beside the indexed accounts'
-    /// kind; `stats_mnft` holds statistics only.
+    /// kind; `stats_mnft` holds statistics only. Re-pinned for store layout
+    /// 15 (lane "protocol drift", T, step 1): the marker's value is the
+    /// unreadable-protocol marker (protocol ‖ reason ‖ detail), no longer
+    /// empty.
     #[test]
     fn unindexed_marker_is_an_object_outpoint_row_of_its_own_kind() {
         let (_dir, store) = test_store();
         let tx = [0xC5u8; 32];
         let account_id = [0x11u8; 20];
         let mut batch = StoreBatch::new(&store);
-        batch.put_unindexed_protocol_outpoint(&tx, 0);
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
         batch.put_dotbit_account_outpoint(&tx, 1, &account_id);
         batch.commit().unwrap();
 
@@ -303,7 +308,10 @@ mod tests {
         unindexed.extend_from_slice(&keys::encode_outpoint(&tx, 0));
         assert_eq!(
             rows,
-            vec![(indexed, account_id.to_vec()), (unindexed, Vec::new())]
+            vec![
+                (indexed, account_id.to_vec()),
+                (unindexed, layout_4_marker().encode().to_vec())
+            ]
         );
         assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());
         assert!(!store.is_unindexed_protocol_outpoint(&tx, 1).unwrap());
@@ -317,6 +325,9 @@ mod tests {
         );
     }
 
+    /// Re-pinned for store layout 15 (lane "protocol drift", T, step 1): the
+    /// marker carries a value now, so the corruption is a value the codec
+    /// does not hold (here one byte), named by its key.
     #[test]
     fn test_unindexed_protocol_outpoint_marker_with_a_value_is_corruption() {
         let (_dir, store) = test_store();
@@ -328,11 +339,21 @@ mod tests {
 
         let err = store.is_unindexed_protocol_outpoint(&tx, 2).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("unindexed protocol outpoint marker"),
+            err.to_string().contains("unreadable-protocol marker"),
             "{err}"
         );
         assert!(err.to_string().contains(&hex::encode(tx)), "{err}");
+        // So is a value on an infrastructure row.
+        let infrastructure = keys::encode_protocol_infrastructure_outpoint_key(&tx, 3);
+        store
+            .put_cf(store.cf_object_outpoints(), &infrastructure, b"x")
+            .unwrap();
+        let err = store.is_unindexed_protocol_outpoint(&tx, 3).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("protocol infrastructure outpoint marker carries a value"),
+            "{err}"
+        );
     }
 
     #[test]
