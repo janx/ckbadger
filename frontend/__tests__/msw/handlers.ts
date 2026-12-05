@@ -82,6 +82,11 @@ export const handlers = [
   realtimeSocket.addEventListener('connection', () => {}),
   // Error-page artwork reads this bounded, Rust-producer-backed sample in page tests.
   http.get(`${API_BASE}/pipeline`, () => HttpResponse.json(pipelineSnapshot)),
+  // the protocols this explorer reads as items, none with a cell its read refused (lane U: the
+  // `.cell` pages ask it for the note on what the read could not read)
+  http.get(`${API_BASE}/protocol-reads`, () =>
+    HttpResponse.json({ network: 'mainnet', protocols: [] })
+  ),
 
   http.get(`${API_BASE}/blocks`, ({ request }) => {
     const url = new URL(request.url);

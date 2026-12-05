@@ -40,6 +40,7 @@ function classToken() {
     isLive: true,
     createdAtBlock: 7_000_000,
     createdBlockTimestamp: '1700000000000',
+    unread: null,
   };
 }
 
@@ -252,6 +253,7 @@ it('names m-NFT class rows by the class name and the token index', async () => {
     isLive: true,
     createdAtBlock: 7_000_000,
     createdBlockTimestamp: '1700000000000',
+    unread: null,
   });
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(
     emptyPage([mnft(0, 'Santa Claus'), mnft(1, null)])
@@ -279,6 +281,7 @@ it('names an m-NFT class row by the one writer of a token’s name', async () =>
     isLive: true,
     createdAtBlock: 7_000_000,
     createdBlockTimestamp: '1700000000000',
+    unread: null,
   };
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([row]));
   render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
@@ -299,6 +302,7 @@ it('refuses an m-NFT row without its token index', async () => {
         isLive: false,
         createdAtBlock: 7_000_000,
         createdBlockTimestamp: '1700000000000',
+        unread: null,
       },
     ])
   );
@@ -331,6 +335,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     isLive,
     createdAtBlock: 6_140_203,
     createdBlockTimestamp: '1700000000000',
+    unread: null,
   });
 
   // re-pinned on purpose (lane p-assets): the list is a table with its heads, its phone row drawn
@@ -494,6 +499,7 @@ it('refuses an object item of a standard with no page of its kind', async () => 
     isLive: true,
     createdAtBlock: 7_000_000,
     createdBlockTimestamp: '1700000000000',
+    unread: null,
   };
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([item]));
   // the refusal reaches the page's boundary, which says it (the test's boundary writes it whole)
