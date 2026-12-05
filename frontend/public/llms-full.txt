@@ -101,7 +101,26 @@ API:
   lists the protocols this explorer reads as items on the network, each registered reference
   with the binary it runs now and whether the registry lists it: a Type ID running a binary the
   registry does not list is one this explorer's reading of the protocol's cells was not checked
-  against.
+  against. Each protocol also answers `unreadableCells`, the cells under its type scripts that its
+  read refused, from the store's markers (`total` ever, `live` now, `first` and `last` by position
+  with their out point, and `byReason`: each reason by code, detail and the read's own words, with
+  its `total`, `live` and `firstLive`), and `unreadItems`, its items at their last readable state
+  (the collection aggregates' `unread_count`, summed; `null` for Cluster, m-NFT issuer and m-NFT
+  class, which no aggregate counts).
+- Unreadable cells and unread items: `/cells/{tx}/{index}` (and each `/addresses/{addr}/cells`
+  row) answers `unreadable` for a cell under an item protocol's type script that the protocol's one
+  read refused: `protocolCode`, `protocol`, `reasonCode`, `detail`, `reason` (the read's words) and
+  `infrastructure` (the DAS root AccountCell, the protocol's own cell, never an item); such a cell
+  is an ordinary cell, `display: null`. An item whose successor cell the read refused is frozen at
+  its last readable state, never recorded as burnt or recycled: its rows carry `unread`
+  (`blockNumber`, `txIndex`); its detail (Spore, cluster, m-NFT token, `.bit`, did:ckb, `.bit Cell`,
+  `.cell` name, the `.cell` ring root, a cluster's or m-NFT class's collection) adds `txHash` and
+  `cells` (every output of that transaction the read refused, with its reason); it stays live as
+  last read, and its live out point (`liveOutPoint`, or `txHash` / `outputIndex`) is `null`. A
+  collection's detail counts such items in `unreadCount` (within `liveCount`). The item feeds read
+  that transaction as the action `unread`, the collection feed's `collectionContext` counts it in
+  `unread`, and the `.cell` action is `unread`; an m-NFT token's `lifecycle` ends in the event
+  `unread`.
 - DAO evidence: `/dao/statistics` is the current indexed view; `/dao/evidence` separates phase-0
   deposits, phase-1 withdrawal requests, readiness windows, concentration and header/AR proof.
   `/dao/charts/*` and `/charts/*` are historical chart endpoints; complete-day chart points do not

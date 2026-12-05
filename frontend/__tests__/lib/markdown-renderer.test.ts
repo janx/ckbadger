@@ -1663,6 +1663,41 @@ describe('renderMarkdownPage', () => {
     expect(result.body).toContain('| managerLock | SECP256K1_BLAKE160 |');
     expect(result.body).toContain('0x1e3a88ca5cc39f1bd38c091b53e33b7c29ebd019');
     expect(result.body).toContain('## Activities');
+    // protocol drift round, lane U: a name read since its creation has no unread mark
+    expect(result.body).toContain('| unread | - |');
+    // a name this explorer has not read since a block says so, and has no live out point
+    const read = await api.getDotCellItemDetail('0x62d71147ac82b83c8531126cacb0d2f072bfd94a');
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
+      ...read,
+      liveOutPoint: null,
+      unread: {
+        blockNumber: 23_206_788,
+        txIndex: 1,
+        txHash: `0x${'13'.repeat(32)}`,
+        cells: [
+          {
+            txHash: `0x${'13'.repeat(32)}`,
+            outputIndex: 0,
+            protocolCode: 9,
+            protocol: '.cell name',
+            reasonCode: 22,
+            detail: 4,
+            reason: 'dotcell layout version 4 unsupported (expected 3)',
+          },
+        ],
+      },
+    });
+    const frozen = await renderMarkdownPage({
+      page: parseMarkdownSourcePath(
+        '/identities/dotcell/0x62d71147ac82b83c8531126cacb0d2f072bfd94a'
+      ),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+    expect(frozen.body).toContain(
+      `| unread | not read since block 23206788, transaction 0x${'13'.repeat(32)} |`
+    );
+    expect(frozen.body).toContain('| liveOutPoint | - |');
     expect(api.getDotCellItemActivities).toHaveBeenCalledWith(
       '0x62d71147ac82b83c8531126cacb0d2f072bfd94a',
       {
