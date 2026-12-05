@@ -17123,3 +17123,120 @@ async fn a_frozen_item_read_back_beside_its_live_second_cell_is_given_up_by_the_
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+// ---------------------------------------------------------------------------
+// An item frozen a second time while frozen (store layout 15, lane
+// "protocol drift", S; lane T's third hand-back, "Also look")
+// ---------------------------------------------------------------------------
+
+/// Two live cells A (0x61) and B (0x62) of one item: block 3 spends A into a
+/// cell the read refuses (the item frozen), block 4 spends B into another
+/// (frozen again), block 5 spends the first unreadable cell and creates the
+/// item readable for 0x63 (read again).
+fn frozen_twice_chain(item: UnreadItem) -> Vec<BlockResponseWithCycles> {
+    let mut chain = two_live_cells_chain(item, true);
+    chain.truncate(4);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut builder = ChainBuilder::new();
+    builder.blocks = chain;
+    builder.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            vec![input(tx_hash(0x7102), 0), funding(3)],
+            vec![unreadable_successor(item, 0x62), plain(FUND - 1_500, 0x23)],
+            unread_shape(item).successor_witnesses,
+        )],
+    );
+    builder.push(
+        t(5),
+        vec![tx(
+            0x7501,
+            vec![input(tx_hash(0x7301), 0), funding(4)],
+            vec![readable_item_cell(item, 0x63), plain(FUND - 1_500, 0x24)],
+            reread_witnesses(item),
+        )],
+    );
+    builder.blocks
+}
+
+/// An item frozen again while frozen (a second live cell of it spent into a
+/// cell the read refuses) is one unread item: its collection's
+/// `unread_count` counts it once (it equals the number of its rows that carry
+/// the mark), its mark stays the first freeze's (block, position, holder) and
+/// takes the second frozen cell's capacities beside the first's, so that the
+/// late consume of its re-read debits both frozen cells from its day (a
+/// freeze defers its cell's debit to the re-read) and none stays; read
+/// again, the count is back to zero. Both paths, one store on the three ways,
+/// a rollback of each block byte-equal. Red on 35757668: the second freeze
+/// counted the item again on both paths (`unread_count` 2, then 1 with no
+/// item frozen) and the mark kept the second cell's capacities alone.
+#[tokio::test]
+async fn an_item_frozen_again_while_frozen_is_one_unread_item_on_both_sync_paths() {
+    let mut failures = Vec::new();
+    for item in [
+        UnreadItem::Spore,
+        UnreadItem::MnftToken,
+        UnreadItem::BitCell,
+        UnreadItem::DotbitAccount,
+    ] {
+        let chain = frozen_twice_chain(item);
+        let id = unread_shape(item).id;
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 4)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}, to block 4: {stops}"));
+            let cell_capacity = readable_item_cell(item, 0x61).0.capacity.clone();
+            let cell_capacity =
+                u64::from_str_radix(cell_capacity.trim_start_matches("0x"), 16).unwrap();
+            for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+                assert_eq!(
+                    unread_count_of(store, item),
+                    Some(1),
+                    "{item:?}, {path}: one frozen item, counted once"
+                );
+                let mark = unread_mark_of(store, item, &id).expect("the item is frozen");
+                assert_eq!(
+                    (mark.block_number, mark.tx_index, mark.capacity),
+                    (3, 1, 2 * cell_capacity),
+                    "{item:?}, {path}: the first freeze's mark, with both frozen cells' capacity"
+                );
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}, block 4: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 5)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}, to block 5: {stops}"));
+            for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+                assert_eq!(
+                    unread_count_of(store, item),
+                    Some(0),
+                    "{item:?}, {path}: read again, nothing is frozen"
+                );
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}, block 5: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+            let tip = chain.len() - 1;
+            assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[2, 3, 4])
+                .await;
+            assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[2, 3, 4]).await;
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
