@@ -3631,6 +3631,24 @@ impl Indexer {
                     )?;
                     block_unread_scripts[tx_idx] = freeze_facts.unread_type_scripts.clone();
 
+                    // The items this transaction consumes as readable items
+                    // (store layout 15): the consume pass's own facts, which
+                    // the way-back rule reads (`protocol_cell::
+                    // reads_back_with_consumed_side`), never the rows after
+                    // the consumes. Collected only where a frozen item can be
+                    // read back in this batch.
+                    let mut consumed_readable_items: Vec<(
+                        crate::parser::protocol_cell::ItemStandard,
+                        Vec<u8>,
+                    )> = Vec::new();
+                    macro_rules! consumed_readable {
+                        ($standard:expr, $id:expr) => {
+                            if unread_possible {
+                                consumed_readable_items.push(($standard, $id.to_vec()));
+                            }
+                        };
+                    }
+
                     // ===== INPUTS FIRST (consumes) =====
                     if let Some(flat_indices) = inputs_by_tx.get(&(block_idx, tx_idx)) {
                         for &flat_idx in flat_indices {
@@ -3814,6 +3832,10 @@ impl Indexer {
                                                     }
                                                     resolved_item_ids
                                                         .insert(key.clone(), name_id.to_vec());
+                                                    consumed_readable!(
+                                                        crate::parser::protocol_cell::ItemStandard::DotCellName,
+                                                        name_id
+                                                    );
                                                 }
                                             }
                                             None if recorded_unindexed(&key)? => {
@@ -3923,6 +3945,18 @@ impl Indexer {
                                                     })?;
                                                 resolved_item_ids
                                                     .insert(key.clone(), spore_id.clone());
+                                                consumed_readable!(
+                                                    match consumed_tag {
+                                                        crate::sync::CellSemanticTag::BitCell => {
+                                                            crate::parser::protocol_cell::ItemStandard::BitCell
+                                                        }
+                                                        crate::sync::CellSemanticTag::DidCkb => {
+                                                            crate::parser::protocol_cell::ItemStandard::DidCkb
+                                                        }
+                                                        _ => crate::parser::protocol_cell::ItemStandard::Spore,
+                                                    },
+                                                    spore_id
+                                                );
                                                 if let Some(standard) = item_cell_standard {
                                                     // The item's row, from the
                                                     // items' own actions.
@@ -4011,6 +4045,10 @@ impl Indexer {
                                             }
                                             resolved_item_ids
                                                 .insert(key.clone(), cluster_id.to_vec());
+                                            consumed_readable!(
+                                                crate::parser::protocol_cell::ItemStandard::Cluster,
+                                                cluster_id
+                                            );
                                         } else {
                                             return Err(neither_row_nor_marker("Cluster"));
                                         }
@@ -4050,6 +4088,10 @@ impl Indexer {
                                                     Some(token_id) => {
                                                         resolved_item_ids
                                                             .insert(key.clone(), token_id.clone());
+                                                        consumed_readable!(
+                                                            crate::parser::protocol_cell::ItemStandard::MnftToken,
+                                                            token_id
+                                                        );
                                                         let should_consume =
                                                             should_consume_grouped_mnft_token(
                                                                 batch_mnft_last_output_tx_index
@@ -4155,6 +4197,7 @@ impl Indexer {
                                                             },
                                                         ));
                                                     }
+                                                    consumed_readable!(item_standard, id);
                                                     resolved_item_ids.insert(key.clone(), id);
                                                 } else {
                                                     return Err(neither_row_nor_marker(if is_issuer {
@@ -4218,6 +4261,10 @@ impl Indexer {
                                     resolved_unindexed_inputs.insert(key.clone());
                                 } else {
                                     resolved_item_ids.insert(key.clone(), id.clone());
+                                    consumed_readable!(
+                                        crate::parser::protocol_cell::ItemStandard::DotbitAccount,
+                                        id
+                                    );
                                 }
                             } else if consumed_tag == crate::sync::CellSemanticTag::Dotbit {
                                 // An AccountCell without an indexed id must have been
@@ -4289,7 +4336,9 @@ impl Indexer {
                     // consumed side (`protocol_cell::reads_back_with_consumed_side`):
                     // a readable output of an item whose row carries the
                     // unread mark, under the type script of a cell the read
-                    // refused that the transaction consumed. Their frozen
+                    // refused that the transaction consumed, when the
+                    // transaction consumes no readable cell of the item (the
+                    // consume pass's `consumed_readable_items`). Their frozen
                     // state is a consumed item of the transaction (its
                     // collection rows, its items' actions, its activity);
                     // the late consume of their rows is the inserts' below,
@@ -4370,7 +4419,20 @@ impl Indexer {
                             if !crate::parser::protocol_cell::reads_back_with_consumed_side(
                                 &unread_inputs,
                                 &script,
+                                (standard, id),
+                                consumed_readable_items
+                                    .iter()
+                                    .map(|(standard, id)| (*standard, id.as_slice())),
                             ) {
+                                continue;
+                            }
+                            // One re-read of an item a transaction, however
+                            // many readable cells of it the transaction
+                            // creates (the bulk sync's record is taken once).
+                            if block_rereads[tx_idx]
+                                .iter()
+                                .any(|reread| reread.standard == standard && reread.id == id)
+                            {
                                 continue;
                             }
                             // The ring root owns no item state: its frozen
@@ -4543,15 +4605,26 @@ impl Indexer {
                         }
                     }
                     // The late consume of a frozen item this transaction
-                    // reads again, before its insert (store layout 15): with
-                    // its consumed side when the transaction took it above.
+                    // reads again, before its insert (store layout 15). The
+                    // transaction has a consumed side of the item when it took
+                    // the frozen state above, or when it consumes a readable
+                    // cell of the item (the way-back rule's second condition):
+                    // then the consume's record that the transaction consumed
+                    // the item stays, whichever consume made it (a grouped
+                    // m-NFT token's input defers its consume to this one).
                     macro_rules! late_consume {
                         ($standard:expr, $id:expr, $call:ident, $state:expr $(, $extra:expr)?) => {
                             if unread_possible {
+                                let id: &[u8] = $id;
                                 self.writer.$call(
                                     $($extra,)?
-                                    $id,
-                                    reread_keys.contains(&($standard, $id.to_vec())),
+                                    id,
+                                    reread_keys.contains(&($standard, id.to_vec()))
+                                        || consumed_readable_items.iter().any(
+                                            |(standard, consumed)| {
+                                                *standard == $standard && consumed.as_slice() == id
+                                            },
+                                        ),
                                     parsed.number,
                                     &tx_data.hash,
                                     &mut data_batch,

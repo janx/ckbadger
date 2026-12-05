@@ -1471,11 +1471,12 @@ impl BatchWriter {
     /// layout 15, the way back): the ordinary consume of its row (what
     /// consuming its frozen cell would have done), its cluster's unread count
     /// back where its freeze counted it. Nothing when the row is not frozen.
-    /// `with_consumed_side`: whether the transaction takes the frozen state as
-    /// its consumed side (`protocol_cell::reads_back_with_consumed_side`);
-    /// when it does not, the consume's record that this transaction consumed
-    /// the Spore (which makes its insert a transfer) is taken back. The item
-    /// dailies' debit is `batch::consumed_item_dailies`'s.
+    /// `with_consumed_side`: whether the transaction has a consumed side of
+    /// the item: the frozen state (`protocol_cell::reads_back_with_consumed_side`)
+    /// or a readable cell of it that it consumes; when it has none, the
+    /// consume's record that this transaction consumed the Spore (which makes
+    /// its insert a transfer) is taken back. The item dailies' debit is
+    /// `batch::consumed_item_dailies`'s.
     pub(crate) fn late_consume_frozen_spore_object(
         &self,
         id: &[u8],
@@ -1523,9 +1524,10 @@ impl BatchWriter {
 
     /// [`Self::late_consume_frozen_spore_object`] for a did:ckb item, a
     /// `.bit Cell` or a `.cell` name: the ordinary consume of its row, its
-    /// standard's unread count back; without the consumed side, the record
-    /// that this transaction consumed it (its insert's action starts from
-    /// the consumed state) is taken back.
+    /// standard's unread count back; without a consumed side of the item
+    /// (the frozen state's or a readable cell's), the record that this
+    /// transaction consumed it (its insert's action starts from the consumed
+    /// state) is taken back.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn late_consume_frozen_identity(
         &self,

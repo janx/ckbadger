@@ -3262,7 +3262,10 @@ each frozen item's state from its freeze for the consumed side, and ends that re
 item's next readable creation, with or without an unreadable input, where the object reducer
 clears the row's mark: a record that outlived a re-read with no unreadable input once stopped the
 bulk sync at a later registration of the item beside another unreadable cell, which the live
-path wrote as a registration.
+path wrote as a registration. A transaction that also consumes a readable cell of the frozen item
+(two live cells of one item, which only the contract forbids) takes no consumed side from the
+frozen state: one rule, asked by both paths over their consume pass's facts (the live path had
+asked the row after the consume, and read the frozen state back a second time).
 
 **Why the tests missed it**: Round C's tests put an unreadable cell BESIDE a readable item (the
 item's rows had to be those of the item alone), never AFTER one under the same type script, and

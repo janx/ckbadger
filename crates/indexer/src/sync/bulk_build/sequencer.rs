@@ -443,10 +443,10 @@ impl BulkSequencer {
     /// transaction consumes a cell the read refused under the output's type
     /// script (`unread_inputs`), the record becomes a [`Reread`], the frozen
     /// state as the transaction's consumed side; when it does not, the
-    /// record is dropped, and the late consume is the row's alone. Either
-    /// way no record outlives its item's frozen row. A transaction that
-    /// also consumes the item as a readable item drops it too, and reads
-    /// nothing back.
+    /// record is dropped, and the late consume is the row's alone; so it is
+    /// when the transaction also consumes a readable cell of the item (the
+    /// rule's second condition, which the live path asks alike). Either way
+    /// no record outlives its item's frozen row.
     ///
     /// One lookup per created item, with a key borrowed from its facts.
     fn end_freeze_records(
@@ -468,15 +468,6 @@ impl BulkSequencer {
             let Some(record) = self.frozen.remove(&FrozenKeyRef { standard, id }) else {
                 continue;
             };
-            if resolved_inputs.iter().any(|input| {
-                input
-                    .protocol_facts
-                    .as_ref()
-                    .and_then(CellProtocolFacts::item_key)
-                    == Some((standard, id))
-            }) {
-                continue;
-            }
             let script = cell.type_script_hash_id.ok_or_else(|| {
                 anyhow!(
                     "a readable item's output has no type script: block={} tx=0x{} outpoint=0x{}:{}",
@@ -486,7 +477,17 @@ impl BulkSequencer {
                     cell.outpoint.index
                 )
             })?;
-            if reads_back_with_consumed_side(unread_inputs, &script) {
+            // The transaction's consumed readable items: its inputs that
+            // keep their facts (those it freezes have none here).
+            let consumed_readable_items = resolved_inputs
+                .iter()
+                .filter_map(|input| input.protocol_facts.as_ref()?.item_key());
+            if reads_back_with_consumed_side(
+                unread_inputs,
+                &script,
+                (standard, id),
+                consumed_readable_items,
+            ) {
                 rereads.push(Reread {
                     facts: record.facts,
                     mark: record.mark,
@@ -1148,5 +1149,39 @@ mod tests {
             .end_freeze_records(&[InternId::new(12)], &[], &[spore_output(0x12, 12)], &tx)
             .expect("no record");
         assert!(rereads.is_empty());
+        // A transaction that also consumes a readable cell of the item ends
+        // its record and reads nothing back (`reads_back_with_consumed_side`).
+        let readable_input = ResolvedInputFacts {
+            outpoint: OutPointKey::new([0x6e; 32], 0),
+            created_at_block: 1,
+            created_by_block_dao_ar: 10_000_000_000,
+            capacity: 1_000,
+            occupied_capacity: 100,
+            data_size: 5,
+            data_hash: None,
+            udt_amount: None,
+            lock_script_hash_id: InternId::new(100),
+            lock_code_hash_id: InternId::new(1),
+            lock_hash_type: 1,
+            lock_args_id: InternId::new(2),
+            type_script_hash_id: Some(InternId::new(14)),
+            type_code_hash_id: Some(InternId::new(11)),
+            type_hash_type: Some(1),
+            type_args_id: Some(InternId::new(15)),
+            semantic_tag: CellSemanticTag::Spore,
+            dao_state: None,
+            dao_compensation_ars: None,
+            protocol_facts: spore_output(0x14, 14).protocol_facts,
+        };
+        let rereads = sequencer
+            .end_freeze_records(
+                &[InternId::new(14)],
+                &[readable_input],
+                &[spore_output(0x14, 14)],
+                &tx,
+            )
+            .expect("end the record");
+        assert!(rereads.is_empty(), "{rereads:?}");
+        assert!(sequencer.frozen.is_empty(), "the record is ended");
     }
 }

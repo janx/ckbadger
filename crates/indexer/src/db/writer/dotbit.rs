@@ -989,10 +989,11 @@ impl BatchWriter {
     /// 15, the way back): the ordinary consume of its row, its holder the
     /// row's (the frozen holder, never the unreadable cell's lock), the `.bit`
     /// collection's unread count back. Nothing when the row is not frozen.
-    /// Without the consumed side (`protocol_cell::reads_back_with_consumed_side`)
-    /// the record that this transaction consumed the account (its insert's
-    /// action starts from the consumed state) is taken back. The item
-    /// dailies' debit is `batch::consumed_item_dailies`'s.
+    /// Without a consumed side of the item (the frozen state,
+    /// `protocol_cell::reads_back_with_consumed_side`, or a readable cell of
+    /// it the transaction consumes) the record that this transaction consumed
+    /// the account (its insert's action starts from the consumed state) is
+    /// taken back. The item dailies' debit is `batch::consumed_item_dailies`'s.
     pub(crate) fn late_consume_frozen_dotbit_account(
         &self,
         account_id: &[u8],

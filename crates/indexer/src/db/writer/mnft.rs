@@ -715,10 +715,13 @@ impl BatchWriter {
     /// The late consume of a frozen m-NFT issuer, class or token read again
     /// (store layout 15, the way back): the ordinary consume of its row, a
     /// token's class unread count back where its freeze counted it. Nothing
-    /// when the row is not frozen. Without the consumed side
-    /// (`protocol_cell::reads_back_with_consumed_side`), the record that this
+    /// when the row is not frozen. Without a consumed side of the item (the
+    /// frozen state, `protocol_cell::reads_back_with_consumed_side`, or a
+    /// readable cell of it the transaction consumes), the record that this
     /// transaction consumed the token (which makes its insert a move) is
-    /// taken back. The item dailies' debit is `batch::consumed_item_dailies`'s.
+    /// taken back; with one it stays, also where a grouped token's input
+    /// deferred its consume to this one. The item dailies' debit is
+    /// `batch::consumed_item_dailies`'s.
     pub(crate) fn late_consume_frozen_mnft(
         &self,
         id: &[u8],
