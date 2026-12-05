@@ -371,6 +371,18 @@ pub(crate) fn classify_dotcell_transitions(
             prev_type_scripts.insert(name.id, input.type_script_hash);
         }
     }
+    // A frozen name the transaction reads back with its consumed side
+    // (store layout 15): its frozen state is the name the transaction
+    // consumed, as if its unreadable cell had been readable and unchanged.
+    for frozen in tx.rereads.iter().filter_map(|reread| reread.dotcell) {
+        if prev.insert(frozen.id, frozen).is_some() {
+            bail!(
+                "dotcell id 0x{} consumed twice in tx 0x{} (a cell and its frozen state)",
+                hex::encode(frozen.id),
+                hex::encode(tx.tx_hash)
+            );
+        }
+    }
     // An output's name is the one read's verdict on it (`item`, re-sync
     // round C): a cell under the Cells Account type script that the read
     // could not read (its data, its own witness's records, or type args
@@ -1387,6 +1399,7 @@ mod tests {
         fn view(&self) -> TxView<'_> {
             TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &self.tx_hash,
                 block_hash: &self.block_hash,
                 tx_index: 1,

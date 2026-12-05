@@ -101,16 +101,37 @@ pub(crate) struct TxUnread {
     /// by the sequencer: each input's facts moved here, so its cell is an
     /// ordinary consumed cell to every reducer.
     pub(crate) frozen: Vec<FrozenInput>,
+    /// The frozen items the transaction reads back with their consumed side
+    /// (`protocol_cell::reads_back_with_consumed_side`), set by the
+    /// sequencer from the freeze it recorded: the object reducer and the
+    /// history take each one's frozen state as the transaction's consumed
+    /// side (store layout 15, the way back). A frozen item read back without
+    /// one is the object reducer's alone, at the row it reads.
+    pub(crate) rereads: Vec<Reread>,
+}
+
+/// A frozen item a transaction reads back with its consumed side: the
+/// item's facts as the freeze kept them (the frozen state), the unread mark
+/// its row carries, and the frozen holder: the lock hash of the cell the
+/// freeze consumed. Every fact about the frozen item comes from here, never
+/// from the unreadable cell the transaction consumes.
+#[derive(Debug, Clone)]
+pub(crate) struct Reread {
+    pub(crate) facts: CellProtocolFacts,
+    pub(crate) mark: ckbadger_store::UnreadMark,
+    pub(crate) owner_lock_hash: [u8; 32],
 }
 
 /// An input whose item its transaction froze: its position among the
 /// transaction's inputs, the item's facts (the cell's, as its creation read
-/// them) and the unread mark its row gets.
+/// them), the unread mark its row gets and the frozen holder (the cell's
+/// lock hash, which a re-read takes as the holder that departs).
 #[derive(Debug, Clone)]
 pub(crate) struct FrozenInput {
     pub(crate) input_index: usize,
     pub(crate) facts: CellProtocolFacts,
     pub(crate) mark: ckbadger_store::UnreadMark,
+    pub(crate) owner_lock_hash: [u8; 32],
 }
 
 impl TxUnread {
@@ -552,7 +573,11 @@ impl FactsArenaSnapshot {
 /// facts move from the input to `unread.frozen`, so every reducer and the
 /// activity builder see an ordinary consumed cell, and the object reducer
 /// marks the item's row. Runs only for a transaction whose facts carry
-/// unreadable outputs.
+/// unreadable outputs. `view` resolves the frozen cell's lock (the frozen
+/// holder, kept as bytes: its interned id may be reused once no live cell
+/// holds it); a caller without the interner's view (`BulkSequencer::resolve`,
+/// test materializers of chains with no unreadable cell) reaches a freeze
+/// only with a chain it was not built for: an error naming the transaction.
 pub(crate) fn freeze_inputs(
     unread: &mut TxUnread,
     resolved_inputs: &mut [ResolvedInputFacts],
@@ -560,6 +585,7 @@ pub(crate) fn freeze_inputs(
     block_number: i64,
     tx_index: i32,
     tx_hash: &[u8; 32],
+    view: Option<&super::interner::FrozenIdentityView>,
 ) -> Result<()> {
     use crate::parser::protocol_cell::freezes;
     use anyhow::anyhow;
@@ -604,11 +630,27 @@ pub(crate) fn freeze_inputs(
                 )
             })?,
         };
+        let view = view.ok_or_else(|| {
+            anyhow!(
+                "a freeze needs the interner's view for the frozen holder: tx=0x{}",
+                hex::encode(tx_hash)
+            )
+        })?;
+        let owner_lock_hash: [u8; 32] = view
+            .resolve_bytes(input.lock_script_hash_id)
+            .try_into()
+            .map_err(|_| {
+                anyhow!(
+                    "a frozen cell's lock hash is not 32 bytes: tx=0x{}",
+                    hex::encode(tx_hash)
+                )
+            })?;
         if let Some(facts) = input.protocol_facts.take() {
             unread.frozen.push(FrozenInput {
                 input_index,
                 facts,
                 mark,
+                owner_lock_hash,
             });
         }
     }

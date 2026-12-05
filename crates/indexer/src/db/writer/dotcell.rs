@@ -192,6 +192,18 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// A frozen `.cell` name's frozen state (store layout 15): its name as
+    /// its row keeps it, when the row carries the unread mark, else `None`.
+    pub(crate) fn frozen_dotcell_name(
+        &self,
+        id: &[u8; 20],
+        state: &mut SporeBatchState,
+    ) -> Result<Option<DotCellNameData>> {
+        self.frozen_identity_row(IdentityStandard::DotCell, id, state)?
+            .map(|entry| dotcell_name_from_extra(&entry.extra, id))
+            .transpose()
+    }
+
     /// Freeze a `.cell` name, or its namespace's ring root (the freeze rule,
     /// `protocol_cell::freezes`): the name's row gets the unread mark and the
     /// `.cell` collection aggregate counts it unread; the ring root's row

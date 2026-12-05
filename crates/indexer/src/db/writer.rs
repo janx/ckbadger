@@ -53,6 +53,19 @@ pub(crate) fn checked_unread_inc(current: i64, id: &[u8]) -> Result<i64> {
     })
 }
 
+/// One unread item fewer in a collection aggregate's `unread_count` (store
+/// layout 15): moved at a re-read only, of an item whose freeze counted it,
+/// so a count already at zero is the store contradicting itself.
+pub(crate) fn checked_unread_dec(current: i64, id: &[u8]) -> Result<i64> {
+    if current <= 0 {
+        return Err(aggregate_underflow(format!(
+            "unread_count underflow at a re-read: item=0x{}, current={current}",
+            hex::encode(id)
+        )));
+    }
+    Ok(current - 1)
+}
+
 /// A stored aggregate outside the range the chain can produce (a used
 /// capacity above its capacity, owned knowledge above owned capacity,
 /// cellbase transactions above all transactions): like an underflow, the

@@ -700,6 +700,78 @@ impl BatchWriter {
     ///
     /// The id keeps ONE row; consuming it while it is not live changes
     /// nothing, on both paths: not live, no owner.
+    /// The row of an m-NFT issuer, class or token when it is frozen (store
+    /// layout 15: it carries the unread mark), else `None`.
+    pub(crate) fn frozen_mnft_row(
+        &self,
+        id: &[u8],
+        state: &mut MnftBatchState,
+    ) -> Result<Option<ObjectEntry>> {
+        Ok(state
+            .get_token(self.store.as_ref(), id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen m-NFT issuer, class or token read again
+    /// (store layout 15, the way back): the ordinary consume of its row, a
+    /// token's class unread count back where its freeze counted it. Nothing
+    /// when the row is not frozen. Without the consumed side
+    /// (`protocol_cell::reads_back_with_consumed_side`), the record that this
+    /// transaction consumed the token (which makes its insert a move) is
+    /// taken back. The item dailies' debit is `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_mnft(
+        &self,
+        id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_mnft_row(id, state)? else {
+            return Ok(());
+        };
+        match entry.standard {
+            ObjectStandard::MnftToken => {
+                let class =
+                    self.consume_mnft_token_with_state(id, block_number, tx_hash, batch, state)?;
+                if !with_consumed_side {
+                    state
+                        .tokens_consumed_in_tx
+                        .remove(&(id.to_vec(), tx_hash.to_vec()));
+                }
+                if let Some(class) = class {
+                    if let Some(mut agg) =
+                        state.get_collection_aggregate(self.store.as_ref(), &class)?
+                    {
+                        agg.unread_count = super::checked_unread_dec(agg.unread_count, id)?;
+                        state.put_collection_aggregate(&class, agg, batch);
+                    }
+                }
+            }
+            standard @ (ObjectStandard::MnftIssuer | ObjectStandard::MnftClass) => {
+                if !self.consume_mnft_issuer_or_class(
+                    id,
+                    standard,
+                    block_number,
+                    tx_hash,
+                    batch,
+                    state,
+                )? {
+                    anyhow::bail!(
+                        "a frozen m-NFT row vanished at its late consume: 0x{}",
+                        hex::encode(id)
+                    );
+                }
+            }
+            other => anyhow::bail!(
+                "an m-NFT row of the {other:?} standard: 0x{}",
+                hex::encode(id)
+            ),
+        }
+        Ok(())
+    }
+
     /// Freeze an m-NFT issuer, class or token (the freeze rule,
     /// `protocol_cell::freezes`): its row gets the unread mark; a token's
     /// class aggregate, where one exists, counts it unread; nothing else

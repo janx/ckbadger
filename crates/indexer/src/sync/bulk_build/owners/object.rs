@@ -30,7 +30,7 @@ use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
 use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
-    CellFacts, CellProtocolFacts, ResolvedInputFacts, ResolvedTxFacts,
+    CellFacts, CellProtocolFacts, Reread, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
@@ -134,19 +134,30 @@ impl BulkReducer for ObjectOwner {
             }
         }
         let date_yyyymmdd = keys::timestamp_ms_to_date(tx.chain_time_ms);
-        let mnft_tokens_consumed_in_tx = tx
+        // The frozen items the transaction reads back with their consumed
+        // side (store layout 15, the way back): their frozen state is a
+        // consumed item of this transaction, as a consumed input's would be
+        // (the late consume of their rows is the inserts', where the row
+        // they read carries the mark).
+        let rereads: &[Reread] = tx
+            .unread
+            .as_deref()
+            .map_or(&[], |unread| unread.rereads.as_slice());
+        let consumed_items = tx
             .resolved_inputs
             .iter()
-            .filter_map(|input| match input.protocol_facts.as_ref() {
-                Some(CellProtocolFacts::MnftToken(token)) => Some(token.token_id.clone()),
+            .filter_map(|input| input.protocol_facts.as_ref())
+            .chain(rereads.iter().map(|reread| &reread.facts));
+        let mnft_tokens_consumed_in_tx = consumed_items
+            .clone()
+            .filter_map(|facts| match facts {
+                CellProtocolFacts::MnftToken(token) => Some(token.token_id.clone()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
-        let spores_consumed_in_tx = tx
-            .resolved_inputs
-            .iter()
-            .filter_map(|input| match input.protocol_facts.as_ref() {
-                Some(CellProtocolFacts::Spore(spore)) => Some(spore.spore_id.to_vec()),
+        let spores_consumed_in_tx = consumed_items
+            .filter_map(|facts| match facts {
+                CellProtocolFacts::Spore(spore) => Some(spore.spore_id.to_vec()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
@@ -239,6 +250,10 @@ impl BulkReducer for ObjectOwner {
                 );
             }
             self.apply_input(input).with_context(|| consuming_tx(tx))?;
+        }
+        for reread in rereads {
+            self.reread_consumed_side(reread, &mut identity_items, &mut consumed_for_actions)
+                .with_context(|| consuming_tx(tx))?;
         }
 
         for cell in tx.cells.iter() {
@@ -921,6 +936,321 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// The consumed side of a frozen item the transaction reads back with
+    /// it (store layout 15, the way back), as an input of the item would
+    /// have given it: an identity's collection row counts it consumed and
+    /// its action starts from the frozen state, with the frozen holder as
+    /// the input's owner. The item's row must carry the mark the sequencer
+    /// recorded: otherwise the record is stale (the item was read back with
+    /// no unreadable input since, which the sequencer does not see), and
+    /// the run stops naming the item rather than writing a consumed side
+    /// the row no longer has.
+    fn reread_consumed_side<'t>(
+        &self,
+        reread: &'t Reread,
+        identity_items: &mut BTreeMap<ItemCellStandard, IdentityTxItems>,
+        consumed_for_actions: &mut BTreeMap<
+            (IdentityStandard, &'t [u8]),
+            ConsumedIdentityAction<'t>,
+        >,
+    ) -> Result<()> {
+        let stale = |row_mark: Option<ckbadger_store::UnreadMark>, id: &[u8]| {
+            anyhow!(
+                "item 0x{} read back with its consumed side, whose row carries {:?} where its freeze recorded {:?}: it was read back with no unreadable input since, which the bulk sync's sequencer does not see (store layout 15)",
+                hex::encode(id),
+                row_mark,
+                reread.mark
+            )
+        };
+        let identity =
+            |standard: IdentityStandard, id: &'t [u8]| -> Result<(IdentityStandard, &'t [u8])> {
+                let row = self
+                    .identities
+                    .get(keys::encode_identity_data_key(standard, id).as_slice())
+                    .ok_or_else(|| {
+                        crate::db::writer::dotbit::missing_identity_at_consume(standard, id)
+                    })?;
+                if row.unread != Some(reread.mark) {
+                    return Err(stale(row.unread, id));
+                }
+                Ok((standard, id))
+            };
+        let (standard, item_standard, id) = match &reread.facts {
+            CellProtocolFacts::Dotbit(item) => {
+                let (standard, id) = identity(IdentityStandard::DotBit, &item.account_id)?;
+                (standard, ItemCellStandard::DotBit, id)
+            }
+            CellProtocolFacts::DidCkb(item) => {
+                let (standard, id) = identity(IdentityStandard::DidCkb, &item.did_id)?;
+                (standard, ItemCellStandard::DidCkb, id)
+            }
+            CellProtocolFacts::BitCell(item) => {
+                let (standard, id) = identity(IdentityStandard::BitCell, &item.identity_id)?;
+                (standard, ItemCellStandard::BitCell, id)
+            }
+            CellProtocolFacts::DotCell(item) => {
+                if !item.name.is_root() {
+                    identity(IdentityStandard::DotCell, &item.name.id)?;
+                }
+                return Ok(());
+            }
+            CellProtocolFacts::Spore(item) => {
+                let row = self
+                    .spore_entries
+                    .get(item.spore_id.as_slice())
+                    .ok_or_else(|| crate::db::writer::missing_spore_at_consume(&item.spore_id))?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, &item.spore_id))
+                };
+            }
+            CellProtocolFacts::Cluster(item) => {
+                let row = self
+                    .spore_entries
+                    .get(item.cluster_id.as_slice())
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "re-read Cluster 0x{} has no row",
+                            hex::encode(item.cluster_id)
+                        )
+                    })?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, &item.cluster_id))
+                };
+            }
+            facts @ (CellProtocolFacts::MnftIssuer(_)
+            | CellProtocolFacts::MnftClass(_)
+            | CellProtocolFacts::MnftToken(_)) => {
+                let id = facts
+                    .item_id()
+                    .ok_or_else(|| anyhow!("m-NFT facts without an id: {facts:?}"))?;
+                let row = self.mnft_entries.get(id).ok_or_else(|| {
+                    anyhow!("re-read m-NFT item 0x{} has no row", hex::encode(id))
+                })?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, id))
+                };
+            }
+            CellProtocolFacts::XudtExtensions(_) => {
+                bail!("xUDT extension facts are no item and are never read back")
+            }
+        };
+        identity_items
+            .entry(item_standard)
+            .or_insert_with(|| IdentityTxItems::new(item_standard))
+            .record_consumed(id);
+        let row = self
+            .identities
+            .get(keys::encode_identity_data_key(standard, id).as_slice())
+            .ok_or_else(|| crate::db::writer::dotbit::missing_identity_at_consume(standard, id))?;
+        consumed_for_actions.insert(
+            (standard, id),
+            ConsumedIdentityAction {
+                state: IdentityActionState::from_entry(row).with_context(|| {
+                    format!(
+                        "identity action snapshot of a re-read: item=0x{}",
+                        hex::encode(id)
+                    )
+                })?,
+                dotbit_input_owner: (standard == IdentityStandard::DotBit)
+                    .then_some(reread.owner_lock_hash.as_slice()),
+            },
+        );
+        Ok(())
+    }
+
+    /// The late consume of a frozen item read again (store layout 15, the
+    /// way back): what consuming its frozen cell would have done, done by the
+    /// transaction that reads it again — the item dailies debited by the
+    /// capacities its mark keeps (never by the unreadable cell's), the
+    /// ordinary consume of its row by its id — and its collection's unread
+    /// count back by one where its freeze counted it. The inserts call it
+    /// where the row they already read carries the mark, before they write
+    /// the item's new state (no lookup an ordinary insert does not make).
+    /// Whether the transaction also takes the frozen state as its consumed
+    /// side is `apply_tx`'s, from the sequencer's `rereads`.
+    fn late_consume_frozen_object(
+        &mut self,
+        id: &[u8],
+        entry: &ObjectEntry,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<()> {
+        let mark = entry.unread.ok_or_else(|| {
+            anyhow!(
+                "late consume of an item that is not frozen: 0x{}",
+                hex::encode(id)
+            )
+        })?;
+        let date = keys::timestamp_ms_to_date(tx.chain_time_ms);
+        let capacity = i128::from(mark.capacity);
+        let occupied = i128::from(mark.occupied_capacity);
+        match entry.standard {
+            ObjectStandard::Spore => {
+                self.record_spore_daily_delta(
+                    id,
+                    entry.collection_id.as_deref(),
+                    date,
+                    -capacity,
+                    -occupied,
+                );
+                self.consume_spore(id)?;
+                if let Some(agg) = entry
+                    .collection_id
+                    .as_ref()
+                    .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
+                {
+                    agg.unread_count = checked_next_i64(
+                        agg.unread_count,
+                        -1,
+                        "cluster unread_count re-read",
+                        id,
+                        tx.block_number,
+                    )?;
+                }
+            }
+            ObjectStandard::SporeCluster => {
+                let cluster_id: [u8; 32] = id
+                    .try_into()
+                    .map_err(|_| anyhow!("a Cluster id is 32 bytes: 0x{}", hex::encode(id)))?;
+                self.consume_cluster(&cluster_id)?;
+            }
+            ObjectStandard::MnftIssuer => {
+                let issuer_id: [u8; 20] = id.try_into().map_err(|_| {
+                    anyhow!("an m-NFT issuer id is 20 bytes: 0x{}", hex::encode(id))
+                })?;
+                self.consume_mnft_issuer(&issuer_id)?;
+            }
+            ObjectStandard::MnftClass => self.consume_mnft_class(id)?,
+            ObjectStandard::MnftToken => {
+                let class_id = entry
+                    .collection_id
+                    .clone()
+                    .ok_or_else(|| anyhow!("m-NFT token 0x{} has no class", hex::encode(id)))?;
+                let daily = self
+                    .object_daily_deltas
+                    .entry((class_id.clone(), date))
+                    .or_insert((0, 0));
+                daily.0 -= capacity;
+                daily.1 -= occupied;
+                self.consume_mnft_token(id)?;
+                if let Some(agg) = self.object_collection_aggs.get_mut(&class_id) {
+                    agg.unread_count = checked_next_i64(
+                        agg.unread_count,
+                        -1,
+                        "m-NFT collection unread_count re-read",
+                        id,
+                        tx.block_number,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The object row an insert of `id` reads: the one it found, or, when
+    /// that one is frozen, the row after its late consume
+    /// ([`Self::late_consume_frozen_object`]; a second lookup only then).
+    fn object_row_after_late_consume(
+        &mut self,
+        mnft: bool,
+        id: &[u8],
+        mut existing: Option<ObjectEntry>,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<Option<ObjectEntry>> {
+        if let Some(frozen) = existing.take_if(|entry| entry.unread.is_some()) {
+            self.late_consume_frozen_object(id, &frozen, tx)?;
+            existing = if mnft {
+                self.mnft_entries.get(id).cloned()
+            } else {
+                self.spore_entries.get(id).cloned()
+            };
+        }
+        Ok(existing)
+    }
+
+    /// The identity row an insert reads under `key` (`standard ‖ id`): the
+    /// one it found, or, when that one is frozen, the row after its late
+    /// consume ([`Self::late_consume_frozen_identity`]).
+    fn identity_row_after_late_consume(
+        &mut self,
+        standard: IdentityStandard,
+        id: &[u8],
+        key: &[u8],
+        mut existing: Option<IdentityEntry>,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<Option<IdentityEntry>> {
+        if let Some(frozen) = existing.take_if(|entry| entry.unread.is_some()) {
+            let mark = frozen.unread.ok_or_else(|| {
+                anyhow!(
+                    "late consume of an identity that is not frozen: 0x{}",
+                    hex::encode(id)
+                )
+            })?;
+            self.late_consume_frozen_identity(standard, id, mark, tx)?;
+            existing = self.identities.get(key).cloned();
+        }
+        Ok(existing)
+    }
+
+    /// [`Self::late_consume_frozen_object`] for an identity (`.bit`, `.bit
+    /// Cell`, `.cell` name; did:ckb items never freeze, and are consumed
+    /// alike if one were).
+    fn late_consume_frozen_identity(
+        &mut self,
+        standard: IdentityStandard,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<()> {
+        let date = keys::timestamp_ms_to_date(tx.chain_time_ms);
+        let daily = self
+            .object_daily_deltas
+            .entry((standard.sentinel_collection_id().to_vec(), date))
+            .or_insert((0, 0));
+        daily.0 -= i128::from(mark.capacity);
+        daily.1 -= i128::from(mark.occupied_capacity);
+        let width = |len: usize| {
+            anyhow!(
+                "{} id 0x{} is not {len} bytes",
+                standard.as_str(),
+                hex::encode(id)
+            )
+        };
+        match standard {
+            IdentityStandard::DidCkb => self.consume_did(id)?,
+            IdentityStandard::DotBit => {
+                self.consume_dotbit(&id.try_into().map_err(|_| width(20))?)?
+            }
+            IdentityStandard::BitCell => {
+                self.consume_bit_cell(&id.try_into().map_err(|_| width(32))?)?
+            }
+            IdentityStandard::DotCell => {
+                self.consume_dotcell(&id.try_into().map_err(|_| width(20))?)?
+            }
+        }
+        let agg = match standard {
+            IdentityStandard::DidCkb => self.did_agg.as_mut(),
+            IdentityStandard::BitCell => self.bit_cell_agg.as_mut(),
+            IdentityStandard::DotBit => self.dotbit_agg.as_mut(),
+            IdentityStandard::DotCell => self.dotcell_agg.as_mut(),
+        };
+        if let Some(agg) = agg {
+            agg.unread_count = checked_next_i64(
+                agg.unread_count,
+                -1,
+                "identity unread_count re-read",
+                id,
+                tx.block_number,
+            )?;
+        }
+        Ok(())
+    }
+
     fn apply_input(&mut self, input: &ResolvedInputFacts) -> Result<()> {
         let Some(protocol) = input.protocol_facts.as_ref() else {
             return Ok(());
@@ -1137,7 +1467,18 @@ impl ObjectOwner {
         tx: &ResolvedTxFacts<'_>,
     ) -> Result<()> {
         let cluster_id = cluster.cluster_id.to_vec();
-        let existing = self.spore_entries.get(&cluster_id);
+        // What the insert keeps of the row it reads (its creation); a frozen
+        // row is late-consumed first (store layout 15), which keeps it too.
+        let (frozen, created) = match self.spore_entries.get(&cluster_id) {
+            Some(entry) => (
+                entry.unread.is_some().then(|| entry.clone()),
+                Some((entry.created_at_block, entry.created_at_tx.clone())),
+            ),
+            None => (None, None),
+        };
+        if let Some(frozen) = frozen {
+            self.late_consume_frozen_object(&cluster_id, &frozen, tx)?;
+        }
         self.spore_entries.insert(
             cluster_id.clone(),
             ObjectEntry {
@@ -1149,11 +1490,12 @@ impl ObjectOwner {
                 name: cluster.name.clone(),
                 description: cluster.description.clone(),
                 is_live: true,
-                created_at_block: existing
-                    .map(|entry| entry.created_at_block)
+                created_at_block: created
+                    .as_ref()
+                    .map(|(block, _)| *block)
                     .unwrap_or(tx.block_number),
-                created_at_tx: existing
-                    .map(|entry| entry.created_at_tx.clone())
+                created_at_tx: created
+                    .map(|(_, tx_hash)| tx_hash)
                     .unwrap_or_else(|| tx.tx_hash.to_vec()),
                 extra: ObjectExtra::SporeCluster,
             },
@@ -1188,6 +1530,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DidCkb,
+            &did_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -1314,6 +1663,21 @@ impl ObjectOwner {
 
         if name.is_root() {
             let namespace = facts.namespace_args.to_vec();
+            let previous_root = self.dotcell_rings.get(&namespace);
+            // A frozen root read again (store layout 15, the way back): the
+            // late consume of its frozen cell, which owns no identity state,
+            // is its day's debit by the capacities its mark keeps.
+            if let Some(mark) = previous_root.and_then(|root| root.unread) {
+                let daily = self
+                    .object_daily_deltas
+                    .entry((
+                        DOTCELL_SENTINEL_COLLECTION.to_vec(),
+                        keys::timestamp_ms_to_date(tx.chain_time_ms),
+                    ))
+                    .or_insert((0, 0));
+                daily.0 -= i128::from(mark.capacity);
+                daily.1 -= i128::from(mark.occupied_capacity);
+            }
             let created_at_block = self
                 .dotcell_rings
                 .get(&namespace)
@@ -1340,6 +1704,13 @@ impl ObjectOwner {
         // `bit`) is another row.
         let key = keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DotCell,
+            &name.id,
+            &key,
+            existing,
+            tx,
+        )?;
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner20 = existing
             .as_ref()
@@ -1522,6 +1893,7 @@ impl ObjectOwner {
         let spore_id = spore.spore_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.spore_entries.get(&spore_id).cloned();
+        let existing = self.object_row_after_late_consume(false, &spore_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard == ObjectStandard::SporeCluster)
@@ -1770,6 +2142,7 @@ impl ObjectOwner {
         let issuer_id = issuer.issuer_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&issuer_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &issuer_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftIssuer)
@@ -1820,6 +2193,7 @@ impl ObjectOwner {
         let class_id = class.class_id.clone();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&class_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &class_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftClass)
@@ -1923,6 +2297,7 @@ impl ObjectOwner {
         let class_id = token.class_id.clone();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&token_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &token_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftToken)
@@ -2111,6 +2486,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &dotbit.account_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DotBit,
+            &dotbit.account_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -2260,6 +2642,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::BitCell, &bit_cell.identity_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::BitCell,
+            &bit_cell.identity_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -3361,8 +3750,8 @@ pub(crate) fn materialize_object_state_for_test(
         build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
-    let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
+    let resolved = BulkSequencer::default().resolve_with_view(&arena, &frozen)?;
     let ctx = ReducerContext::new(&frozen);
     let mut owner = ObjectOwner::default();
 
@@ -5166,6 +5555,7 @@ mod tests {
                     },
                 )],
                 frozen: Vec::new(),
+                rereads: Vec::new(),
             })),
             tx_hash: [0x35; 32],
             block_number: 310,

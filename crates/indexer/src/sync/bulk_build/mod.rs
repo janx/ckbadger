@@ -2990,9 +2990,9 @@ impl BulkBuildRuntimeState {
         let resolve_started = Instant::now();
         self.interner_liveness
             .ensure_slots(self.interner.slot_len());
-        let resolved = self
-            .sequencer
-            .resolve_with_liveness(&arena, &mut self.interner_liveness)?;
+        let resolved =
+            self.sequencer
+                .resolve_with_liveness(&arena, &mut self.interner_liveness, &frozen)?;
         let resolve_elapsed = resolve_started.elapsed();
 
         let tx_count = u64::try_from(arena.txs.len()).map_err(|_| {
@@ -5209,16 +5209,54 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
             None => Vec::new(),
         });
     }
+    // The frozen items each transaction reads back with their consumed side
+    // (store layout 15), as the sequencer recorded their freeze: empty, and
+    // nothing allocated, for every other transaction.
+    let mut block_rereads = Vec::with_capacity(block_resolved.len());
+    for resolved_tx in block_resolved {
+        let Some(unread) = resolved_tx.unread.as_deref() else {
+            block_rereads.push(Vec::new());
+            continue;
+        };
+        let mut views = Vec::with_capacity(unread.rereads.len());
+        for reread in &unread.rereads {
+            // The ring root owns no item state: its meaning never depends on
+            // its consumed side (`classify_dotcell_transitions`), and the
+            // live path reads it back with none.
+            if matches!(&reread.facts, facts::CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root())
+            {
+                continue;
+            }
+            let (standard, id) = reread.facts.item_key().ok_or_else(|| {
+                anyhow!(
+                    "a re-read item's facts are no item: tx=0x{}",
+                    hex::encode(resolved_tx.tx_hash)
+                )
+            })?;
+            views.push(crate::db::writer::activities::RereadView {
+                standard,
+                id,
+                dotcell: match &reread.facts {
+                    facts::CellProtocolFacts::DotCell(dotcell) => Some(&dotcell.name),
+                    _ => None,
+                },
+                owner_lock_hash: &reread.owner_lock_hash,
+            });
+        }
+        block_rereads.push(views);
+    }
     let tx_views = block_txs
         .iter()
         .zip(block_resolved)
         .zip(block_inputs)
         .zip(block_outputs)
         .zip(block_unread_scripts)
+        .zip(block_rereads)
         .map(
-            |((((tx, resolved_tx), inputs), outputs), unread_item_type_scripts)| {
+            |(((((tx, resolved_tx), inputs), outputs), unread_item_type_scripts), rereads)| {
                 crate::db::writer::activities::TxView {
                     unread_item_type_scripts,
+                    rereads,
                     tx_hash: &tx.hash,
                     block_hash: &tx.block_hash,
                     tx_index: tx.tx_index,
@@ -5581,10 +5619,18 @@ fn build_history_rows_for_block(
             crate::db::writer::object_activity_acc::ObjectCollectionActivityAccumulator::new();
 
         for tx in block_resolved {
-            for input in &tx.resolved_inputs {
-                let Some(protocol) = input.protocol_facts.as_ref() else {
-                    continue;
-                };
+            // A frozen item read back with its consumed side (store layout
+            // 15): its frozen state is a consumed item of the transaction.
+            let rereads = tx
+                .unread
+                .as_deref()
+                .map_or(&[][..], |unread| unread.rereads.as_slice());
+            for protocol in tx
+                .resolved_inputs
+                .iter()
+                .filter_map(|input| input.protocol_facts.as_ref())
+                .chain(rereads.iter().map(|reread| &reread.facts))
+            {
                 match protocol {
                     facts::CellProtocolFacts::Spore(spore) => {
                         let collection_id = spore

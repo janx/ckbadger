@@ -1442,6 +1442,131 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// The row of a Spore or a Cluster when it is frozen (store layout 15:
+    /// it carries the unread mark), else `None`.
+    pub(crate) fn frozen_spore_object(
+        &self,
+        id: &[u8],
+        state: &mut SporeBatchState,
+    ) -> Result<Option<ObjectEntry>> {
+        Ok(state
+            .get_spore(self.store.as_ref(), id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The row of a did:ckb item, a `.bit Cell` or a `.cell` name when it is
+    /// frozen, else `None`.
+    pub(crate) fn frozen_identity_row(
+        &self,
+        standard: IdentityStandard,
+        id: &[u8],
+        state: &mut SporeBatchState,
+    ) -> Result<Option<IdentityEntry>> {
+        Ok(state
+            .get_identity(self.store.as_ref(), standard, id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen Spore or Cluster read again (store
+    /// layout 15, the way back): the ordinary consume of its row (what
+    /// consuming its frozen cell would have done), its cluster's unread count
+    /// back where its freeze counted it. Nothing when the row is not frozen.
+    /// `with_consumed_side`: whether the transaction takes the frozen state as
+    /// its consumed side (`protocol_cell::reads_back_with_consumed_side`);
+    /// when it does not, the consume's record that this transaction consumed
+    /// the Spore (which makes its insert a transfer) is taken back. The item
+    /// dailies' debit is `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_spore_object(
+        &self,
+        id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_spore_object(id, state)? else {
+            return Ok(());
+        };
+        match entry.standard {
+            ObjectStandard::Spore => {
+                let cluster = self.consume_spore(None, id, block_number, tx_hash, batch, state)?;
+                if !with_consumed_side {
+                    state
+                        .spores_consumed_in_tx
+                        .remove(&(id.to_vec(), tx_hash.to_vec()));
+                }
+                if let Some(cluster) = cluster {
+                    if let Some(mut agg) =
+                        state.existing_cluster_aggregate(self.store.as_ref(), &cluster)?
+                    {
+                        agg.unread_count = super::checked_unread_dec(agg.unread_count, id)?;
+                        state.put_cluster_aggregate(&cluster, agg, batch);
+                    }
+                }
+            }
+            ObjectStandard::SporeCluster => {
+                if !self.consume_spore_cluster(id, block_number, tx_hash, batch, state)? {
+                    bail!(
+                        "a frozen Cluster's row vanished at its late consume: 0x{}",
+                        hex::encode(id)
+                    );
+                }
+            }
+            other => bail!(
+                "a Spore or Cluster row of the {other:?} standard: 0x{}",
+                hex::encode(id)
+            ),
+        }
+        Ok(())
+    }
+
+    /// [`Self::late_consume_frozen_spore_object`] for a did:ckb item, a
+    /// `.bit Cell` or a `.cell` name: the ordinary consume of its row, its
+    /// standard's unread count back; without the consumed side, the record
+    /// that this transaction consumed it (its insert's action starts from
+    /// the consumed state) is taken back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn late_consume_frozen_identity(
+        &self,
+        standard: IdentityStandard,
+        id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<()> {
+        if self.frozen_identity_row(standard, id, state)?.is_none() {
+            return Ok(());
+        }
+        match standard {
+            IdentityStandard::DotCell => {
+                let id20: [u8; 20] = id.try_into().map_err(|_| {
+                    anyhow::anyhow!("a .cell name id is 20 bytes: 0x{}", hex::encode(id))
+                })?;
+                self.consume_dotcell_name(&id20, batch, state)?;
+            }
+            IdentityStandard::BitCell | IdentityStandard::DidCkb => {
+                self.consume_spore(Some(standard), id, block_number, tx_hash, batch, state)?;
+                if !with_consumed_side {
+                    state
+                        .consumed_for_actions
+                        .remove(&(standard, id.to_vec(), tx_hash.to_vec()));
+                }
+            }
+            IdentityStandard::DotBit => bail!(
+                "a .bit account's late consume is the .bit writer's: 0x{}",
+                hex::encode(id)
+            ),
+        }
+        let cid = standard.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_dec(agg.unread_count, id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
     /// Freeze a did:ckb item, a `.bit Cell` or a `.cell` name (the freeze
     /// rule): its row gets the unread mark and its standard's collection
     /// aggregate counts it unread; nothing else changes.

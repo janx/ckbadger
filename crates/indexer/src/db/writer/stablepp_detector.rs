@@ -539,6 +539,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 1,
@@ -1563,6 +1564,7 @@ mod tests {
         };
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 1,

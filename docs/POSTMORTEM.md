@@ -3244,12 +3244,33 @@ unreadable-protocol marker now carries the protocol and the reason (protocol cod
 detail; the `.cell` layout byte for this case) and the DAS root AccountCell has its own kind, so
 the unreadable cells are listed by one prefix walk.
 
+The way back is part of the same fix. A transaction that creates a readable cell of a frozen item
+reads it again as a LATE CONSUME: the ordinary consume of the frozen state, from the item's row and
+its mark alone (the dailies debited by the frozen cell's capacities, never the unreadable cell's),
+then the ordinary insert, the mark cleared and `unread_count` back. When the transaction consumes
+a cell the read refused under the item's type script
+(`protocol_cell::reads_back_with_consumed_side`), the frozen state is also its consumed side in
+the activity, the feeds and the item's action: what the same two cells would have made had the
+unreadable one been readable and unchanged, an update or a transfer, never a Mint or Register.
+Without one, the activity records what the transaction's own cells show. Testnet's `.cell` names
+carry a high bit on their first byte after an owner's edit and lose it at the next renew or relink
+(observed 2026-12-05), so a read that knows one form and not the other sees a name go unreadable
+and come back within hours:
+without the way back, its next readable cell was inserted over the still-live frozen row, the
+dailies never debited and `unread_count` never brought back.
+
 **Why the tests missed it**: Round C's tests put an unreadable cell BESIDE a readable item (the
 item's rows had to be those of the item alone), never AFTER one under the same type script, and
 every real `.cell` fixture was layout 3. The new tests drive the real transaction through both
 paths (`sync::unread_tests`) and, for each item protocol, an item followed by an unreadable
 successor on the three ways (`rollback_property`
-`an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone`).
+`an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone`); for the way back, the
+real next transaction of the name with its output read again (`sync::unread_tests`
+`the_real_way_back_of_up1127consent_is_an_edit_not_a_register`) and, for each item protocol,
+the re-read compared with the same cells as if the unreadable one were readable
+(`a_reread_item_is_an_update_not_a_mint`), with its rollback, a re-read beside a freeze, two
+re-reads, a re-freeze, a re-read with no unreadable input and the frozen holder taken from the
+row.
 
 ## Category: Tx-Pool Mirror
 

@@ -505,6 +505,36 @@ pub fn freezes<'a, S: PartialEq>(
         && !readable_outputs.any(|output| output == consumed)
 }
 
+/// THE way-back rule (store layout 15, lane "protocol drift", T, step 5):
+/// whether a transaction that creates a readable cell of a FROZEN item (its
+/// row carries the unread mark), under `output_type_script`, reads it back
+/// with its consumed side: whether it consumes a cell under the same type
+/// script that the read refused (`unread_input_type_scripts`, the type
+/// scripts of its consumed cells that carry the unreadable-protocol marker;
+/// protocol infrastructure is not one).
+///
+/// Every re-read is a late consume of the frozen state at the row (the
+/// item's row, its counts, owner indexes and dailies, its mark cleared, its
+/// collection's unread count back), then the ordinary insert. When this rule
+/// holds, the frozen state is also the transaction's consumed side wherever
+/// a consume shows (its activity, the collection feeds, the item's action):
+/// what the same two cells would have made had the unreadable one been
+/// readable and unchanged from the frozen state. When it does not (the
+/// transaction consumes no unreadable cell of the item's type script), the
+/// activity records what the transaction's own cells show.
+///
+/// For a protocol whose id is in the type args the same type script is the
+/// same item; for one whose id is in the data (`.cell`, the `.bit`
+/// AccountCell, the legacy `.bit Cell`) it says only that the transaction
+/// consumed an unreadable cell of the protocol, as [`freezes`] does. Both
+/// sync paths decide by this one function.
+pub fn reads_back_with_consumed_side<S: PartialEq>(
+    unread_input_type_scripts: &[S],
+    output_type_script: &S,
+) -> bool {
+    unread_input_type_scripts.contains(output_type_script)
+}
+
 /// A cell under an item protocol's type script that the protocol's read
 /// cannot read: the protocol and why. The cell is an ordinary cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1161,6 +1191,19 @@ mod tests {
                 .into_iter()
             ),
             "another item, or another standard's item of the same id"
+        );
+    }
+
+    /// The way-back rule: a frozen item's readable cell carries its consumed
+    /// side exactly when the transaction consumes an unreadable cell under
+    /// the same type script.
+    #[test]
+    fn a_reread_carries_its_consumed_side_exactly_when_an_unreadable_cell_of_its_script_is_spent() {
+        assert!(reads_back_with_consumed_side(&[1u8, 2], &2));
+        assert!(!reads_back_with_consumed_side(&[1u8], &2), "another script");
+        assert!(
+            !reads_back_with_consumed_side::<u8>(&[], &2),
+            "no unreadable cell spent"
         );
     }
 

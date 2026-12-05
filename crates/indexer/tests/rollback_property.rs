@@ -16182,3 +16182,117 @@ async fn a_reread_with_no_unreadable_input_ends_the_frozen_holding_at_row_level(
         assert_three_ways_write_one_store_at(&format!("{item:?}: "), &bulk, &per_block, &one_batch);
     }
 }
+
+/// The one shape the bulk sync's way back does not see (store layout 15),
+/// pinned so that a change to it shows: a frozen `.cell` name read again
+/// with NO unreadable input (its row's late consume, which the object
+/// reducer makes at the row; the sequencer, which sees no row, keeps the
+/// freeze's record), recycled while readable, then registered again by a
+/// transaction that consumes another name's unreadable cell. The sequencer
+/// takes its stale record for a read back with its consumed side; the
+/// object reducer finds the row unfrozen and stops, naming the item, rather
+/// than write a consumed side the row no longer has. The live path, which
+/// reads the row, registers the name. No chain today holds it (it needs a
+/// readable registration while names of the same namespace stay unreadable,
+/// and a name read again with no unreadable input); the hand-back of lane
+/// "protocol drift" T, second dispatch, gives the way to close it.
+#[tokio::test]
+async fn a_stale_freeze_record_stops_the_bulk_sync_by_name() {
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let records = || witness_with_records(&[0, 0]);
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    // `unread` in layout 3 and `other` in layout 4 (unreadable from birth).
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            vec![
+                dotcell_in_layout("unread", 0x61, 3),
+                dotcell_in_layout("other", 0x61, 4),
+                plain(FUND - 2_001, 0x20),
+            ],
+            vec![records(), records(), "0x".to_string()],
+        )],
+    );
+    // Frozen: its cell rewritten into layout 4.
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7201,
+            vec![input(tx_hash(0x7101), 0), funding(1)],
+            vec![
+                dotcell_in_layout("unread", 0x61, 4),
+                plain(FUND - 1_001, 0x21),
+            ],
+            vec![records(), "0x".to_string()],
+        )],
+    );
+    // Its unreadable cell spent with no successor: nothing happens.
+    chain.push(
+        t(3),
+        vec![tx(
+            0x7301,
+            vec![input(tx_hash(0x7201), 0), funding(2)],
+            vec![plain(FUND, 0x22)],
+            vec![],
+        )],
+    );
+    // Registered in layout 3 from a plain cell alone: read again with no
+    // unreadable input.
+    chain.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            vec![funding(3)],
+            vec![
+                dotcell_in_layout("unread", 0x62, 3),
+                plain(FUND - 1_001, 0x23),
+            ],
+            vec![records(), "0x".to_string()],
+        )],
+    );
+    // Recycled while readable.
+    chain.push(
+        t(5),
+        vec![tx(
+            0x7501,
+            vec![input(tx_hash(0x7401), 0), funding(4)],
+            vec![plain(FUND, 0x24)],
+            vec![],
+        )],
+    );
+    // Registered again by a transaction that spends `other`'s unreadable
+    // cell, recreating it unreadable.
+    chain.push(
+        t(6),
+        vec![tx(
+            0x7601,
+            vec![input(tx_hash(0x7101), 1), funding(5)],
+            vec![
+                dotcell_in_layout("unread", 0x63, 3),
+                dotcell_in_layout("other", 0x61, 4),
+                plain(FUND - 2_001, 0x25),
+            ],
+            vec![records(), records(), "0x".to_string()],
+        )],
+    );
+    let chain = chain.blocks;
+    three_ways_on(NETWORK, &chain, 5)
+        .await
+        .unwrap_or_else(|stops| panic!("to block 5: {stops}"));
+    let stops = match three_ways_on(NETWORK, &chain, 6).await {
+        Ok(_) => panic!("the bulk sync took the stale record and went on"),
+        Err(stops) => stops,
+    };
+    assert!(
+        stops.contains("the bulk sync stopped")
+            && stops.contains("read back with its consumed side, whose row carries None"),
+        "{stops}"
+    );
+    assert!(
+        !stops.contains("the live path"),
+        "the live path reads the row: {stops}"
+    );
+}

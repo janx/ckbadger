@@ -188,6 +188,29 @@ pub struct TxView<'a> {
     /// their read already gave (empty, without an allocation, for a
     /// transaction with none); the tx-pool mirror leaves it empty.
     pub unread_item_type_scripts: Vec<&'a [u8]>,
+    /// The frozen items this transaction reads back with their consumed side
+    /// (`protocol_cell::reads_back_with_consumed_side`, store layout 15):
+    /// each one's frozen state is a consumed item of the transaction, held by
+    /// its frozen holder, as if the unreadable cell it consumed had been
+    /// readable and unchanged from that state. Both sync paths fill it (bulk
+    /// from the freeze the sequencer recorded, live from the item's row);
+    /// empty, without an allocation, for every other transaction; the
+    /// tx-pool mirror leaves it empty.
+    pub rereads: Vec<RereadView<'a>>,
+}
+
+/// A frozen item a transaction reads back with its consumed side, from its
+/// frozen state (never from the unreadable cell the transaction consumes):
+/// the item (its standard and id), for a `.cell` name its frozen name (the
+/// classifier's consumed side; a name's holders are in its data), and the
+/// frozen holder, the lock hash of its last readable cell (read only for an
+/// item its cell's lock holds).
+#[derive(Clone, Copy)]
+pub struct RereadView<'a> {
+    pub standard: crate::parser::protocol_cell::ItemStandard,
+    pub id: &'a [u8],
+    pub dotcell: Option<&'a DotCellNameData>,
+    pub owner_lock_hash: &'a [u8],
 }
 
 /// The protocol id of the DAO actions the activity builder emits itself (DAO
@@ -431,6 +454,7 @@ pub fn build_tx_actions_for_block_no_detectors(txs: &[TxView<'_>]) -> Result<Vec
 pub(crate) fn with_lock_by<'a>(tx: &TxView<'a>, code_hash: &[u8], hash_type: i16) -> TxView<'a> {
     TxView {
         unread_item_type_scripts: Vec::new(),
+        rereads: Vec::new(),
         tx_hash: tx.tx_hash,
         block_hash: tx.block_hash,
         tx_index: tx.tx_index,
@@ -993,6 +1017,70 @@ fn build_tx_actions<'a>(
         }
     }
 
+    // The frozen items read back with their consumed side (store layout 15):
+    // the frozen holder gave the item up in this transaction, as the
+    // consumed cell of the frozen state would show it. A holder who holds a
+    // cell of the transaction is that participant (the item nets out where
+    // they also receive it: an update); one who holds none is a party the
+    // item's row names, with no CKB position (a named participant, below).
+    let mut reread_holders: Vec<NamedParticipant> = Vec::new();
+    for reread in &tx.rereads {
+        // The holder's consumed list of the item's kind, and its delta.
+        enum Consumed {
+            Spore,
+            Nft,
+            Dotbit,
+            BitCell,
+        }
+        use crate::parser::protocol_cell::ItemStandard;
+        let id = reread.id;
+        let (list, kind) = match reread.standard {
+            ItemStandard::Spore | ItemStandard::Cluster => (Consumed::Spore, ItemKind::Object),
+            ItemStandard::MnftToken => (Consumed::Nft, ItemKind::Object),
+            ItemStandard::DotbitAccount => (
+                Consumed::Dotbit,
+                ItemKind::Identity(IdentityStandard::DotBit),
+            ),
+            ItemStandard::BitCell => (
+                Consumed::BitCell,
+                ItemKind::Identity(IdentityStandard::BitCell),
+            ),
+            // No item delta on either side: an m-NFT issuer or class is no
+            // collected item; a `.cell` name's holders are its data's (the
+            // classifier's consumed side); did:ckb items never freeze.
+            ItemStandard::MnftIssuer
+            | ItemStandard::MnftClass
+            | ItemStandard::DotCellName
+            | ItemStandard::DidCkb => continue,
+        };
+        match owners.get_mut(reread.owner_lock_hash) {
+            Some(accum) => match list {
+                Consumed::Spore => accum.spore_inputs.push(id),
+                Consumed::Nft => accum.nft_inputs.push(id),
+                Consumed::Dotbit => accum.dotbit_inputs.push(id.to_vec()),
+                Consumed::BitCell => accum.bit_cell_inputs.push(id.to_vec()),
+            },
+            None => {
+                let owner: [u8; 32] = reread.owner_lock_hash.try_into().map_err(|_| {
+                    anyhow!(
+                        "a frozen holder's lock hash is not 32 bytes: tx=0x{}",
+                        hex::encode(tx.tx_hash)
+                    )
+                })?;
+                reread_holders.push(NamedParticipant {
+                    id: ParticipantId::Lock(owner),
+                    item_deltas: vec![ItemDelta {
+                        item_id: id.to_vec(),
+                        kind,
+                        magnitude: 1.into(),
+                        negative: true,
+                    }],
+                    roles: 0,
+                });
+            }
+        }
+    }
+
     // Detect non-standard output locks and record as lock_calls for sending owners
     for cell in &tx.outputs {
         if !hashes.is_standard_lock(cell.lock_code_hash, cell.lock_hash_type) {
@@ -1026,16 +1114,22 @@ fn build_tx_actions<'a>(
     // manager_to of the same name), so collapse by id first; then decide, per
     // named party, whether it IS one of the cell owners.
     let mut named_by_id: BTreeMap<ParticipantId, NamedParticipant> = BTreeMap::new();
+    let mut name = |n: NamedParticipant| {
+        let e = named_by_id.entry(n.id).or_insert_with(|| NamedParticipant {
+            id: n.id,
+            item_deltas: Vec::new(),
+            roles: 0,
+        });
+        e.item_deltas.extend(n.item_deltas);
+        e.roles |= n.roles;
+    };
     for detector in &applicable_detectors {
         for n in detector.name_participants(tx)? {
-            let e = named_by_id.entry(n.id).or_insert_with(|| NamedParticipant {
-                id: n.id,
-                item_deltas: Vec::new(),
-                roles: 0,
-            });
-            e.item_deltas.extend(n.item_deltas);
-            e.roles |= n.roles;
+            name(n);
         }
+    }
+    for n in reread_holders {
+        name(n);
     }
     let mut attached: HashMap<&'a [u8], NamedParticipant> = HashMap::new();
     let mut standalone: Vec<NamedParticipant> = Vec::new();
@@ -2057,6 +2151,7 @@ pub(crate) mod test_fixtures {
         pub(crate) fn view(&self) -> TxView<'_> {
             TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &self.tx_hash,
                 block_hash: &[0xBB; 32],
                 tx_index: 1,
@@ -2152,6 +2247,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x21; 32],
             block_hash: &[0xA1; 32],
             tx_index: 1,
@@ -2184,6 +2280,7 @@ mod tests {
         let bob_input = make_input(bob, 200_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x22; 32],
             block_hash: &[0xA2; 32],
             tx_index: 1,
@@ -2219,6 +2316,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 300_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x01; 32],
             block_hash: &[0xA1; 32],
             tx_index: 1,
@@ -2250,6 +2348,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x02; 32],
             block_hash: &[0xA2; 32],
             tx_index: 0,
@@ -2286,6 +2385,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 100_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x03; 32],
             block_hash: &[0xA3; 32],
             tx_index: 1,
@@ -2321,6 +2421,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 300_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x04; 32],
             block_hash: &[0xA4; 32],
             tx_index: 1,
@@ -2346,6 +2447,7 @@ mod tests {
 
         let tx1 = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x01; 32],
             block_hash: &[0xB1; 32],
             tx_index: 0,
@@ -2362,6 +2464,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 200_00000000, 61_00000000);
         let tx2 = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x02; 32],
             block_hash: &[0xB1; 32],
             tx_index: 1,
@@ -2415,6 +2518,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x05; 32],
             block_hash: &[0xA5; 32],
             tx_index: 1,
@@ -2475,6 +2579,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x06; 32],
             block_hash: &[0xA6; 32],
             tx_index: 1,
@@ -2533,6 +2638,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x06; 32],
             block_hash: &[0xA6; 32],
             tx_index: 1,
@@ -2582,6 +2688,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x07; 32],
             block_hash: &[0xA7; 32],
             tx_index: 0,
@@ -2645,6 +2752,7 @@ mod tests {
         )];
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x91; 32],
             block_hash: &[0xA9; 32],
             tx_index: 0,
@@ -2690,6 +2798,7 @@ mod tests {
         )];
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x92; 32],
             block_hash: &[0xAA; 32],
             tx_index: 0,
@@ -2728,6 +2837,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x08; 32],
             block_hash: &[0xA8; 32],
             tx_index: 0,
@@ -2776,6 +2886,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x09; 32],
             block_hash: &[0xA9; 32],
             tx_index: 0,
@@ -2820,6 +2931,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x09; 32],
             block_hash: &[0xA9; 32],
             tx_index: 1,
@@ -2883,6 +2995,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xD1; 32],
             tx_index: 1,
@@ -2953,6 +3066,7 @@ mod tests {
         previous.type_args = Some(vec![]);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x6B; 32],
             block_hash: &[0xD1; 32],
             tx_index: 1,
@@ -3011,6 +3125,7 @@ mod tests {
         let build = |output: &OwnedOutput| {
             build_tx_actions_for_block_no_detectors(&[TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &[0x6C; 32],
                 block_hash: &[0xD1; 32],
                 tx_index: 1,
@@ -3051,6 +3166,7 @@ mod tests {
             // Beside a request in one transaction: the request's action alone.
             let actions = build_tx_actions_for_block_no_detectors(&[TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &[0x6D; 32],
                 block_hash: &[0xD1; 32],
                 tx_index: 1,
@@ -3101,6 +3217,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x51; 32],
             block_hash: &[0xD2; 32],
             tx_index: 1,
@@ -3155,6 +3272,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x52; 32],
             block_hash: &[0xD3; 32],
             tx_index: 1,
@@ -3246,6 +3364,7 @@ mod tests {
         let input = make_input(0xAA, 300_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x54; 32],
             block_hash: &[0xD5; 32],
             tx_index: 1,
@@ -3314,6 +3433,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 300_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x53; 32],
             block_hash: &[0xD4; 32],
             tx_index: 1,
@@ -3375,6 +3495,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x0A; 32],
             block_hash: &[0xAA; 32],
             tx_index: 1,
@@ -3420,6 +3541,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 300_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x0B; 32],
             block_hash: &[0xAB; 32],
             tx_index: 1,
@@ -3477,6 +3599,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x0C; 32],
             block_hash: &[0xAC; 32],
             tx_index: 1,
@@ -3628,6 +3751,7 @@ mod tests {
         let output = make_output(UDT_OWNER, 241_00000000, None, None, None, vec![]);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 2,
@@ -3689,6 +3813,7 @@ mod tests {
             .collect();
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 2,
@@ -3867,6 +3992,7 @@ mod tests {
             .collect();
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 2,
@@ -3934,6 +4060,7 @@ mod tests {
             .collect();
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x9A; 32],
             block_hash: &[0x9B; 32],
             tx_index: 2,
@@ -4373,6 +4500,7 @@ mod tests {
         let outputs = vec![bob_output];
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x0B; 32],
             block_hash: &[0xBB; 32],
             tx_index: 1,
@@ -4420,6 +4548,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 100_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x30; 32],
             block_hash: &[0xB0; 32],
             tx_index: 0,
@@ -4464,6 +4593,7 @@ mod tests {
         let alice_input_owned = make_input(alice, 100_00000000, 61_00000000);
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x31; 32],
             block_hash: &[0xB1; 32],
             tx_index: 0,
@@ -4581,6 +4711,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x40; 32],
             block_hash: &[0xC0; 32],
             tx_index: 1,
@@ -4645,6 +4776,7 @@ mod tests {
             )];
             let tx = TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &[0x42; 32],
                 block_hash: &[0xC2; 32],
                 tx_index: 1,
@@ -4720,6 +4852,7 @@ mod tests {
             )];
             let tx = TxView {
                 unread_item_type_scripts: Vec::new(),
+                rereads: Vec::new(),
                 tx_hash: &[0x41; 32],
                 block_hash: &[0xC1; 32],
                 tx_index: 1,
@@ -4776,6 +4909,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x41; 32],
             block_hash: &[0xC1; 32],
             tx_index: 1,
@@ -4843,6 +4977,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x42; 32],
             block_hash: &[0xC2; 32],
             tx_index: 1,
@@ -4921,6 +5056,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0x99; 32],
             block_hash: &[0xCC; 32],
             tx_index: 1,
@@ -5140,6 +5276,7 @@ mod tests {
 
         let tx = TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &block_hash,
             tx_index: 0,
@@ -5232,6 +5369,7 @@ mod tests {
     fn c7_tx<'a>(inputs: &'a [OwnedInput], outputs: &'a [OwnedOutput]) -> TxView<'a> {
         TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0xC7; 32],
             block_hash: &[0xBB; 32],
             tx_index: 1,
@@ -5524,6 +5662,7 @@ mod tests {
     fn one_transfer_tx<'a>(input: &'a OwnedInput, output: &'a OwnedOutput) -> TxView<'a> {
         TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &[0xAA; 32],
             block_hash: &[0xBB; 32],
             tx_index: 1,

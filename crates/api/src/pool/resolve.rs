@@ -369,6 +369,7 @@ impl ResolvedPoolTx {
 
         Some(TxView {
             unread_item_type_scripts: Vec::new(),
+            rereads: Vec::new(),
             tx_hash: &self.tx_hash,
             block_hash: zero_block_hash,
             tx_index: 0,

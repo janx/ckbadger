@@ -4,12 +4,16 @@ use anyhow::{anyhow, Context, Result};
 
 use ckbadger_store::types::LiveCellSummary;
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::facts::{
-    DaoCellState, DaoCompensationArs, FactsArena, ResolvedInputFacts, ResolvedTxFacts,
+    CellProtocolFacts, DaoCellState, DaoCompensationArs, FactsArena, OutPointKey, Reread,
+    ResolvedInputFacts, ResolvedTxFacts,
 };
-use super::interner::IdentityLiveness;
+use super::interner::{FrozenIdentityView, IdentityLiveness};
 use super::live_cells::{ConsumeContext, LiveCellExtras, LiveCellOwner, LiveCellSlot};
 use crate::parser::dao::UnpairedWithdrawingCellError;
+use crate::parser::protocol_cell::{reads_back_with_consumed_side, ItemStandard};
 use crate::parser::DaoParser;
 
 #[derive(Debug, Default)]
@@ -17,28 +21,64 @@ pub(crate) struct BulkSequencer {
     live_cells: LiveCellOwner,
     /// The block-end live-cell summary of the last block resolved.
     last_live_cell_summary: Option<LiveCellSummary>,
+    /// The live cells an item protocol's read refused (the unreadable-protocol
+    /// marker's cells; protocol infrastructure is not one): a transaction
+    /// that consumes one of them under a frozen item's type script reads the
+    /// item back with its consumed side (store layout 15). Empty, and asked
+    /// of no input, on a chain with no such cell.
+    unread_cells: FxHashSet<OutPointKey>,
+    /// Each frozen item's frozen state, recorded at its freeze
+    /// (`facts::freeze_inputs`) and taken by the transaction that reads it
+    /// back with its consumed side. Looked up only for a transaction that
+    /// consumes an unreadable cell. An item read back WITHOUT one (no
+    /// unreadable input) is the object reducer's alone, at the row it reads,
+    /// so its record stays here: such a record is stale, and a later
+    /// transaction that would take it fails the object reducer (it checks
+    /// the row's mark), which is a stop, not a wrong row.
+    frozen: FxHashMap<(ItemStandard, Vec<u8>), FrozenRecord>,
+}
+
+/// A frozen item's state as its freeze recorded it.
+#[derive(Debug, Clone)]
+struct FrozenRecord {
+    facts: CellProtocolFacts,
+    mark: ckbadger_store::UnreadMark,
+    owner_lock_hash: [u8; 32],
 }
 
 impl BulkSequencer {
+    /// Resolve without the interner's view (tests and test materializers):
+    /// a chain whose items freeze needs [`Self::resolve_with_view`].
     pub(crate) fn resolve<'a>(
         &mut self,
         arena: &'a FactsArena,
     ) -> Result<Vec<ResolvedTxFacts<'a>>> {
-        self.resolve_inner(arena, None)
+        self.resolve_inner(arena, None, None)
+    }
+
+    /// Resolve with the interner's view, which keeps a frozen item's holder.
+    pub(crate) fn resolve_with_view<'a>(
+        &mut self,
+        arena: &'a FactsArena,
+        view: &FrozenIdentityView,
+    ) -> Result<Vec<ResolvedTxFacts<'a>>> {
+        self.resolve_inner(arena, None, Some(view))
     }
 
     pub(crate) fn resolve_with_liveness<'a>(
         &mut self,
         arena: &'a FactsArena,
         liveness: &mut IdentityLiveness,
+        view: &FrozenIdentityView,
     ) -> Result<Vec<ResolvedTxFacts<'a>>> {
-        self.resolve_inner(arena, Some(liveness))
+        self.resolve_inner(arena, Some(liveness), Some(view))
     }
 
     fn resolve_inner<'a>(
         &mut self,
         arena: &'a FactsArena,
         mut liveness: Option<&mut IdentityLiveness>,
+        view: Option<&FrozenIdentityView>,
     ) -> Result<Vec<ResolvedTxFacts<'a>>> {
         validate_block_partition(arena, self.last_live_cell_summary.as_ref())?;
         let mut resolved_txs = Vec::with_capacity(arena.txs.len());
@@ -113,6 +153,26 @@ impl BulkSequencer {
                 )
             })?;
 
+            // The unreadable cells the transaction consumes, by type script
+            // (store layout 15, the way back): asked only while the chain
+            // holds one.
+            let mut unread_inputs = Vec::new();
+            if !self.unread_cells.is_empty() {
+                for input in &resolved_inputs {
+                    if input.protocol_facts.is_none() && self.unread_cells.remove(&input.outpoint) {
+                        unread_inputs.push(input.type_script_hash_id.ok_or_else(|| {
+                            anyhow!(
+                                "a consumed unreadable protocol cell has no type script: block={} tx=0x{} outpoint=0x{}:{}",
+                                tx.block_number,
+                                hex::encode(tx.hash),
+                                hex::encode(input.outpoint.tx_hash),
+                                input.outpoint.index
+                            )
+                        })?);
+                    }
+                }
+            }
+
             // The freeze rule (store layout 15): a transaction whose facts
             // carry an unreadable output moves the facts of each input whose
             // item it leaves unread to its `TxUnread`; every other
@@ -126,7 +186,28 @@ impl BulkSequencer {
                     tx.block_number,
                     tx.tx_index,
                     &tx.hash,
+                    view,
                 )?;
+                for frozen in &unread.frozen {
+                    if let Some((standard, id)) = frozen.facts.item_key() {
+                        self.frozen.insert(
+                            (standard, id.to_vec()),
+                            FrozenRecord {
+                                facts: frozen.facts.clone(),
+                                mark: frozen.mark,
+                                owner_lock_hash: frozen.owner_lock_hash,
+                            },
+                        );
+                    }
+                }
+            }
+            // The way back (store layout 15): the frozen items this
+            // transaction reads back with their consumed side.
+            if !unread_inputs.is_empty() {
+                let rereads = self.take_rereads(&unread_inputs, &resolved_inputs, outputs);
+                if !rereads.is_empty() {
+                    unread.get_or_insert_with(Box::default).rereads = rereads;
+                }
             }
 
             let request_output_ars = resolve_request_output_ars(
@@ -156,6 +237,26 @@ impl BulkSequencer {
                     LiveCellExtras::from_cell_facts(cell, request_output_ars[output_pos]),
                     super::facts::CellProtocolFacts::kept_while_live(&cell.protocol_facts),
                 )?;
+            }
+            // The cells the read refused (protocol infrastructure aside),
+            // which a later transaction may consume to read a frozen item
+            // back.
+            if let Some(unread) = tx.unread.as_deref() {
+                for (index, cell) in &unread.outputs {
+                    if cell.infrastructure {
+                        continue;
+                    }
+                    let output = usize::try_from(*index)
+                        .ok()
+                        .and_then(|index| outputs.get(index))
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "an unreadable output lies outside its transaction: tx=0x{} output_index={index}",
+                                hex::encode(tx.hash)
+                            )
+                        })?;
+                    self.unread_cells.insert(output.outpoint);
+                }
             }
 
             resolved_txs.push(ResolvedTxFacts {
@@ -304,6 +405,57 @@ fn validate_block_partition(
         ));
     }
     Ok(())
+}
+
+impl BulkSequencer {
+    /// The frozen items a transaction that consumed the unreadable cells
+    /// under `unread_inputs` reads back with their consumed side
+    /// (`protocol_cell::reads_back_with_consumed_side`): each readable
+    /// output under one of those type scripts whose item has a frozen
+    /// record. A record whose item the transaction also consumes as a
+    /// readable item is stale (its holding was read back with no
+    /// unreadable input since): it is dropped, and the item is not read
+    /// back here.
+    fn take_rereads(
+        &mut self,
+        unread_inputs: &[crate::sync::types::InternId],
+        resolved_inputs: &[ResolvedInputFacts],
+        outputs: &[super::facts::CellFacts],
+    ) -> Vec<Reread> {
+        let mut rereads = Vec::new();
+        for cell in outputs {
+            let (Some(facts), Some(script)) =
+                (cell.protocol_facts.as_ref(), cell.type_script_hash_id)
+            else {
+                continue;
+            };
+            if !reads_back_with_consumed_side(unread_inputs, &script) {
+                continue;
+            }
+            let Some((standard, id)) = facts.item_key() else {
+                continue;
+            };
+            let key = (standard, id.to_vec());
+            if resolved_inputs.iter().any(|input| {
+                input
+                    .protocol_facts
+                    .as_ref()
+                    .and_then(CellProtocolFacts::item_key)
+                    == Some((standard, id))
+            }) {
+                self.frozen.remove(&key);
+                continue;
+            }
+            if let Some(record) = self.frozen.remove(&key) {
+                rereads.push(Reread {
+                    facts: record.facts,
+                    mark: record.mark,
+                    owner_lock_hash: record.owner_lock_hash,
+                });
+            }
+        }
+        rereads
+    }
 }
 
 fn retain_cell_identities(
@@ -646,8 +798,10 @@ mod tests {
         let mut liveness = IdentityLiveness::default();
         liveness.ensure_slots(5);
 
+        let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
+        let view = interner.snapshot_for_reads();
         let resolved = sequencer
-            .resolve_with_liveness(&arena, &mut liveness)
+            .resolve_with_liveness(&arena, &mut liveness, &view)
             .expect("resolve with liveness");
         drop(resolved);
 

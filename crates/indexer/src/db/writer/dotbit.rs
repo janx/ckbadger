@@ -973,6 +973,68 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// The row of a `.bit` account when it is frozen (store layout 15: it
+    /// carries the unread mark), else `None`.
+    pub(crate) fn frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        state: &mut DotbitBatchState,
+    ) -> Result<Option<IdentityEntry>> {
+        Ok(state
+            .get_account(self.store.as_ref(), account_id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen `.bit` account read again (store layout
+    /// 15, the way back): the ordinary consume of its row, its holder the
+    /// row's (the frozen holder, never the unreadable cell's lock), the `.bit`
+    /// collection's unread count back. Nothing when the row is not frozen.
+    /// Without the consumed side (`protocol_cell::reads_back_with_consumed_side`)
+    /// the record that this transaction consumed the account (its insert's
+    /// action starts from the consumed state) is taken back. The item
+    /// dailies' debit is `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_dotbit_account(account_id, state)? else {
+            return Ok(());
+        };
+        let holder: [u8; 32] = entry
+            .owner_lock_hash
+            .as_deref()
+            .and_then(|owner| owner.try_into().ok())
+            .ok_or_else(|| {
+                anyhow!(
+                    "a frozen .bit account's row has no 32-byte holder: 0x{}",
+                    hex::encode(account_id)
+                )
+            })?;
+        self.consume_dotbit_account_with_state(
+            account_id,
+            &holder,
+            block_number,
+            tx_hash,
+            batch,
+            state,
+        )?;
+        if !with_consumed_side {
+            state
+                .consumed_for_actions
+                .remove(&(account_id.to_vec(), tx_hash.to_vec()));
+        }
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_dec(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
     /// Freeze a `.bit` account (the freeze rule): its row gets the unread
     /// mark and the `.bit` collection aggregate counts it unread; nothing
     /// else changes.
