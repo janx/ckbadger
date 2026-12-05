@@ -17002,3 +17002,124 @@ async fn a_dotcell_expiry_that_goes_down_is_recorded_as_what_changed_on_both_syn
     assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[1]).await;
     assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1]).await;
 }
+
+// ---------------------------------------------------------------------------
+// Who gives a frozen item up when a second live cell of it stays (store
+// layout 15, lane "protocol drift", S; lane T's third hand-back, "Found, not
+// fixed", 1)
+// ---------------------------------------------------------------------------
+
+/// [`two_live_cells_chain`] whose block 4 spends only the item's unreadable
+/// cell (cell B, 0x62's, stays live) and creates the item readable for 0x63.
+fn frozen_item_beside_its_live_second_cell_chain(item: UnreadItem) -> Vec<BlockResponseWithCycles> {
+    let mut chain = two_live_cells_chain(item, true);
+    chain.truncate(4);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut builder = ChainBuilder::new();
+    builder.blocks = chain;
+    builder.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            vec![input(tx_hash(0x7301), 0), funding(3)],
+            vec![readable_item_cell(item, 0x63), plain(FUND - 1_500, 0x23)],
+            reread_witnesses(item),
+        )],
+    );
+    builder.blocks
+}
+
+/// The parties of transaction `tag` that gave the item `id` up.
+fn departures_of_tx(
+    store: &CkbadgerStore,
+    tag: u16,
+    id: &[u8],
+) -> Vec<ckbadger_store::types::ParticipantId> {
+    let hash = tx_hash(tag);
+    let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+    store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .expect("the activity row")
+        .participants
+        .iter()
+        .flat_map(|participant| {
+            participant
+                .item_deltas
+                .iter()
+                .filter(|delta| delta.negative && delta.item_id == id)
+                .map(|_| participant.id)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The holder who gives a frozen item up at its re-read is the holder of
+/// the cell that was frozen, as its unread mark keeps it, on both paths
+/// (the lead's choice, lane T's option (a): every fact about the frozen item
+/// comes from its frozen state): two live cells A (0x61) and B (0x62) of one
+/// item, A frozen at block 3, then a transaction that spends only the
+/// unreadable cell and creates the item for 0x63. 0x61 gives it up and the
+/// three ways write one store, for every item protocol whose holder is its
+/// cell's lock. `.cell` is pinned where it parts the paths (lane S's STOP: a
+/// name's holder is in its data, and the live path's frozen name is the
+/// row's, the bulk sync's the frozen cell's): the bulk sync names 0x61's
+/// prefix, the live path 0x62's. Red on 35757668 (lane T's probe
+/// `t3-probe3.rs`): the live path named the row's owner (B's holder, 0x62)
+/// for Spore, Cluster, the m-NFT token, the `.bit Cell` and the `.bit`
+/// AccountCell.
+#[tokio::test]
+async fn a_frozen_item_read_back_beside_its_live_second_cell_is_given_up_by_the_frozen_cells_holder(
+) {
+    use ckbadger_store::types::ParticipantId;
+    let mut failures = Vec::new();
+    for item in UNREAD_ITEMS {
+        let chain = frozen_item_beside_its_live_second_cell_chain(item);
+        let id = unread_shape(item).id;
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 4)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+            if item == UnreadItem::DotCell {
+                assert_eq!(
+                    departures_of_tx(&bulk.domain, 0x7401, &id),
+                    vec![ParticipantId::LockPrefix([0x61; 20])],
+                    "{item:?}, bulk"
+                );
+                assert_eq!(
+                    departures_of_tx(&per_block.domain, 0x7401, &id),
+                    vec![ParticipantId::LockPrefix([0x62; 20])],
+                    "{item:?}, live"
+                );
+                return;
+            }
+            // The m-NFT issuer and class have no item deltas.
+            let expected = match item {
+                UnreadItem::MnftIssuer | UnreadItem::MnftClass => Vec::new(),
+                _ => vec![ParticipantId::Lock(lock_hash_of(0x61))],
+            };
+            for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+                assert_eq!(
+                    departures_of_tx(store, 0x7401, &id),
+                    expected,
+                    "{item:?}, {path}: the frozen cell's holder gives the item up"
+                );
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
