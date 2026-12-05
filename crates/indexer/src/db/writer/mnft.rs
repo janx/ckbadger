@@ -646,60 +646,6 @@ impl BatchWriter {
             })
     }
 
-    /// The consumption of an m-NFT issuer or class cell its creation read as
-    /// one (re-sync round C, rule 5): its entry is no longer live and has no
-    /// owner, the bulk sync's `ObjectOwner::consume_mnft_issuer` /
-    /// `consume_mnft_class`; an update then writes it again from the
-    /// transaction's output. Domain store (`mnft_data`), journaled in the
-    /// block's scope.
-    ///
-    /// `Ok(false)` when the id has no entry: its caller, which found no
-    /// unindexed-protocol marker either, names the out point (a readable
-    /// cell's creation writes the entry, an unreadable one's the marker). The
-    /// entry must be of `standard`, and an issuer's must be live:
-    ///
-    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
-    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
-    /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
-    /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
-    /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
-    /// args[..])`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
-    /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
-    /// Err(Error::IssuerCellsCountError)`, and in every version a creation's
-    /// args are its Type ID (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN]
-    /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
-    /// first_output_index)`): one creation an args, which holds the conclusion
-    /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
-    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
-    /// more (token) bytes, so no id names two standards. The checks below are the
-    /// store contradicting itself (re-sync round C, round 2, R1).
-    ///
-    /// A class's need not be: one class id can have two live cells, by two
-    /// routes in ckb-nft-scripts (re-sync round C, round 2, R1):
-    /// - (a) one transaction creates the class id under the class's `type`
-    ///   reference and again under its binary by a data hash type (both are
-    ///   the m-NFT class here, by the registry's pairs): from v0.2.0 the class
-    ///   contract counts a creation's outputs by its OWN code hash and hash
-    ///   type (`check_class_type`: `type_.code_hash().as_slice() ==
-    ///   class_type.code_hash().as_slice() && type_.hash_type().as_slice() ==
-    ///   class_type.hash_type().as_slice()`), so each group sees one output
-    ///   against the issuer's one `class_count` increment (v0.2.0, v0.3.0,
-    ///   v0.4.0, develop). v0.1.0 counts class cells by their type args alone
-    ///   (`check_class_args`: `type_args.len() == CLASS_TYPE_ARGS_LEN &&
-    ///   type_args[0..ISSUER_TYPE_ARGS_LEN] == class_args[0..ISSUER_TYPE_ARGS_LEN]`),
-    ///   counts both outputs against the increment and refuses it
-    ///   (`ClassCellsCountError`);
-    /// - (b) every version (v0.1.0 to develop): `check_issuer_id` matches any
-    ///   input whose type script HASH starts with the class args' 20 bytes
-    ///   (`type_hash[0..ISSUER_TYPE_ARGS_LEN] ==
-    ///   class_args[0..ISSUER_TYPE_ARGS_LEN]`, through
-    ///   `count_cells_by_type_hash` and `load_cell_data_by_type_hash`), so an
-    ///   "issuer" under anyone's own type script can raise its `class_count`
-    ///   from 0 to 1, be set back to 0 and raise it again: two class cells
-    ///   under the one `type` class script with the same 24 bytes.
-    ///
-    /// The id keeps ONE row; consuming it while it is not live changes
-    /// nothing, on both paths: not live, no owner.
     /// The row of an m-NFT issuer, class or token when it is frozen (store
     /// layout 15: it carries the unread mark), else `None`.
     pub(crate) fn frozen_mnft_row(
@@ -794,8 +740,9 @@ impl BatchWriter {
                 mark.tx_index
             )
         })?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
-        let class = (entry.standard == ObjectStandard::MnftToken)
+        let class = (entry.standard == ObjectStandard::MnftToken && first)
             .then(|| entry.collection_id.clone())
             .flatten();
         batch.put_mnft(id, &entry);
@@ -809,6 +756,70 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// The consumption of an m-NFT issuer or class cell its creation read as
+    /// one (re-sync round C, rule 5): its entry is no longer live and has no
+    /// owner, the bulk sync's `ObjectOwner::consume_mnft_issuer` /
+    /// `consume_mnft_class`; an update then writes it again from the
+    /// transaction's output. Domain store (`mnft_data`), journaled in the
+    /// block's scope.
+    ///
+    /// `Ok(false)` when the id has no entry: its caller, which found no
+    /// unindexed-protocol marker either, names the out point (a readable
+    /// cell's creation writes the entry, an unreadable one's the marker). The
+    /// entry must be of `standard`: ids are 20 (issuer), 24 (class) and 28 or
+    /// more (token) bytes, so no id names two standards, and that check is the
+    /// store contradicting itself.
+    ///
+    /// An issuer's entry that is already not live is a chain shape, as a
+    /// class's (store layout 15, lane "protocol drift", S): what the issuer
+    /// contract's source says below holds for the binaries read, and the
+    /// issuer type is referenced by a Type ID whose code cell's lock is a
+    /// multisig (read on both networks' nodes 2026-12-06), so the next binary
+    /// may admit two live cells of one issuer id; the protocol-drift plan's
+    /// section 0, rule 3, makes no contract's rule an invariant of ours. Its
+    /// consume then changes nothing, as a class's.
+    ///
+    /// What the issuer contract's source says (ckb-nft-scripts v0.1.0, v0.2.0,
+    /// v0.3.0, v0.4.0, develop): its
+    /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
+    /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
+    /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
+    /// args[..])`), `(0, 1) => Ok(Action::Create)`, `(1, 1) =>
+    /// Ok(Action::Update)`, `(1, 0) => Ok(Action::Destroy)`, `_ =>
+    /// Err(Error::IssuerCellsCountError)`, and in every version a creation's
+    /// args are its Type ID (`if issuer_args[..] != ret[0..ISSUER_TYPE_ARGS_LEN]
+    /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
+    /// first_output_index)`): one creation an args, which holds the conclusion
+    /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
+    /// 20 bytes of the script's hash: one script, one live cell, by that source.
+    ///
+    /// A class's need not be live even by the source read: one class id can
+    /// have two live cells, by two
+    /// routes in ckb-nft-scripts (re-sync round C, round 2, R1):
+    /// - (a) one transaction creates the class id under the class's `type`
+    ///   reference and again under its binary by a data hash type (both are
+    ///   the m-NFT class here, by the registry's pairs): from v0.2.0 the class
+    ///   contract counts a creation's outputs by its OWN code hash and hash
+    ///   type (`check_class_type`: `type_.code_hash().as_slice() ==
+    ///   class_type.code_hash().as_slice() && type_.hash_type().as_slice() ==
+    ///   class_type.hash_type().as_slice()`), so each group sees one output
+    ///   against the issuer's one `class_count` increment (v0.2.0, v0.3.0,
+    ///   v0.4.0, develop). v0.1.0 counts class cells by their type args alone
+    ///   (`check_class_args`: `type_args.len() == CLASS_TYPE_ARGS_LEN &&
+    ///   type_args[0..ISSUER_TYPE_ARGS_LEN] == class_args[0..ISSUER_TYPE_ARGS_LEN]`),
+    ///   counts both outputs against the increment and refuses it
+    ///   (`ClassCellsCountError`);
+    /// - (b) every version (v0.1.0 to develop): `check_issuer_id` matches any
+    ///   input whose type script HASH starts with the class args' 20 bytes
+    ///   (`type_hash[0..ISSUER_TYPE_ARGS_LEN] ==
+    ///   class_args[0..ISSUER_TYPE_ARGS_LEN]`, through
+    ///   `count_cells_by_type_hash` and `load_cell_data_by_type_hash`), so an
+    ///   "issuer" under anyone's own type script can raise its `class_count`
+    ///   from 0 to 1, be set back to 0 and raise it again: two class cells
+    ///   under the one `type` class script with the same 24 bytes.
+    ///
+    /// The id keeps ONE row; consuming it while it is not live changes
+    /// nothing, on both paths: not live, no owner.
     pub(crate) fn consume_mnft_issuer_or_class(
         &self,
         id: &[u8],
@@ -825,14 +836,6 @@ impl BatchWriter {
             bail!(
                 "consume_mnft_issuer_or_class expected a {standard:?} entry, found {:?}: id=0x{}, block={}, tx=0x{}",
                 entry.standard,
-                hex::encode(id),
-                block_number,
-                hex::encode(tx_hash)
-            );
-        }
-        if standard == ObjectStandard::MnftIssuer && !entry.is_live {
-            bail!(
-                "mNFT issuer already consumed: issuer_id=0x{}, block={}, tx=0x{}",
                 hex::encode(id),
                 block_number,
                 hex::encode(tx_hash)

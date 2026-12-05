@@ -274,13 +274,60 @@ pub enum NeverAnItem {
 /// the item's last readable cell and created, under the same type script, a
 /// cell the read refused (by its block number and position: a pointer, not a
 /// hash), and the frozen cell's capacity and occupied capacity, which the
-/// re-read's consume debits from the item's day.
+/// re-read's consume debits from the item's day, and its lock hash: the
+/// frozen holder, who gives the item up where its re-read takes the frozen
+/// state as its consumed side (lane "protocol drift", S: every fact about the
+/// frozen item from its frozen state, never the row's owner, which a second
+/// live cell of the item's creation rewrites; a `.cell` name's holders are
+/// in its data, so its mark's lock hash is the name cell's lock and names
+/// nobody).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnreadMark {
     pub block_number: i64,
     pub tx_index: u32,
     pub capacity: u64,
     pub occupied_capacity: u64,
+    pub lock_hash: [u8; 32],
+}
+
+impl UnreadMark {
+    /// The mark of an item frozen again while frozen: a second live cell of
+    /// it spent into a cell the read refuses (lane "protocol drift", S). The
+    /// item stays unread since its first freeze, by the first frozen cell's
+    /// holder (block, position and lock hash unchanged), and the mark takes
+    /// `again`'s capacities beside its own: a freeze defers its cell's debit
+    /// from the item's day to the late consume of the re-read, which debits
+    /// the mark, so every frozen cell's leaves the day once.
+    pub fn frozen_again(self, again: UnreadMark) -> Result<UnreadMark> {
+        let overflow = || {
+            anyhow!(
+                "the unread mark of block {} position {} overflows with another frozen cell's capacity",
+                self.block_number,
+                self.tx_index
+            )
+        };
+        Ok(UnreadMark {
+            capacity: self
+                .capacity
+                .checked_add(again.capacity)
+                .ok_or_else(overflow)?,
+            occupied_capacity: self
+                .occupied_capacity
+                .checked_add(again.occupied_capacity)
+                .ok_or_else(overflow)?,
+            ..self
+        })
+    }
+
+    /// A row's mark after a freeze: `mark` on a row not frozen, else the
+    /// row's mark [`Self::frozen_again`]. `true` with it when the row was not
+    /// frozen (its collection's `unread_count` counts it then, and only then).
+    pub fn after_freeze(row: Option<UnreadMark>, mark: UnreadMark) -> Result<(UnreadMark, bool)> {
+        match row {
+            Some(previous) => Ok((previous.frozen_again(mark)?, false)),
+            None => Ok((mark, true)),
+        }
+    }
 }
 
 /// One row of [`CkbadgerStore::list_unreadable_protocol_outpoints`].
@@ -583,5 +630,48 @@ mod tests {
         assert!(error.contains("value is 1 bytes"), "{error}");
         assert!(error.contains(&hex::encode(tx)), "{error}");
         assert!(store.list_unreadable_protocol_outpoints(None, 10).is_err());
+    }
+
+    /// A freeze of a row already frozen (lane "protocol drift", S): the
+    /// first freeze's block, position and lock hash stay, the capacities
+    /// add up, and the row is not counted again; a row not frozen takes the
+    /// mark and is counted.
+    #[test]
+    fn a_freeze_of_a_frozen_row_keeps_its_first_mark_and_adds_the_capacities() {
+        let first = UnreadMark {
+            block_number: 3,
+            tx_index: 1,
+            capacity: 1_000,
+            occupied_capacity: 100,
+            lock_hash: [0x61; 32],
+        };
+        let again = UnreadMark {
+            block_number: 4,
+            tx_index: 2,
+            capacity: 500,
+            occupied_capacity: 90,
+            lock_hash: [0x62; 32],
+        };
+        assert_eq!(
+            UnreadMark::after_freeze(None, first).unwrap(),
+            (first, true)
+        );
+        assert_eq!(
+            UnreadMark::after_freeze(Some(first), again).unwrap(),
+            (
+                UnreadMark {
+                    capacity: 1_500,
+                    occupied_capacity: 190,
+                    ..first
+                },
+                false
+            )
+        );
+        let full = UnreadMark {
+            capacity: u64::MAX,
+            ..first
+        };
+        let error = full.frozen_again(again).unwrap_err().to_string();
+        assert!(error.contains("block 3 position 1"), "{error}");
     }
 }

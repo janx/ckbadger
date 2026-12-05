@@ -3073,6 +3073,25 @@ transaction, both under a binary's data-hash pair, are written alike by both pat
 decided against the item as the transaction found it). Still open for the later round: whether
 such a `.bit Cell`, `.bit` AccountCell or `.cell` name under a data-hash pair is the protocol's
 item at all, and the "already consumed" stops that hang on it.)
+(Lane "protocol drift", S, store layout 15: that later round. A contract's rule is no invariant of
+ours where its binary can change: the m-NFT issuer, did:ckb, the `.bit Cell` and the `.bit`
+AccountCell are referenced by a Type ID whose code cell's lock is a key's (secp256k1 or multisig,
+read on both networks' nodes 2026-12-06), so a second live cell of one of their ids, each spent, is
+no stop: both paths consume a row already consumed as they did the m-NFT class's and token's,
+changing nothing of the row or of what it counts
+(`two_live_cells_of_one_item_each_spent_are_written_alike_by_both_sync_paths`). Spore and Cluster
+keep "already consumed" and now stop both paths alike on one id of the two standards, either way
+round (`a_spore_and_a_cluster_of_one_id_stop_every_sync_path_alike`; the bulk sync stopped alone,
+the live path wrote the Spore over the Cluster): their binaries are referenced by data1, and their
+source makes each id the Type ID of its own creation, so only a store contradicting itself reaches
+them. A `.cell` expiry that goes down is the action `dotcell:expiry_decrease`, no stop
+(`a_dotcell_expiry_that_goes_down_is_recorded_as_what_changed_on_both_sync_paths`). Still open, as
+lane S's STOPs: a `.cell` name with two live cells ("dotcell identity already consumed", "consumed
+twice", "created twice": the live path's consumed name is the row's state, the bulk sync's the
+cell's own, so the two paths part before any second consume), and an identity re-created by the
+transaction that spends its second live cell after the first was consumed ("identity action
+missing prior owner" on the bulk sync and the live path a block a batch; one batch of the live path
+does not consume the `.bit` account at all there, `should_consume_dotbit_account`).)
 The two `.cell` regressions above are re-pinned as
 `dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
 `a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its

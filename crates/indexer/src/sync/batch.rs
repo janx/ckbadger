@@ -220,13 +220,14 @@ impl LiveReread {
 }
 
 /// The unread mark a frozen item's row gets: the freezing transaction's
-/// block number and position, and the frozen cell's capacity and occupied
-/// capacity.
+/// block number and position, and the frozen cell's capacity, occupied
+/// capacity and lock hash.
 pub(crate) fn unread_mark(
     block_number: i64,
     tx_idx: usize,
     capacity: i64,
     occupied_capacity: i64,
+    lock_hash: [u8; 32],
 ) -> Result<ckbadger_store::UnreadMark> {
     let context = || format!("unread mark: block={block_number}, tx_index={tx_idx}");
     Ok(ckbadger_store::UnreadMark {
@@ -236,6 +237,7 @@ pub(crate) fn unread_mark(
             .map_err(|_| anyhow!("{}: capacity {capacity}", context()))?,
         occupied_capacity: u64::try_from(occupied_capacity)
             .map_err(|_| anyhow!("{}: occupied capacity {occupied_capacity}", context()))?,
+        lock_hash,
     })
 }
 
@@ -746,14 +748,28 @@ pub(crate) fn consumed_item_dailies(
                 )
             {
                 let key = (item.item_standard(), item_id);
-                read_again_in_batch.remove(&key);
+                let read_again = read_again_in_batch.remove(&key);
+                // An item frozen again while frozen (lane "protocol drift",
+                // S): its late consume debits every frozen cell, as its mark
+                // keeps them (`UnreadMark::after_freeze`): the earlier
+                // freeze's debit, this batch's or the store's row's.
+                let earlier = match frozen_in_batch.remove(&key) {
+                    Some(earlier) => Some(earlier),
+                    None if read_again => None,
+                    None => FrozenDaily::of_store_item(store, &key, info.type_args.as_deref())?,
+                };
+                let (capacity, occupied) = (
+                    i128::from(info.capacity) + earlier.as_ref().map_or(0, |e| e.capacity),
+                    i128::from(info.occupied_capacity())
+                        + earlier.as_ref().map_or(0, |e| e.occupied),
+                );
                 frozen_in_batch.insert(
                     key,
                     FrozenDaily {
                         spore,
                         collection,
-                        capacity: i128::from(info.capacity),
-                        occupied: i128::from(info.occupied_capacity()),
+                        capacity,
+                        occupied,
                     },
                 );
                 continue;
@@ -817,6 +833,55 @@ struct FrozenDaily {
 }
 
 impl FrozenDaily {
+    /// The capacities the store's row of a consumed item keeps in its unread
+    /// mark, when it carries one (a second freeze of a frozen item, lane
+    /// "protocol drift", S): `(standard, id)` the item, `type_args` the
+    /// consumed cell's (a `.cell` ring root's row is its namespace's). The
+    /// spore and collection are the caller's.
+    fn of_store_item(
+        store: &CkbadgerStore,
+        (standard, id): &(crate::parser::protocol_cell::ItemStandard, Vec<u8>),
+        type_args: Option<&[u8]>,
+    ) -> Result<Option<Self>> {
+        use crate::parser::protocol_cell::ItemStandard;
+        let mark = match standard {
+            ItemStandard::Spore | ItemStandard::Cluster => {
+                store.get_spore(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::MnftIssuer | ItemStandard::MnftClass | ItemStandard::MnftToken => {
+                store.get_mnft(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::DotbitAccount => store
+                .get_identity(IdentityStandard::DotBit, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::BitCell => store
+                .get_identity(IdentityStandard::BitCell, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DidCkb => store
+                .get_identity(IdentityStandard::DidCkb, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DotCellName if *id == crate::db::writer::dotcell::dotcell_root_id() => {
+                let namespace: [u8; 20] = type_args
+                    .and_then(|args| args.try_into().ok())
+                    .ok_or_else(|| {
+                        anyhow!("a consumed .cell ring root's cell has no 20-byte namespace")
+                    })?;
+                store
+                    .get_dotcell_ring(&namespace)?
+                    .and_then(|root| root.unread)
+            }
+            ItemStandard::DotCellName => store
+                .get_identity(IdentityStandard::DotCell, id)?
+                .and_then(|row| row.unread),
+        };
+        Ok(mark.map(|mark| Self {
+            spore: None,
+            collection: Vec::new(),
+            capacity: i128::from(mark.capacity),
+            occupied: i128::from(mark.occupied_capacity),
+        }))
+    }
+
     /// The day debit of the item `facts` reads a created cell as, when its
     /// row in the store carries the unread mark: by its row's collection (a
     /// Spore's cluster, an m-NFT token's class, an identity's standard, a
@@ -3714,6 +3779,24 @@ impl Indexer {
                                     )
                                 })
                                 .unwrap_or(crate::sync::CellSemanticTag::Plain);
+                            // The frozen cell's lock hash, its unread mark's
+                            // (pass 3 derived the script hashes of every input
+                            // it resolved, and fails the batch at an input it
+                            // cannot resolve).
+                            let frozen_cell_lock = || -> Result<[u8; 32]> {
+                                input_script_hashes
+                                    .get(&key)
+                                    .map(|(lock, _)| *lock)
+                                    .ok_or_else(|| {
+                                        anyhow!(
+                                            "a frozen item's cell has no derived script hashes: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                            parsed.number,
+                                            hex::encode(tx_data.hash),
+                                            hex::encode(&key.0),
+                                            key.1
+                                        )
+                                    })
+                            };
                             // The unread mark of the consumed cell's item when
                             // this transaction freezes it (the one rule,
                             // `protocol_cell::freezes`, store layout 15):
@@ -3748,6 +3831,7 @@ impl Indexer {
                                     tx_idx,
                                     info.capacity,
                                     info.occupied_capacity(),
+                                    frozen_cell_lock()?,
                                 )
                                 .map(Some)
                             };
@@ -3888,6 +3972,7 @@ impl Indexer {
                                                     tx_idx,
                                                     info.capacity,
                                                     info.occupied_capacity(),
+                                                    frozen_cell_lock()?,
                                                 )?;
                                                 match standard {
                                                     Some(standard) => self.writer.freeze_identity(
@@ -4446,11 +4531,17 @@ impl Indexer {
                                 continue;
                             }
                             let tx_index_i32 = checked_usize_to_i32(tx_idx, "tx_idx")?;
-                            // The frozen holder, as its row keeps it.
-                            let holder = |owner: Option<Vec<u8>>| {
-                                owner.ok_or_else(|| {
+                            // The frozen holder: the lock of the cell that
+                            // was frozen, as the row's unread mark keeps it
+                            // (lane "protocol drift", S: every fact about the
+                            // frozen item from its frozen state, as the bulk
+                            // sync's freeze record; never the row's owner,
+                            // which a second live cell's creation rewrites).
+                            // The rows read here carry the mark.
+                            let holder = |mark: Option<ckbadger_store::UnreadMark>| {
+                                mark.map(|mark| mark.lock_hash.to_vec()).ok_or_else(|| {
                                     anyhow!(
-                                        "a frozen item's row has no holder: 0x{}, block={}",
+                                        "a frozen item's row has no unread mark: 0x{}, block={}",
                                         hex::encode(id),
                                         parsed.number
                                     )
@@ -4485,7 +4576,7 @@ impl Indexer {
                                     LiveReread {
                                         standard,
                                         id: id.to_vec(),
-                                        owner_lock_hash: holder(row.owner_lock_hash)?,
+                                        owner_lock_hash: holder(row.unread)?,
                                         dotcell: None,
                                     }
                                 }
@@ -4519,7 +4610,7 @@ impl Indexer {
                                     LiveReread {
                                         standard,
                                         id: id.to_vec(),
-                                        owner_lock_hash: holder(row.owner_lock_hash)?,
+                                        owner_lock_hash: holder(row.unread)?,
                                         dotcell: None,
                                     }
                                 }
@@ -4543,7 +4634,7 @@ impl Indexer {
                                     LiveReread {
                                         standard,
                                         id: id.to_vec(),
-                                        owner_lock_hash: holder(row.owner_lock_hash)?,
+                                        owner_lock_hash: holder(row.unread)?,
                                         dotcell: None,
                                     }
                                 }
@@ -4576,7 +4667,7 @@ impl Indexer {
                                     LiveReread {
                                         standard,
                                         id: id.to_vec(),
-                                        owner_lock_hash: holder(row.owner_lock_hash)?,
+                                        owner_lock_hash: holder(row.unread)?,
                                         dotcell: None,
                                     }
                                 }

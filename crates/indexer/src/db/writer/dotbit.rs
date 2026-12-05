@@ -1006,24 +1006,32 @@ impl BatchWriter {
         let Some(entry) = self.frozen_dotbit_account(account_id, state)? else {
             return Ok(());
         };
-        let holder: [u8; 32] = entry
-            .owner_lock_hash
-            .as_deref()
-            .and_then(|owner| owner.try_into().ok())
-            .ok_or_else(|| {
+        // A frozen row that is not live: a readable cell of the account, a
+        // second live cell of its id, was consumed since the freeze (lane
+        // "protocol drift", S). Consuming the row again changes nothing, and
+        // that cell's consume left this transaction's consumed side where it
+        // was this transaction's (the bulk sync's `ObjectOwner::consume_dotbit`
+        // of such a row is the same no-op).
+        if entry.is_live {
+            // The frozen holder: the lock of the cell that was frozen, as the
+            // mark keeps it (never the row's owner, which a second live
+            // cell's creation rewrites). `frozen_dotbit_account` returns
+            // marked rows only.
+            let holder = entry.unread.map(|mark| mark.lock_hash).ok_or_else(|| {
                 anyhow!(
-                    "a frozen .bit account's row has no 32-byte holder: 0x{}",
+                    "a frozen .bit account's row has no unread mark: 0x{}",
                     hex::encode(account_id)
                 )
             })?;
-        self.consume_dotbit_account_with_state(
-            account_id,
-            &holder,
-            block_number,
-            tx_hash,
-            batch,
-            state,
-        )?;
+            self.consume_dotbit_account_with_state(
+                account_id,
+                &holder,
+                block_number,
+                tx_hash,
+                batch,
+                state,
+            )?;
+        }
         if !with_consumed_side {
             state
                 .consumed_for_actions
@@ -1049,9 +1057,13 @@ impl BatchWriter {
         let mut entry = state
             .get_account(self.store.as_ref(), account_id)?
             .ok_or_else(|| missing_identity_at_consume(IdentityStandard::DotBit, account_id))?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
         entry.unread = Some(mark);
         batch.put_identity(account_id, &entry);
         state.put_account(account_id, entry);
+        if !first {
+            return Ok(());
+        }
         let cid = IdentityStandard::DotBit.sentinel_collection_id();
         let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
         agg.unread_count = super::checked_unread_inc(agg.unread_count, account_id)?;
@@ -1066,6 +1078,19 @@ impl BatchWriter {
     /// `input_owner` is the consumed AccountCell's own lock hash: the
     /// previous owner of the account's re-creation in this transaction, if
     /// the transaction creates it again.
+    ///
+    /// An account whose row is already not live is a chain shape: two live
+    /// AccountCells of one account, each spent (store layout 15, lane
+    /// "protocol drift", S). Only the DAS contracts forbid it, and the
+    /// AccountCell type is referenced by a Type ID whose code cell's lock is
+    /// a multisig (read on both networks' nodes 2026-12-06): its binary can
+    /// be replaced, so its rule is no invariant of ours (the protocol-drift
+    /// plan, section 0, rule 3). As the m-NFT class and token's consume
+    /// (`super::mnft`), consuming it changes nothing of the row or of what
+    /// the row's state counts; it records what the bulk sync records for
+    /// every consumed AccountCell (`ObjectOwner::apply_tx`): the row's state
+    /// for the action of the account's re-creation by this transaction, and
+    /// the cell's own lock.
     pub(crate) fn consume_dotbit_account_with_state(
         &self,
         account_id: &[u8],
@@ -1077,14 +1102,20 @@ impl BatchWriter {
     ) -> Result<Option<Vec<u8>>> {
         if let Some(mut entry) = state.get_account(self.store.as_ref(), account_id)? {
             if !entry.is_live {
-                bail!(
-                    "dotbit account already consumed: account_id=0x{}, block={}, tx=0x{}, \
-                     created_at_block={}",
-                    hex::encode(account_id),
-                    block_number,
-                    hex::encode(tx_hash),
-                    entry.created_at_block
+                state.consumed_for_actions.insert(
+                    (account_id.to_vec(), tx_hash.to_vec()),
+                    ConsumedDotbitAccount {
+                        action: IdentityActionState::from_entry(&entry).with_context(|| {
+                            format!(
+                                ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
+                                hex::encode(account_id),
+                                hex::encode(tx_hash)
+                            )
+                        })?,
+                        input_owner: *input_owner,
+                    },
                 );
+                return Ok(Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
             }
             let old_owner = entry.owner_lock_hash.clone();
             if old_owner.is_none() {
@@ -1793,8 +1824,14 @@ mod tests {
         assert_eq!(batch_loaded[0].1, 6);
     }
 
+    /// Re-pinned (lane "protocol drift", S; was
+    /// `test_consume_dotbit_account_errors_on_double_consume`, which pinned
+    /// "dotbit account already consumed"): two live AccountCells of one
+    /// account is a shape only the DAS contracts forbid, whose binary its Type
+    /// ID can replace. The second consume changes nothing of the row or of
+    /// what the row's state counts, and still says the collection's activity.
     #[test]
-    fn test_consume_dotbit_account_errors_on_double_consume() {
+    fn a_second_consume_of_a_dotbit_account_changes_nothing_of_its_row() {
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let store = Arc::new(store);
@@ -1831,8 +1868,28 @@ mod tests {
         .unwrap();
         batch.commit().unwrap();
 
+        let row = || {
+            format!(
+                "{:?}",
+                writer
+                    .store()
+                    .get_identity(IdentityStandard::DotBit, &account.account.account_id)
+                    .unwrap()
+                    .expect("the account's row")
+            )
+        };
+        let aggregate = || {
+            format!(
+                "{:?}",
+                writer
+                    .store()
+                    .get_identity_collection_aggregate(&DOTBIT_SENTINEL_COLLECTION)
+                    .unwrap()
+            )
+        };
+        let (row_before, agg_before) = (row(), aggregate());
         let mut batch = StoreBatch::new(writer.store());
-        let err = consume_account(
+        let collection = consume_account(
             &writer,
             &account.account.account_id,
             &account.account.owner_lock_hash,
@@ -1840,8 +1897,15 @@ mod tests {
             &tx_hash,
             &mut batch,
         )
-        .unwrap_err();
-        assert!(err.to_string().contains("already consumed"));
+        .unwrap();
+        batch.commit().unwrap();
+        assert_eq!(collection, Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
+        assert_eq!(row(), row_before, "the row is unchanged");
+        assert_eq!(
+            aggregate(),
+            agg_before,
+            "the collection aggregate is unchanged"
+        );
     }
 
     #[test]

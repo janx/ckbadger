@@ -615,22 +615,6 @@ pub(crate) fn freeze_inputs(
         if !freezes(&scripts, &script, item, readable) {
             continue;
         }
-        let mark = ckbadger_store::UnreadMark {
-            block_number,
-            tx_index,
-            capacity: u64::try_from(input.capacity).map_err(|_| {
-                anyhow!(
-                    "negative capacity of a frozen input: tx=0x{}",
-                    hex::encode(tx_hash)
-                )
-            })?,
-            occupied_capacity: u64::try_from(input.occupied_capacity).map_err(|_| {
-                anyhow!(
-                    "negative occupied capacity of a frozen input: tx=0x{}",
-                    hex::encode(tx_hash)
-                )
-            })?,
-        };
         let view = view.ok_or_else(|| {
             anyhow!(
                 "a freeze needs the interner's view for the frozen holder: tx=0x{}",
@@ -646,6 +630,23 @@ pub(crate) fn freeze_inputs(
                     hex::encode(tx_hash)
                 )
             })?;
+        let mark = ckbadger_store::UnreadMark {
+            block_number,
+            tx_index,
+            lock_hash: owner_lock_hash,
+            capacity: u64::try_from(input.capacity).map_err(|_| {
+                anyhow!(
+                    "negative capacity of a frozen input: tx=0x{}",
+                    hex::encode(tx_hash)
+                )
+            })?,
+            occupied_capacity: u64::try_from(input.occupied_capacity).map_err(|_| {
+                anyhow!(
+                    "negative occupied capacity of a frozen input: tx=0x{}",
+                    hex::encode(tx_hash)
+                )
+            })?,
+        };
         if let Some(facts) = input.protocol_facts.take() {
             unread.frozen.push(FrozenInput {
                 input_index,

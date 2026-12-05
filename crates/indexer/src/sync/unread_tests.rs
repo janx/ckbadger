@@ -342,13 +342,13 @@ fn assert_the_name_is_not_recorded_as_gone(path: &str, store: &CkbadgerStore) {
     // 1) and the frozen cell's capacity and occupied capacity (8 + a 33-byte
     // lock + a 53-byte type script + 111 bytes of data).
     assert_eq!(
-        row.unread,
-        Some(ckbadger_store::UnreadMark {
-            block_number: 3,
-            tx_index: 1,
-            capacity: 0x59682f000,
-            occupied_capacity: 205 * CKB,
-        }),
+        row.unread.map(|mark| (
+            mark.block_number,
+            mark.tx_index,
+            mark.capacity,
+            mark.occupied_capacity
+        )),
+        Some((3, 1, 0x59682f000, 205 * CKB)),
         "{path}: the unread mark"
     );
     // The new cell is an ordinary cell whose marker names the protocol and

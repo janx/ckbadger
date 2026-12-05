@@ -230,7 +230,7 @@ impl BatchWriter {
                         mark.tx_index
                     )
                 })?;
-            root.unread = Some(mark);
+            root.unread = Some(ckbadger_store::UnreadMark::after_freeze(root.unread, mark)?.0);
             batch.put_dotcell_ring(namespace, &root);
             state.put_dotcell_ring(namespace, root);
             return Ok(None);
