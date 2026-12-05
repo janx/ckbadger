@@ -489,6 +489,75 @@ pub fn is_registered_version(
     Ok(!registered_hash_types(version_hash, version)?.is_empty())
 }
 
+/// THE decision whether the registry names a script version for the reading
+/// of the family of a reference that runs or ran it (protocol drift round,
+/// lane X): the version is registered ([`is_registered_version`]) and is a
+/// version of that family. `reference_family` is the reference's family by
+/// the family rule (`ScriptFamilyMembershipIndex`): a registered Type ID's
+/// registration, whatever it runs; an unregistered reference's, the family of
+/// what it runs (so the version's own). A registered Type ID of family F
+/// running a binary the registry lists only under family G is not registered
+/// for F: the code F's cells run is not the code F's reading was written
+/// against. `/protocol-reads` (and through it verify F11), a family's
+/// versions, a code cell's Type ID lineage and the lookup all read it.
+pub fn is_registered_for_reference(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    reference_family: Option<&str>,
+) -> anyhow::Result<bool> {
+    Ok(is_registered_version(version_hash, version)?
+        && version.family_id.is_some()
+        && version.family_id.as_deref() == reference_family)
+}
+
+/// One deployment of a binary under a registered Type ID of a family that is
+/// not the binary's (protocol drift round, lane X): a fact the chain states
+/// and both rows record (the version row's `type_id_deployments`, the
+/// reference's registration). The family rule keeps the binary its family
+/// and the reference its registration's; this names where they part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeploymentAcrossFamilies {
+    pub version_hash: Vec<u8>,
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub version_family: Option<String>,
+    pub type_script_hash: Vec<u8>,
+    /// The registered Type ID's family (its registration's).
+    pub type_id_family: String,
+    pub block_number: i64,
+}
+
+/// THE list of [`DeploymentAcrossFamilies`] of `versions` (every version
+/// row), in their order and each row's deployments' (chain) order: a family
+/// page reads it both ways, the binaries its registered Type IDs ran that are
+/// other families', and, for each of its versions, the other families'
+/// registered Type IDs that deployed it.
+pub fn deployments_across_families(
+    versions: &[(Vec<u8>, ScriptVersionInfo)],
+    membership: &ScriptFamilyMembershipIndex,
+) -> Vec<DeploymentAcrossFamilies> {
+    versions
+        .iter()
+        .flat_map(|(version_hash, version)| {
+            version
+                .type_id_deployments
+                .iter()
+                .filter_map(move |(reference, block)| {
+                    let family = membership.registered_type_id_family(reference)?;
+                    (version.family_id.as_deref() != Some(family)).then(|| {
+                        DeploymentAcrossFamilies {
+                            version_hash: version_hash.clone(),
+                            version_family: version.family_id.clone(),
+                            type_script_hash: reference.clone(),
+                            type_id_family: family.to_string(),
+                            block_number: *block,
+                        }
+                    })
+                })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -777,5 +846,63 @@ mod tests {
         assert!(error.contains("by the byte 3"), "{error}");
         assert!(error.contains(&hex::encode(binary)), "{error}");
         assert!(registered_hash_types(&binary, &malformed).is_err());
+    }
+
+    /// Lane X: a version is registered for a reference's family only when it
+    /// is registered and is that family's; the testnet shape (USDI Asset's
+    /// registered Type ID running the xUDT binary the registry lists under
+    /// xUDT) is one deployment across families, listed once, from the rows.
+    #[test]
+    fn registered_for_a_reference_is_registered_for_its_family_and_crossings_are_listed() {
+        let xudt_type_id = [0x25; 32];
+        let usdi_type_id = [0xcc; 32];
+        let xudt_binary = [0x50; 32];
+        let usdi_binary = [0x28; 32];
+        let xudt = ScriptVersionInfo {
+            version_hash: xudt_binary.to_vec(),
+            family_id: Some("xudt".into()),
+            registered_references: vec![(xudt_type_id.to_vec(), 1)],
+            type_id_deployments: vec![
+                (xudt_type_id.to_vec(), 10_000_000),
+                (usdi_type_id.to_vec(), 15_069_956),
+            ],
+            ..Default::default()
+        };
+        let usdi = ScriptVersionInfo {
+            version_hash: usdi_binary.to_vec(),
+            family_id: Some("usdi-asset".into()),
+            registered_references: vec![(usdi_type_id.to_vec(), 1)],
+            type_id_deployments: vec![(usdi_type_id.to_vec(), 15_880_637)],
+            ..Default::default()
+        };
+        assert!(is_registered_for_reference(&xudt_binary, &xudt, Some("xudt")).unwrap());
+        assert!(!is_registered_for_reference(&xudt_binary, &xudt, Some("usdi-asset")).unwrap());
+        assert!(!is_registered_for_reference(&xudt_binary, &xudt, None).unwrap());
+        assert!(is_registered_for_reference(&usdi_binary, &usdi, Some("usdi-asset")).unwrap());
+        let unlisted = ScriptVersionInfo {
+            registered_references: vec![],
+            ..usdi.clone()
+        };
+        assert!(
+            !is_registered_for_reference(&usdi_binary, &unlisted, Some("usdi-asset")).unwrap(),
+            "an unlisted binary is registered for no family"
+        );
+        let versions = vec![
+            (usdi_binary.to_vec(), usdi.clone()),
+            (xudt_binary.to_vec(), xudt.clone()),
+        ];
+        let membership =
+            ScriptFamilyMembershipIndex::new([&usdi, &xudt], std::iter::empty(), 20_000_000)
+                .unwrap();
+        assert_eq!(
+            deployments_across_families(&versions, &membership),
+            vec![DeploymentAcrossFamilies {
+                version_hash: xudt_binary.to_vec(),
+                version_family: Some("xudt".into()),
+                type_script_hash: usdi_type_id.to_vec(),
+                type_id_family: "usdi-asset".into(),
+                block_number: 15_069_956,
+            }]
+        );
     }
 }
