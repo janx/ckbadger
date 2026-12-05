@@ -58,6 +58,12 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import type { CompositionTier } from '@/lib/asset-utils';
 import { BTC_CKB_WORDS } from '@/lib/composition-words';
 import { collectionFeedHeadline } from '@/lib/feed-headlines';
+import { UnreadNote } from '@/components/asset/unread-note';
+import {
+  DOTCELL_FAMILY_ID,
+  ProtocolReadNote,
+  protocolReadsQuery,
+} from '@/components/asset/protocol-read-note';
 import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
 import { retryTransientOnly } from '@/lib/query-client';
@@ -379,6 +385,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     queryFn: () => api.getDidPdsDistribution(),
     enabled: kind === 'identity' && isDidCkbCollectionAlias(id),
   });
+  // the `.cell` protocol's cells this explorer could not read (protocol drift round, lane U): its
+  // collection page says how many, since when and why
+  const protocolReads = useQuery({
+    ...protocolReadsQuery(),
+    enabled: kind === 'identity' && detail.data?.standard === 'dotcell',
+  });
   const data = detail.data,
     object = data && 'composition' in data ? data : undefined;
   const clusterDescription =
@@ -412,7 +424,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   // not-found answers, which return early
   const firstDraw = useAnsweredOnce(
     (!data && !detail.error) ||
-      (!!data && [cluster, protocol, insights, chart, pds, topHolders].some(isAwaited))
+      (!!data &&
+        [cluster, protocol, insights, chart, pds, topHolders, protocolReads].some(isAwaited))
   );
   if (!data && isNotFoundApiError(detail.error)) {
     const path = kind === 'identity' ? 'identities' : 'objects';
@@ -475,6 +488,33 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   const weeklyRule = insights.data?.completeThrough
     ? `Mints, transfers and burns are counted by complete week through ${insights.data.completeThrough}. A transaction counts once in each of them its items took (a recycle is a burn), and one whose items were only updated or renewed counts in none, so they need not add up to the transactions.`
     : undefined;
+  // Protocol drift round, lane U (BRIEF-2 step 5): its items this explorer has not read since a
+  // block (a transaction made their cell one it could not read), counted in the live figure at the
+  // last state it read; said beside the other counts, and nothing when there are none
+  if (!Number.isSafeInteger(data.unreadCount) || data.unreadCount < 0)
+    throw new Error(`${id}: invalid unread count ${JSON.stringify(data.unreadCount)}`);
+  if (data.unreadCount > data.liveCount)
+    throw new Error(
+      `${id}: ${data.unreadCount} items not read exceed the ${data.liveCount} live ones that count them`
+    );
+  const unreadMetrics: AssetMetric[] =
+    data.unreadCount > 0
+      ? [
+          {
+            label: 'Not read',
+            value: data.unreadCount.toLocaleString('en-US'),
+            note: 'counted as live, at the last state this explorer read',
+            wide: true,
+          },
+        ]
+      : [];
+  // the collection's own unread mark, when it is an item (a cluster, an m-NFT class): its cell is
+  // one this explorer could not read, and its facts are the last state it read
+  const ownUnread = 'unread' in data ? data.unread : null;
+  const dotcellRead =
+    data.standard === 'dotcell'
+      ? protocolReads.data?.protocols.find((read) => read.familyId === DOTCELL_FAMILY_ID)
+      : undefined;
   const objectMetrics: AssetMetric[] = [
     {
       label: 'Holders',
@@ -521,6 +561,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             title: weeklyRule,
           },
         ]),
+    ...unreadMetrics,
     ...(cluster.data
       ? [
           {
@@ -573,6 +614,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     ...(data.activitiesCount === null
       ? []
       : [{ label: 'Activities', value: data.activitiesCount.toLocaleString('en-US') }]),
+    ...unreadMetrics,
   ];
   const counts = object?.composition ? compositionCountsFromCollection(object.composition) : null;
   const description =
@@ -723,6 +765,21 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             protocol={itemsProtocol}
           />
         )
+      }
+      // a cluster or class this explorer has not read since a block says so over its facts; the
+      // `.cell` collection, what this explorer could not read of the protocol's cells
+      unread={
+        ownUnread ? (
+          <UnreadNote mark={ownUnread} />
+        ) : dotcellRead && dotcellRead.unreadableCells.total > 0 ? (
+          <ProtocolReadNote read={dotcellRead} />
+        ) : protocolReads.error ? (
+          <AssetReadState
+            label="the .cell cells this explorer could not read"
+            error={protocolReads.error}
+            read={protocolReads}
+          />
+        ) : undefined
       }
       metrics={<AssetMetrics items={objectsKind ? objectMetrics : identityMetrics} />}
       // Who holds it at the section's width, the token's board (lane K, 4.3: it stood in half the
