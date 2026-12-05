@@ -1,6 +1,5 @@
 use anyhow::{bail, Result};
 use std::collections::{HashMap, HashSet};
-use tracing::warn;
 
 use ckbadger_store::batch::StoreBatch;
 use ckbadger_store::keys;
@@ -144,8 +143,18 @@ pub(crate) struct TypeIdCodeChange {
     pub block_number: i64,
 }
 
-/// Bind only observed ELF code to a registered type-id's family. Registry
-/// binaries are labels; the chain supplies upgrades, including unknown ones.
+/// Record one Type ID deployment of observed ELF code on its binary's version
+/// row (`type_id_deployments`, in chain order), creating the row for a binary
+/// first seen here. THE family rule's writer half (protocol drift round, lane
+/// X; the reading half is `ScriptFamilyMembershipIndex`): a binary's family is
+/// what the registry says of it; for a binary the registry does not list, the
+/// family of the registered Type ID reference first observed deploying it (the
+/// first such observation in chain order, block, transaction, output: both sync
+/// paths apply lineage in that order); else none. A later deployment under
+/// another family's registered reference never changes it: who deploys which
+/// bytes under which Type ID is the deployer's choice, so a registered Type ID
+/// of family F holding a binary of family G is recorded here as a deployment
+/// and nothing else, and the reference keeps F (its registration's).
 fn apply_type_id_lineage(
     versions: &mut HashMap<Vec<u8>, ScriptVersionInfo>,
     templates: &HashMap<Vec<u8>, ScriptVersionInfo>,
@@ -162,47 +171,23 @@ fn apply_type_id_lineage(
             ..Default::default()
         });
     if let Some(template) = template {
-        // Type ID lineage priority: a registered type-id template owns the
-        // binary's family even when metadata-by-data-hash already bound a
-        // different family_id. Warn and rebind rather than failing the sync.
-        if let Some(actual) = &version.family_id {
-            if Some(actual.as_str()) != template.family_id.as_deref() {
-                warn!(
-                    block = observed.block_number,
-                    reference = %format!("0x{}", hex::encode(&observed.reference_hash)),
-                    binary = %format!("0x{}", hex::encode(version_hash)),
-                    expected = ?template.family_id,
-                    actual = %actual,
-                    "type-id lineage priority: rebinding binary to registered template family"
-                );
-                version.family_id = template.family_id.clone();
-                version.name = template.name.clone();
-                version.category = template.category.clone();
-                version.website = template.website.clone();
-                version.description = template.description.clone();
-                // Drop the conflicting family's imported identity: its
-                // registrations, canonical anchor and deprecation belong to the
-                // old metadata entry, not the Type ID owner. The anchor below
-                // then becomes the observed registered reference.
-                version.registered_references.clear();
-                version.canonical_reference_hash = None;
-                version.canonical_hash_type = None;
-                version.deprecated = false;
-            }
-        } else {
+        // A binary of no family takes the family of the first registered
+        // Type ID observed deploying it; one that has a family keeps it.
+        if version.family_id.is_none() {
             version.family_id = template.family_id.clone();
             version.name = template.name.clone();
             version.category = template.category.clone();
             version.website = template.website.clone();
             version.description = template.description.clone();
         }
-    }
-    // Imported canonical metadata is not changed by arbitrary code copies.
-    // A newly discovered registered-lineage version may display that anchor,
-    // but it does not acquire an imported registration of its own.
-    if template.is_some() && version.canonical_reference_hash.is_none() {
-        version.canonical_reference_hash = Some(observed.reference_hash.clone());
-        version.canonical_hash_type = Some(1);
+        // Imported canonical metadata is not changed by arbitrary code
+        // copies. A newly discovered registered-lineage version may display
+        // its family's anchor (never another family's), but it does not
+        // acquire an imported registration of its own.
+        if version.family_id == template.family_id && version.canonical_reference_hash.is_none() {
+            version.canonical_reference_hash = Some(observed.reference_hash.clone());
+            version.canonical_hash_type = Some(1);
+        }
     }
     let deployment = (observed.reference_hash.clone(), observed.block_number);
     if !version.type_id_deployments.contains(&deployment) {
@@ -508,18 +493,25 @@ pub(crate) fn build_script_reference_rollup_state_over(
             }
             continue;
         }
+        // A version's usage is the sum over the references that run it now,
+        // whatever their family: a registered Type ID of family F running a
+        // binary of family G counts in G's version row and in F's family row
+        // (the family rule, `ScriptFamilyMembershipIndex`).
         let Some(version_hash) = resolved else {
             continue;
         };
-        if *hash_type == 1 {
-            if let Some(template) = templates.get(reference_hash) {
-                let family = version_map
+        // Type ID lineage gives every binary a registered Type ID deploys a
+        // family (the registry's, or the Type ID's when it lists none): one
+        // bound to a binary of no family is the rows contradicting themselves.
+        if *hash_type == 1 && templates.contains_key(reference_hash) {
+            anyhow::ensure!(
+                version_map
                     .get(version_hash)
-                    .and_then(|version| version.family_id.as_ref());
-                if family != template.family_id.as_ref() {
-                    bail!("registered type-id resolved outside its observed binary family: reference=0x{} binary=0x{} family={:?}", hex::encode(reference_hash), hex::encode(version_hash), template.family_id);
-                }
-            }
+                    .is_some_and(|version| version.family_id.is_some()),
+                "registered type-id runs a binary of no family: reference=0x{} binary=0x{}",
+                hex::encode(reference_hash),
+                hex::encode(version_hash)
+            );
         }
         usage
             .entry(version_hash.as_slice())
@@ -3004,10 +2996,14 @@ mod tests {
     }
 
     #[test]
-    fn type_id_lineage_priority_rebinds_conflicting_metadata_family() {
+    fn another_familys_type_id_deploying_a_binary_records_the_deployment_only() {
         // Binary already tagged by metadata-by-data-hash with family A; a
         // registered type-id template for family B observes the same binary.
-        // Lineage priority binds to the template family instead of bailing.
+        // Re-pinned by lane X (protocol drift round): it pinned "lineage
+        // priority" (the binary re-labelled as B, its registrations, anchor and
+        // deprecation dropped), the false row that preceded the testnet stop.
+        // The family rule: the binary stays A's, the row as it was but for the
+        // deployment.
         let version_hash = vec![0x42; 32];
         let registered = vec![0x52; 32];
         let mut versions = HashMap::from([(
@@ -3051,35 +3047,34 @@ mod tests {
         )
         .unwrap();
         let result = &versions[&version_hash];
-        assert_eq!(result.family_id.as_deref(), Some("template-family"));
-        assert_eq!(result.name.as_deref(), Some("Template Name"));
-        assert_eq!(result.category.as_deref(), Some("lock"));
-        assert_eq!(result.website.as_deref(), Some("https://example.invalid"));
-        assert_eq!(result.description.as_deref(), Some("registered template"));
-        assert!(
-            result.registered_references.is_empty(),
-            "rebind must drop the conflicting family's imported registrations"
-        );
         assert_eq!(
-            (
-                result.canonical_reference_hash.as_deref(),
-                result.canonical_hash_type
-            ),
-            (Some(registered.as_slice()), Some(1)),
-            "rebind must replace the conflicting family's canonical data reference"
-        );
-        assert!(
-            !result.deprecated,
-            "rebind must drop the conflicting family's deprecation flag"
+            ScriptVersionInfo {
+                type_id_deployments: vec![],
+                ..result.clone()
+            },
+            ScriptVersionInfo {
+                version_hash: version_hash.clone(),
+                family_id: Some("metadata-family".into()),
+                name: Some("from-data-hash".into()),
+                registered_references: vec![(vec![0xaa; 32], 0)],
+                canonical_reference_hash: Some(vec![0xaa; 32]),
+                canonical_hash_type: Some(0),
+                deprecated: true,
+                ..Default::default()
+            },
+            "the binary's row is as it was"
         );
         assert_eq!(result.type_id_deployments, vec![(registered, 100)]);
     }
 
     #[test]
-    fn type_id_lineage_rebind_drops_old_indexes_and_label_import_survives_restart() {
-        // F1: after lineage rebinds a binary from metadata-family to
-        // template-family, old by-family/by-label rows must be deleted and the
-        // next label-import startup must not fatal on the conflict.
+    fn another_familys_type_id_deploying_a_binary_keeps_its_indexes_and_label_import_survives() {
+        // F1, re-pinned by lane X (protocol drift round): it pinned the
+        // re-label (the binary moved from metadata-family to template-family,
+        // its old index rows deleted, and label import yielding to "lineage
+        // owns the binary"). The family rule: the binary keeps its family and
+        // index rows when another family's registered Type ID deploys it, and
+        // the next label-import startup accepts the shape.
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_domain(dir.path().join("domain")).unwrap());
         let append = Arc::new(CkbadgerStore::open_append_only(dir.path().join("append")).unwrap());
@@ -3192,28 +3187,23 @@ mod tests {
         batch.commit().unwrap();
 
         let version = store.get_script_version(&binary).unwrap().unwrap();
-        assert_eq!(version.family_id.as_deref(), Some("template-family"));
-        assert!(
-            !store
-                .list_script_version_hashes_by_family("metadata-family")
-                .unwrap()
-                .contains(&binary),
-            "old by-family index must be deleted on lineage rebind"
-        );
+        assert_eq!(version.family_id.as_deref(), Some("metadata-family"));
+        assert_eq!(version.type_id_deployments, vec![(registered.clone(), 100)]);
         assert!(store
+            .list_script_version_hashes_by_family("metadata-family")
+            .unwrap()
+            .contains(&binary));
+        assert!(!store
             .list_script_version_hashes_by_family("template-family")
             .unwrap()
             .contains(&binary));
-        assert!(
-            !store
-                .list_script_version_hashes_by_label("From Data Hash")
-                .unwrap()
-                .contains(&binary),
-            "old by-label index must be deleted on lineage rebind"
-        );
+        assert!(store
+            .list_script_version_hashes_by_label("From Data Hash")
+            .unwrap()
+            .contains(&binary));
 
-        // Restart path: metadata still lists the binary under the old family.
-        // Label import must accept Type ID lineage priority instead of aborting.
+        // Restart path: metadata lists the binary under its family and the
+        // Type ID under the other. Label import accepts the shape.
         let metadata_family = serde_json::from_value(serde_json::json!({
             "metadata_slug": "metadata-family",
             "name": "From Data Hash",
@@ -3243,7 +3233,7 @@ mod tests {
         .unwrap();
         assert!(
             result.errors.is_empty(),
-            "label import after lineage rebind must not fail: {:?}",
+            "label import on a store holding the shape must not fail: {:?}",
             result.errors
         );
         assert_eq!(
@@ -3253,16 +3243,18 @@ mod tests {
                 .unwrap()
                 .family_id
                 .as_deref(),
-            Some("template-family"),
-            "metadata must not steal lineage-owned binary"
+            Some("metadata-family"),
+            "the registry's family for the binary"
         );
     }
 
     #[test]
-    fn type_id_lineage_rebind_undo_restores_old_family_indexes() {
-        // G1: deleting old by-family/by-label rows must record undo pre-images,
-        // otherwise rolling back the rebind block restores the version row but
-        // permanently drops the old family's index membership.
+    fn another_familys_type_id_deployment_rolls_back_byte_equal() {
+        // G1, re-pinned by lane X (protocol drift round): it pinned the undo of
+        // the re-label's index deletes. The family rule re-labels nothing: the
+        // block that records another family's Type ID deploying the binary
+        // changes its row by the deployment alone, and its rollback restores
+        // the row and every index row byte-equal.
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CkbadgerStore::open_domain(dir.path().join("domain")).unwrap());
         let append = Arc::new(CkbadgerStore::open_append_only(dir.path().join("append")).unwrap());
@@ -3358,6 +3350,7 @@ mod tests {
             timestamp: chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
             semantic_tags: 0,
         };
+        let before = script_startup_rows(&store);
         ckbadger_store::commit_journaled(&store, |batch| {
             writer
                 .materialize_script_versions_and_families_with_chain(
@@ -3376,43 +3369,18 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(
-            store
-                .get_script_version(&binary)
-                .unwrap()
-                .unwrap()
-                .family_id
-                .as_deref(),
-            Some("template-family")
-        );
+        let written = store.get_script_version(&binary).unwrap().unwrap();
+        assert_eq!(written.family_id.as_deref(), Some("metadata-family"));
+        assert_eq!(written.type_id_deployments, vec![(registered.clone(), 100)]);
+        assert!(!store
+            .list_script_version_hashes_by_family("template-family")
+            .unwrap()
+            .contains(&binary));
         store.rollback_to_block(99).unwrap();
-
-        let restored = store.get_script_version(&binary).unwrap().unwrap();
         assert_eq!(
-            restored.family_id.as_deref(),
-            Some("metadata-family"),
-            "version row must roll back to the pre-rebind family"
-        );
-        assert!(
-            store
-                .list_script_version_hashes_by_family("metadata-family")
-                .unwrap()
-                .contains(&binary),
-            "old by-family index must be restored on reorg"
-        );
-        assert!(
-            store
-                .list_script_version_hashes_by_label("From Data Hash")
-                .unwrap()
-                .contains(&binary),
-            "old by-label index must be restored on reorg"
-        );
-        assert!(
-            !store
-                .list_script_version_hashes_by_family("template-family")
-                .unwrap()
-                .contains(&binary),
-            "new by-family index must be removed on reorg"
+            script_startup_rows(&store),
+            before,
+            "the rollback restores every version, family and index row byte-equal"
         );
     }
 

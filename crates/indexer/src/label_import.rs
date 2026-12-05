@@ -1299,9 +1299,13 @@ fn validate_script_registrations(
         }
     }
     // An observation can retain existing binary attribution, but cannot repair
-    // missing/wrong attribution or grant a copied Type ID a registration. Check
-    // all observations against the complete active registry, independently of
-    // metadata order, in one scan before any writes.
+    // missing attribution or grant a copied Type ID a registration. Check all
+    // observations against the complete active registry, independently of
+    // metadata order, in one scan before any writes. A binary observed under a
+    // registered Type ID has a family (the registry's, or the first registered
+    // Type ID's to deploy it); which family is not checked against the
+    // reference's: a registered Type ID of family F may hold a binary of
+    // family G (lane X, the family rule), and that is the chain's fact.
     for (hash, version) in existing_versions {
         // A direct binary declaration is the normal metadata assignment path.
         // It can label this exact previously-unknown binary, but cannot assign
@@ -1313,7 +1317,7 @@ fn validate_script_registrations(
             .or_else(|| active_registrations.binaries.get(&hash));
         for (reference, block) in &version.type_id_deployments {
             if let Some(family) = active_registrations.references.get(&(reference.clone(), 1)) {
-                anyhow::ensure!(declared_family == Some(family),
+                anyhow::ensure!(declared_family.is_some(),
                     "label import observed registered type-id contradicts family: network={} reference=0x{} block={} binary=0x{} registered_family={} version_family={:?}; verify metadata and the owning writer, then rebuild from genesis", network, hex::encode(reference), block, hex::encode(&hash), family, version.family_id);
             }
         }
@@ -2480,7 +2484,14 @@ disabled = true
 
     #[test]
     fn startup_observed_anchor_conflict_fails_before_any_import_write() {
-        for family in [None, Some("wrong-family")] {
+        // Re-pinned by lane X (protocol drift round): this test refused, beside
+        // a binary of no family, one of another family ("wrong-family")
+        // observed under a registered Type ID. A binary of no family there is
+        // still refused (lineage gives every such binary one); one of another
+        // family is the shape the family rule accepts
+        // (`a_binary_of_another_family_under_a_registered_type_id_is_accepted`).
+        {
+            let family: Option<&str> = None;
             let dir = TempDir::new().unwrap();
             let store = CkbadgerStore::open_domain(dir.path()).unwrap();
             let script = startup_metadata();
@@ -2516,6 +2527,28 @@ disabled = true
             assert!(store.list_script_families().unwrap().is_empty());
             assert!(store.get_script_info(&[0x51; 32], 1).unwrap().is_none());
         }
+    }
+
+    /// Lane X: a binary of one family observed under a Type ID the registry
+    /// registers for another is the chain's fact; label import accepts it and
+    /// leaves the row as it is.
+    #[test]
+    fn a_binary_of_another_family_under_a_registered_type_id_is_accepted() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let observed = ScriptVersionInfo {
+            version_hash: vec![0x42; 32],
+            family_id: Some("wrong-family".into()),
+            type_id_deployments: vec![(vec![0x51; 32], 123)],
+            ..Default::default()
+        };
+        store.put_script_version(&[0x42; 32], &observed).unwrap();
+        let result = import_all(&store, "mainnet", &[], &[startup_metadata()]).unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            store.get_script_version(&[0x42; 32]).unwrap().unwrap(),
+            observed
+        );
     }
 
     #[test]
