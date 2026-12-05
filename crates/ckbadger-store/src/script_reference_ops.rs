@@ -712,6 +712,112 @@ mod tests {
         assert!(error.contains(&hex::encode(reference)));
     }
 
+    /// Protocol drift round, lane X (testnet, read from a node on 2026-12-06):
+    /// USDI Asset's registered Type ID `0xcc9dc33e…7037` first deployed the
+    /// standard xUDT binary `0x50bd8d66…1b95` (block 15,069,956), which the
+    /// registry lists under xUDT's own Type ID `0x25c29dc3…75bb`, and ran it
+    /// until block 15,880,637 replaced it with USDI Asset's binary
+    /// `0x28a734e1…94d8`. Each row states its own fact: the binary stays xUDT's
+    /// (the registry's word for it), the Type ID counts and is named as USDI
+    /// Asset's (its registration's), whatever it runs; no index refuses it.
+    #[test]
+    fn a_registered_type_id_running_another_familys_binary_keeps_its_registrations_family() {
+        use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
+        let hash = |text: &str| hex::decode(text).unwrap();
+        let xudt_type_id = hash("25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb");
+        let usdi_type_id = hash("cc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037");
+        let xudt_binary = hash("50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95");
+        let usdi_binary = hash("28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8");
+        let xudt = |deployments: Vec<(Vec<u8>, i64)>| ScriptVersionInfo {
+            version_hash: xudt_binary.clone(),
+            family_id: Some("xudt".into()),
+            registered_references: vec![(xudt_type_id.clone(), 1), (xudt_binary.clone(), 2)],
+            type_id_deployments: deployments,
+            ..Default::default()
+        };
+        let usdi = |deployments: Vec<(Vec<u8>, i64)>| ScriptVersionInfo {
+            version_hash: usdi_binary.clone(),
+            family_id: Some("usdi-asset".into()),
+            registered_references: vec![(usdi_type_id.clone(), 1)],
+            type_id_deployments: deployments,
+            ..Default::default()
+        };
+        // Before 15,069,956, between, after 15,880,637: what the reference
+        // runs, and the version rows' deployments there.
+        for (height, usdi_runs, xudt_row, usdi_row) in [
+            (
+                15_069_955,
+                None,
+                xudt(vec![(xudt_type_id.clone(), 1)]),
+                usdi(vec![]),
+            ),
+            (
+                15_069_956,
+                Some(xudt_binary.clone()),
+                xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                usdi(vec![]),
+            ),
+            (
+                15_880_637,
+                Some(usdi_binary.clone()),
+                xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                usdi(vec![(usdi_type_id.clone(), 15_880_637)]),
+            ),
+        ] {
+            let index = ScriptFamilyMembershipIndex::new(
+                [&xudt_row, &usdi_row],
+                std::iter::empty(),
+                height,
+            )
+            .unwrap_or_else(|error| panic!("at {height}: {error:#}"));
+            assert_eq!(
+                index
+                    .resolve_family(&xudt_type_id, 1, Some(&xudt_binary))
+                    .unwrap(),
+                Some("xudt"),
+                "xUDT's own Type ID at {height}"
+            );
+            for kind in [0, 2, 4] {
+                assert_eq!(
+                    index.resolve_family(&xudt_binary, kind, None).unwrap(),
+                    Some("xudt"),
+                    "the xUDT binary by a data hash type at {height}"
+                );
+            }
+            assert_eq!(
+                index
+                    .resolve_family(&usdi_type_id, 1, usdi_runs.as_deref())
+                    .unwrap(),
+                usdi_runs.as_ref().map(|_| "usdi-asset"),
+                "USDI Asset's Type ID at {height}: its registration's family once it runs code"
+            );
+        }
+        // Retired after the replacement's own retirement, the reference keeps
+        // its family (observed lineage), whatever it ran.
+        let index = ScriptFamilyMembershipIndex::new(
+            [
+                &xudt(vec![
+                    (xudt_type_id.clone(), 1),
+                    (usdi_type_id.clone(), 15_069_956),
+                ]),
+                &usdi(vec![(usdi_type_id.clone(), 15_880_637)]),
+            ],
+            std::iter::empty(),
+            20_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            index.resolve_family(&usdi_type_id, 1, None).unwrap(),
+            Some("usdi-asset")
+        );
+    }
+
     #[test]
     fn unregistered_type_id_copy_can_switch_families_without_registering_its_history() {
         use crate::{ScriptFamilyMembershipIndex, ScriptVersionInfo};
