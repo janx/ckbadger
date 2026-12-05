@@ -738,6 +738,7 @@ impl BatchWriter {
     ) -> Result<()> {
         let existing = state.get_spore(self.store.as_ref(), &cluster.cluster_id)?;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None, // This IS a cluster, not a spore in a cluster
             token_id: None,
@@ -877,6 +878,7 @@ impl BatchWriter {
             None
         };
         let identity = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(did.owner_lock_hash.clone()),
             name: None,
@@ -1040,6 +1042,7 @@ impl BatchWriter {
         };
         let new_live_tier = media_profile.tier;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: effective_cluster.clone(),
             token_id: None,
@@ -1299,6 +1302,7 @@ impl BatchWriter {
             None
         };
         let identity = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(bit_cell.owner_lock_hash.clone()),
             name: Some(bit_cell.account.clone()),
@@ -1402,6 +1406,66 @@ impl BatchWriter {
     /// [`missing_spore_at_consume`], one of another standard
     /// [`spore_id_of_another_standard`] (the caller names the cell).
     /// Bails on double-consume (identity or spore already consumed).
+    /// Freeze a Spore or a Cluster (the freeze rule,
+    /// `protocol_cell::freezes`): its row gets the unread mark and nothing
+    /// else changes; a Spore's cluster aggregate, where one exists, counts it
+    /// unread. The row must exist: the consume pass resolved its id from it.
+    pub(crate) fn freeze_spore_object(
+        &self,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<()> {
+        let mut entry = state.get_spore(self.store.as_ref(), id)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "frozen Spore or Cluster 0x{} has no row: block={} tx_index={}",
+                hex::encode(id),
+                mark.block_number,
+                mark.tx_index
+            )
+        })?;
+        entry.unread = Some(mark);
+        let cluster = (entry.standard == ObjectStandard::Spore)
+            .then(|| entry.collection_id.clone())
+            .flatten();
+        batch.put_spore(id, &entry);
+        state.put_spore(id, entry);
+        if let Some(cluster) = cluster {
+            if let Some(mut agg) =
+                state.existing_cluster_aggregate(self.store.as_ref(), &cluster)?
+            {
+                agg.unread_count = super::checked_unread_inc(agg.unread_count, id)?;
+                state.put_cluster_aggregate(&cluster, agg, batch);
+            }
+        }
+        Ok(())
+    }
+
+    /// Freeze a did:ckb item, a `.bit Cell` or a `.cell` name (the freeze
+    /// rule): its row gets the unread mark and its standard's collection
+    /// aggregate counts it unread; nothing else changes.
+    pub(crate) fn freeze_identity(
+        &self,
+        standard: IdentityStandard,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<()> {
+        let mut entry = state
+            .get_identity(self.store.as_ref(), standard, id)?
+            .ok_or_else(|| super::dotbit::missing_identity_at_consume(standard, id))?;
+        entry.unread = Some(mark);
+        batch.put_identity(id, &entry);
+        state.put_identity(id, entry);
+        let cid = standard.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_inc(agg.unread_count, id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
     pub(crate) fn consume_spore(
         &self,
         identity: Option<IdentityStandard>,
@@ -1756,6 +1820,7 @@ mod tests {
 
     fn make_spore_entry(cluster_id: &[u8], owner_lock: &[u8]) -> ObjectEntry {
         ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(cluster_id.to_vec()),
             token_id: None,

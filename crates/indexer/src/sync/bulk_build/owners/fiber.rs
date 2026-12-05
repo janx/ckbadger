@@ -742,6 +742,7 @@ mod tests {
             },
         ];
         let tx_view = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &open_tx,
             block_hash: &[0x99; 32],
             tx_index: 1,
@@ -982,6 +983,7 @@ mod tests {
         }
 
         let open_view = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &open_tx,
             block_hash: &[0x98; 32],
             tx_index: 5,
@@ -1036,6 +1038,7 @@ mod tests {
             ],
         };
         let fc_view = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &fc_tx,
             block_hash: &[0x97; 32],
             tx_index: 14,
@@ -1376,6 +1379,7 @@ mod tests {
             let input_owned = owned(&tx.inputs);
             let output_owned = owned(&tx.outputs);
             let view = TxView {
+                unread_item_type_scripts: Vec::new(),
                 tx_hash: &tx.hash,
                 block_hash: &[0x99; 32],
                 tx_index: tx.tx_index,

@@ -2,6 +2,7 @@ use crate::parser::registry::Network;
 use std::borrow::Cow;
 use std::ops::Range;
 
+use anyhow::Result;
 use serde::Serialize;
 
 use crate::parser::cell::ParsedCell;
@@ -96,6 +97,68 @@ pub(crate) struct TxUnread {
     /// Each output the read refused, by its position in the transaction,
     /// with the read's verdict (the protocol and why), in output order.
     pub(crate) outputs: Vec<(u32, crate::parser::protocol_cell::UnreadableProtocolCell)>,
+    /// The inputs whose items the transaction froze ([`freeze_inputs`]), set
+    /// by the sequencer: each input's facts moved here, so its cell is an
+    /// ordinary consumed cell to every reducer.
+    pub(crate) frozen: Vec<FrozenInput>,
+}
+
+/// An input whose item its transaction froze: its position among the
+/// transaction's inputs, the item's facts (the cell's, as its creation read
+/// them) and the unread mark its row gets.
+#[derive(Debug, Clone)]
+pub(crate) struct FrozenInput {
+    pub(crate) input_index: usize,
+    pub(crate) facts: CellProtocolFacts,
+    pub(crate) mark: ckbadger_store::UnreadMark,
+}
+
+impl TxUnread {
+    /// The interned type scripts of the outputs the read refused, protocol
+    /// infrastructure excluded: the set the freeze rule reads.
+    pub(crate) fn unread_type_script_ids(
+        &self,
+        cells: &[CellFacts],
+        tx_hash: &[u8; 32],
+    ) -> Result<Vec<InternId>> {
+        let mut scripts = Vec::with_capacity(self.outputs.len());
+        for (index, cell) in &self.outputs {
+            if cell.infrastructure {
+                continue;
+            }
+            let output = usize::try_from(*index)
+                .ok()
+                .and_then(|index| cells.get(index))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "an unreadable output lies outside its transaction: tx=0x{} output_index={index}",
+                        hex::encode(tx_hash)
+                    )
+                })?;
+            scripts.push(output.type_script_hash_id.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "an unreadable protocol output has no type script: tx=0x{} output_index={index}",
+                    hex::encode(tx_hash)
+                )
+            })?);
+        }
+        Ok(scripts)
+    }
+
+    /// The consumed `.cell` name the frozen input at `input_index` carried,
+    /// for the classifier's consumed side.
+    pub(crate) fn frozen_dotcell(
+        &self,
+        input_index: usize,
+    ) -> Option<&crate::parser::DotCellNameData> {
+        self.frozen
+            .iter()
+            .find(|frozen| frozen.input_index == input_index)
+            .and_then(|frozen| match &frozen.facts {
+                CellProtocolFacts::DotCell(dotcell) => Some(&dotcell.name),
+                _ => None,
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
@@ -481,6 +544,75 @@ impl FactsArenaSnapshot {
                 .collect(),
         }
     }
+}
+
+/// The inputs of a transaction whose items it leaves unread (the freeze
+/// rule, `protocol_cell::freezes`, over the transaction's unreadable outputs'
+/// interned type scripts and its readable outputs' items): each such input's
+/// facts move from the input to `unread.frozen`, so every reducer and the
+/// activity builder see an ordinary consumed cell, and the object reducer
+/// marks the item's row. Runs only for a transaction whose facts carry
+/// unreadable outputs.
+pub(crate) fn freeze_inputs(
+    unread: &mut TxUnread,
+    resolved_inputs: &mut [ResolvedInputFacts],
+    outputs: &[CellFacts],
+    block_number: i64,
+    tx_index: i32,
+    tx_hash: &[u8; 32],
+) -> Result<()> {
+    use crate::parser::protocol_cell::freezes;
+    use anyhow::anyhow;
+    let scripts = unread.unread_type_script_ids(outputs, tx_hash)?;
+    if scripts.is_empty() {
+        return Ok(());
+    }
+    let tx_index = u32::try_from(tx_index).map_err(|_| {
+        anyhow!(
+            "negative transaction index {tx_index}: tx=0x{}",
+            hex::encode(tx_hash)
+        )
+    })?;
+    for (input_index, input) in resolved_inputs.iter_mut().enumerate() {
+        let (Some(facts), Some(script)) =
+            (input.protocol_facts.as_ref(), input.type_script_hash_id)
+        else {
+            continue;
+        };
+        let Some(item) = facts.item_key() else {
+            continue;
+        };
+        let readable = outputs
+            .iter()
+            .filter_map(|cell| cell.protocol_facts.as_ref()?.item_key());
+        if !freezes(&scripts, &script, item, readable) {
+            continue;
+        }
+        let mark = ckbadger_store::UnreadMark {
+            block_number,
+            tx_index,
+            capacity: u64::try_from(input.capacity).map_err(|_| {
+                anyhow!(
+                    "negative capacity of a frozen input: tx=0x{}",
+                    hex::encode(tx_hash)
+                )
+            })?,
+            occupied_capacity: u64::try_from(input.occupied_capacity).map_err(|_| {
+                anyhow!(
+                    "negative occupied capacity of a frozen input: tx=0x{}",
+                    hex::encode(tx_hash)
+                )
+            })?,
+        };
+        if let Some(facts) = input.protocol_facts.take() {
+            unread.frozen.push(FrozenInput {
+                input_index,
+                facts,
+                mark,
+            });
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

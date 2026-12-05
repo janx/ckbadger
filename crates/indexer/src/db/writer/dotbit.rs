@@ -815,6 +815,7 @@ impl BatchWriter {
                 .transpose()?,
         );
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(account.owner_lock_hash.clone()),
             name: witnessed.name,
@@ -972,6 +973,29 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// Freeze a `.bit` account (the freeze rule): its row gets the unread
+    /// mark and the `.bit` collection aggregate counts it unread; nothing
+    /// else changes.
+    pub(crate) fn freeze_dotbit_account(
+        &self,
+        account_id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let mut entry = state
+            .get_account(self.store.as_ref(), account_id)?
+            .ok_or_else(|| missing_identity_at_consume(IdentityStandard::DotBit, account_id))?;
+        entry.unread = Some(mark);
+        batch.put_identity(account_id, &entry);
+        state.put_account(account_id, entry);
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_inc(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
     /// Consume a .bit account. Returns `Some(DOTBIT_SENTINEL_COLLECTION)`.
     /// An account `identity_data` holds no row of is
     /// [`missing_identity_at_consume`] (the caller names the cell).
@@ -1113,6 +1137,7 @@ mod tests {
         status: Option<u8>,
     ) -> IdentityEntry {
         IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: name.map(str::to_string),
@@ -1521,6 +1546,7 @@ mod tests {
     #[test]
     fn identity_action_rejects_invalid_prior_owner_width() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![1; 31]),
             name: None,
@@ -1545,6 +1571,7 @@ mod tests {
     #[test]
     fn identity_action_snapshot_preserves_input_and_live_selection() {
         let mut entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("alice.bit".into()),
@@ -1609,6 +1636,7 @@ mod tests {
     #[test]
     fn item_actions_use_owner_and_expiry_not_the_transaction_neighbour_action() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("valar.bit".into()),

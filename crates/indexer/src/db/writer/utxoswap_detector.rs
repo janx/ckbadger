@@ -266,6 +266,7 @@ mod tests {
             make_output(alice, vec![0x11; 32], vec![0x22; 20], 200_00000000),
         ];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x50; 32],
             block_hash: &[0xD0; 32],
             tx_index: 1,
@@ -303,6 +304,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x44; 32],
             block_hash: &[0xC4; 32],
             tx_index: 1,
@@ -350,6 +352,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x50; 32],
             block_hash: &[0xD0; 32],
             tx_index: 1,
@@ -423,6 +426,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x51; 32],
             block_hash: &[0xD1; 32],
             tx_index: 1,
@@ -493,6 +497,7 @@ mod tests {
             .collect();
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x52; 32],
             block_hash: &[0xD2; 32],
             tx_index: 1,
@@ -551,6 +556,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x51; 32],
             block_hash: &[0xD1; 32],
             tx_index: 1,
@@ -607,6 +613,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x52; 32],
             block_hash: &[0xD2; 32],
             tx_index: 1,
@@ -673,6 +680,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x53; 32],
             block_hash: &[0xD3; 32],
             tx_index: 1,
@@ -782,6 +790,7 @@ mod tests {
         let outputs = vec![intent_output, change_output];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x60; 32],
             block_hash: &[0xE0; 32],
             tx_index: 1,
@@ -875,6 +884,7 @@ mod tests {
         let outputs = vec![output];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x61; 32],
             block_hash: &[0xE1; 32],
             tx_index: 1,
@@ -962,6 +972,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x54; 32],
             block_hash: &[0xD4; 32],
             tx_index: 1,

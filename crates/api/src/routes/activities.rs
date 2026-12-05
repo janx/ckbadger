@@ -2351,6 +2351,7 @@ fn cellbase_transaction_actions(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let view = ckbadger_indexer::db::TxView {
+        unread_item_type_scripts: Vec::new(),
         tx_hash: &entry.tx_hash,
         block_hash,
         tx_index: index,

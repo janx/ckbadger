@@ -1366,6 +1366,13 @@ pub struct ObjectEntry {
     pub created_at_tx: Vec<u8>,
     /// Standard-specific payload (bincode-serialized, no JSON).
     pub extra: ObjectExtra,
+    /// Set while the item is unread (store layout 15): its last readable
+    /// cell was consumed by a transaction that created, under the same type
+    /// script, a cell the read refuses and none it reads as this item. The
+    /// row's other fields are its last readable state, unchanged since
+    /// ([`crate::unread::UnreadMark`]). Cleared when a cell of the item reads
+    /// again.
+    pub unread: Option<crate::unread::UnreadMark>,
 }
 
 /// Identity standard identifier.
@@ -1698,6 +1705,9 @@ pub struct IdentityEntry {
     pub created_at_tx: Vec<u8>,
     /// Standard-specific payload (bincode-serialized, no JSON).
     pub extra: IdentityExtra,
+    /// Set while the item is unread (store layout 15); see
+    /// [`ObjectEntry::unread`].
+    pub unread: Option<crate::unread::UnreadMark>,
 }
 
 /// The uniqueness-ring root of one `.cell` namespace (spec §1.4).
@@ -1713,6 +1723,11 @@ pub struct DotCellRingRoot {
     /// ring holds no names.
     pub first_id: [u8; 20],
     pub created_at_block: i64,
+    /// Set while the root is unread (store layout 15): the last readable
+    /// root's cell was consumed by a transaction that created, under the
+    /// namespace's type script, a cell the read refuses and no readable
+    /// root; the row keeps that last readable root ([`ObjectEntry::unread`]).
+    pub unread: Option<crate::unread::UnreadMark>,
 }
 
 /// Pre-aggregated cluster (DOB collection) data, maintained inline by the indexer.
@@ -1739,6 +1754,10 @@ pub struct ClusterAggregate {
     /// Cumulative occupied capacity (shannon) of all live spores in this cluster.
     #[serde(default)]
     pub owned_knowledge: i128,
+    /// The cluster's items that are unread ([`ObjectEntry::unread`]): moved
+    /// at a freeze and at a re-read only (store layout 15).
+    #[serde(default)]
+    pub unread_count: i64,
 }
 
 /// Pre-aggregated mNFT collection data, maintained inline by the indexer.
@@ -1762,6 +1781,10 @@ pub struct MnftCollectionAggregate {
     pub centralized_mixture_count: i64,
     #[serde(default)]
     pub unknown_count: i64,
+    /// The collection's items that are unread ([`ObjectEntry::unread`]):
+    /// moved at a freeze and at a re-read only (store layout 15).
+    #[serde(default)]
+    pub unread_count: i64,
 }
 
 /// Pre-aggregated Identity collection data, maintained inline by the indexer.
@@ -1773,6 +1796,10 @@ pub struct IdentityCollectionAggregate {
     pub live_count: i64,
     pub holders_count: i64,
     pub activities_count: i64,
+    /// The collection's items that are unread ([`ObjectEntry::unread`]):
+    /// moved at a freeze and at a re-read only (store layout 15).
+    #[serde(default)]
+    pub unread_count: i64,
 }
 
 // ============================================
@@ -5264,6 +5291,7 @@ mod tests {
     #[test]
     fn test_object_entry_spore_roundtrip() {
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(vec![0xAA; 32]),
             token_id: None,
@@ -5299,6 +5327,7 @@ mod tests {
     #[test]
     fn test_object_entry_cluster_roundtrip() {
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -5321,6 +5350,7 @@ mod tests {
     #[test]
     fn test_object_entry_mnft_issuer_roundtrip() {
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftIssuer,
             collection_id: None,
             token_id: None,
@@ -5357,6 +5387,7 @@ mod tests {
     #[test]
     fn test_object_entry_mnft_class_roundtrip() {
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(vec![0xBB; 32]),
             token_id: None,
@@ -5396,6 +5427,7 @@ mod tests {
     #[test]
     fn test_object_entry_mnft_token_roundtrip() {
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(vec![0x11; 32]),
             token_id: Some(vec![0x22; 32]),
@@ -5436,6 +5468,7 @@ mod tests {
     #[test]
     fn test_identity_entry_dotbit_roundtrip() {
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x55; 32]),
             name: Some("test.bit".to_string()),
@@ -5469,6 +5502,7 @@ mod tests {
     #[test]
     fn test_identity_entry_did_ckb_roundtrip() {
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0xFF; 32]),
             name: Some("did:ckb:test".to_string()),
@@ -5487,6 +5521,7 @@ mod tests {
     #[test]
     fn test_identity_entry_bit_cell_roundtrip() {
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(vec![0x77; 32]),
             name: Some("20240507.bit".to_string()),

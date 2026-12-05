@@ -339,6 +339,7 @@ async fn test_search_exact_spore_hash_states_its_collection_and_number() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -357,6 +358,7 @@ async fn test_search_exact_spore_hash_states_its_collection_and_number() {
         .put_spore_direct(
             &spore_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(cluster_id.to_vec()),
                 token_id: None,
@@ -418,6 +420,7 @@ async fn test_search_spore_name_match_states_its_names_not_a_label() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -435,6 +438,7 @@ async fn test_search_spore_name_match_states_its_names_not_a_label() {
         .put_spore_direct(
             &spore_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(cluster_id.to_vec()),
                 token_id: None,
@@ -795,6 +799,7 @@ async fn test_search_dotcell_name_hashes_to_direct_hit() {
         batch.put_identity(
             &support_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotCell,
                 owner_lock_hash: None,
                 name: Some("support.cell".to_string()),
@@ -881,6 +886,7 @@ async fn dotcell_collection_hit_links_to_the_identities_route() {
         batch.put_identity_collection_aggregate(
             &ckbadger_store::types::DOTCELL_SENTINEL_COLLECTION,
             &IdentityCollectionAggregate {
+                unread_count: 0,
                 standard: IdentityStandard::DotCell,
                 name: Some(".cell".to_string()),
                 total_count: 3,
@@ -1002,6 +1008,7 @@ fn put_dotbit_account(store: &CkbadgerStore, id_hex: &str, name: &str, is_live: 
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: None,
             name: Some(name.to_string()),

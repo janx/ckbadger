@@ -41,6 +41,18 @@ pub(crate) fn aggregate_underflow(diagnosis: String) -> anyhow::Error {
     anyhow::Error::new(crate::lifecycle::RebuildRequiredError::new(diagnosis))
 }
 
+/// One more unread item in a collection aggregate's `unread_count` (store
+/// layout 15): moved at a freeze only, so an overflow is the store
+/// contradicting itself.
+pub(crate) fn checked_unread_inc(current: i64, id: &[u8]) -> Result<i64> {
+    current.checked_add(1).ok_or_else(|| {
+        aggregate_out_of_range(format!(
+            "unread_count overflow: item=0x{}, current={current}",
+            hex::encode(id)
+        ))
+    })
+}
+
 /// A stored aggregate outside the range the chain can produce (a used
 /// capacity above its capacity, owned knowledge above owned capacity,
 /// cellbase transactions above all transactions): like an underflow, the

@@ -113,6 +113,22 @@ impl BulkSequencer {
                 )
             })?;
 
+            // The freeze rule (store layout 15): a transaction whose facts
+            // carry an unreadable output moves the facts of each input whose
+            // item it leaves unread to its `TxUnread`; every other
+            // transaction pays this one branch.
+            let mut unread = tx.unread.clone();
+            if let Some(unread) = unread.as_mut() {
+                super::facts::freeze_inputs(
+                    unread,
+                    &mut resolved_inputs,
+                    outputs,
+                    tx.block_number,
+                    tx.tx_index,
+                    &tx.hash,
+                )?;
+            }
+
             let request_output_ars = resolve_request_output_ars(
                 outputs,
                 &resolved_inputs,
@@ -153,7 +169,7 @@ impl BulkSequencer {
                 dotbit_action: tx.dotbit_action.clone(),
                 resolved_inputs,
                 cells: Cow::Borrowed(outputs),
-                unread: tx.unread.clone(),
+                unread,
             });
 
             let processed_txs = tx_position.checked_add(1).ok_or_else(|| {

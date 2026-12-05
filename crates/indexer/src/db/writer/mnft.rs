@@ -301,6 +301,7 @@ impl BatchWriter {
     ) -> Result<()> {
         let existing = state.get_token(self.store.as_ref(), &issuer.issuer_id)?;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftIssuer,
             collection_id: None,
             token_id: None,
@@ -345,6 +346,7 @@ impl BatchWriter {
             _ => None,
         });
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(class.issuer_id.clone()),
             token_id: None,
@@ -464,6 +466,7 @@ impl BatchWriter {
             None
         };
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(token.class_id.clone()),
             token_id: Some(token.token_id.clone()),
@@ -697,6 +700,40 @@ impl BatchWriter {
     ///
     /// The id keeps ONE row; consuming it while it is not live changes
     /// nothing, on both paths: not live, no owner.
+    /// Freeze an m-NFT issuer, class or token (the freeze rule,
+    /// `protocol_cell::freezes`): its row gets the unread mark; a token's
+    /// class aggregate, where one exists, counts it unread; nothing else
+    /// changes.
+    pub(crate) fn freeze_mnft(
+        &self,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<()> {
+        let mut entry = state.get_token(self.store.as_ref(), id)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "frozen m-NFT item 0x{} has no row: block={} tx_index={}",
+                hex::encode(id),
+                mark.block_number,
+                mark.tx_index
+            )
+        })?;
+        entry.unread = Some(mark);
+        let class = (entry.standard == ObjectStandard::MnftToken)
+            .then(|| entry.collection_id.clone())
+            .flatten();
+        batch.put_mnft(id, &entry);
+        state.put_token(id, entry);
+        if let Some(class) = class {
+            if let Some(mut agg) = state.get_collection_aggregate(self.store.as_ref(), &class)? {
+                agg.unread_count = super::checked_unread_inc(agg.unread_count, id)?;
+                state.put_collection_aggregate(&class, agg, batch);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn consume_mnft_issuer_or_class(
         &self,
         id: &[u8],

@@ -6,6 +6,7 @@ async fn test_assets_nft_includes_spore_cluster_name_when_aggregate_name_missing
 
     let cluster_id = [0x42u8; 32];
     let cluster_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::SporeCluster,
         collection_id: None,
         token_id: None,
@@ -125,6 +126,7 @@ async fn test_assets_list_supports_standard_filter_for_tokens_and_nfts() {
         .put_spore_direct(
             &spore_cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -375,6 +377,7 @@ async fn test_nft_collection_items_supports_did_ckb_collection_from_spore_data()
     batch.put_identity(
         &did_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: Some("did:alice.ckb".to_string()),
@@ -387,6 +390,7 @@ async fn test_nft_collection_items_supports_did_ckb_collection_from_spore_data()
     batch.put_identity_collection_aggregate(
         &did_collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some("did:ckb".to_string()),
             standard: IdentityStandard::DidCkb,
             total_count: 1,
@@ -907,6 +911,7 @@ async fn test_assets_nft_collection_accepts_dotbit_alias() {
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: None,
             standard: IdentityStandard::DotBit,
             total_count: 200,
@@ -984,6 +989,7 @@ async fn test_assets_nft_collection_detail_uses_preaggregated_counts() {
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 200,
@@ -1030,6 +1036,7 @@ async fn test_assets_nonempty_collection_missing_daily_history_is_error() {
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 1,
@@ -1236,6 +1243,7 @@ async fn test_assets_nft_collection_detail_enriches_mnft_class_metadata() {
     batch.put_mnft(
         &issuer_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftIssuer,
             collection_id: None,
             token_id: None,
@@ -1257,6 +1265,7 @@ async fn test_assets_nft_collection_detail_enriches_mnft_class_metadata() {
     batch.put_mnft(
         &class_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(issuer_id.to_vec()),
             token_id: None,
@@ -1395,6 +1404,7 @@ async fn test_assets_nft_collection_accepts_did_ckb_aliases() {
     batch.put_identity(
         &did_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0x21; 32]),
             name: Some("did:alice.ckb".to_string()),
@@ -1407,6 +1417,7 @@ async fn test_assets_nft_collection_accepts_did_ckb_aliases() {
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: None,
             standard: IdentityStandard::DidCkb,
             total_count: 1,
@@ -1525,6 +1536,7 @@ async fn test_assets_did_ckb_item_detail_supports_20_byte_item_ids() {
     batch.put_identity(
         &did_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(compute_script_hash(&[0x51; 32], 1, &[0x61; 20])),
             name: None,
@@ -1575,6 +1587,7 @@ async fn test_assets_did_ckb_20_byte_item_activities_resolve() {
         batch.put_identity(
             &did_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(vec![0x31; 32]),
                 name: None,
@@ -1705,6 +1718,7 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
         batch.put_identity(
             &did_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(compute_script_hash(&[0x51; 32], 1, &[0x61; 20])),
                 name: Some("did:alice.ckb".to_string()),
@@ -1929,6 +1943,7 @@ async fn test_assets_nft_collection_items_dotbit_human_readable_and_pagination()
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 2,
@@ -1940,6 +1955,7 @@ async fn test_assets_nft_collection_items_dotbit_human_readable_and_pagination()
     batch.put_identity(
         &nft_a,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x31; 32]),
             name: Some("alice.bit".to_string()),
@@ -1956,6 +1972,7 @@ async fn test_assets_nft_collection_items_dotbit_human_readable_and_pagination()
     batch.put_identity(
         &nft_b,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: None,
             name: Some("bob.bit".to_string()),
@@ -2127,6 +2144,7 @@ async fn dotbit_detail_lists_the_live_bit_cells_naming_the_account() {
     let store = test_store();
     let account_id = vec![0xA7u8; 20];
     let bit_cell = |id: u8, account: &[u8], is_live: bool| IdentityEntry {
+        unread: None,
         standard: IdentityStandard::BitCell,
         owner_lock_hash: is_live.then(|| vec![0x33; 32]),
         name: Some("alice.bit".to_string()),
@@ -2143,6 +2161,7 @@ async fn dotbit_detail_lists_the_live_bit_cells_naming_the_account() {
         batch.put_identity(
             &account_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: None,
                 name: Some("alice.bit".to_string()),
@@ -2222,6 +2241,7 @@ async fn test_assets_bit_cell_item_activities() {
         batch.put_identity(
             &identity_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::BitCell,
                 owner_lock_hash: Some(vec![0x31; 32]),
                 name: Some("20240507.bit".to_string()),
@@ -2401,6 +2421,7 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit Cell".to_string()),
             standard: IdentityStandard::BitCell,
             total_count: 1,
@@ -2412,6 +2433,7 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
     batch.put_identity(
         &identity_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(vec![0x31; 32]),
             name: Some("20240507.bit".to_string()),
@@ -2510,6 +2532,7 @@ async fn test_assets_nft_collection_items_dotbit_requires_outpoint_index_even_wi
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 1,
@@ -2521,6 +2544,7 @@ async fn test_assets_nft_collection_items_dotbit_requires_outpoint_index_even_wi
     batch.put_identity(
         &nft_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x31; 32]),
             name: Some("indexed.bit".to_string()),
@@ -2584,6 +2608,7 @@ async fn test_assets_nft_collection_items_dotbit_live_missing_outpoint_fails_fas
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 1,
@@ -2595,6 +2620,7 @@ async fn test_assets_nft_collection_items_dotbit_live_missing_outpoint_fails_fas
     batch.put_identity(
         &nft_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x31; 32]),
             name: Some("broken.bit".to_string()),
@@ -2656,6 +2682,7 @@ async fn test_assets_nft_collection_items_mnft_live_outpoint() {
     batch.put_mnft(
         &class_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(issuer_id.to_vec()),
             token_id: None,
@@ -2678,6 +2705,7 @@ async fn test_assets_nft_collection_items_mnft_live_outpoint() {
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.to_vec()),
             token_id: Some(token_id.to_vec()),
@@ -2781,6 +2809,7 @@ async fn collection_items_refuse_an_item_whose_creating_block_has_no_header() {
     batch.put_mnft(
         &class_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(issuer_id.to_vec()),
             token_id: None,
@@ -2803,6 +2832,7 @@ async fn collection_items_refuse_an_item_whose_creating_block_has_no_header() {
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.to_vec()),
             token_id: Some(token_id.to_vec()),
@@ -2878,6 +2908,7 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 4,
@@ -2889,6 +2920,7 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     batch.put_identity(
         &nft_a,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_a.clone()),
             name: Some("alpha.bit".to_string()),
@@ -2905,6 +2937,7 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     batch.put_identity(
         &nft_b,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_a.clone()),
             name: Some("beta.bit".to_string()),
@@ -2921,6 +2954,7 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     batch.put_identity(
         &nft_c,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_b.clone()),
             name: Some("gamma.bit".to_string()),
@@ -2937,6 +2971,7 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     batch.put_identity(
         &nft_d,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_c),
             name: Some("dead.bit".to_string()),
@@ -3026,6 +3061,7 @@ async fn collection_holders_read_each_tip_s_ranking_and_start_after_the_cursor_s
     batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 4,
@@ -3037,6 +3073,7 @@ async fn collection_holders_read_each_tip_s_ranking_and_start_after_the_cursor_s
     batch.put_identity(
         &nft_a,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_a.clone()),
             name: Some("alpha.bit".to_string()),
@@ -3053,6 +3090,7 @@ async fn collection_holders_read_each_tip_s_ranking_and_start_after_the_cursor_s
     batch.put_identity(
         &nft_b,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_a.clone()),
             name: Some("beta.bit".to_string()),
@@ -3069,6 +3107,7 @@ async fn collection_holders_read_each_tip_s_ranking_and_start_after_the_cursor_s
     batch.put_identity(
         &nft_c,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_b.clone()),
             name: Some("gamma.bit".to_string()),
@@ -3085,6 +3124,7 @@ async fn collection_holders_read_each_tip_s_ranking_and_start_after_the_cursor_s
     batch.put_identity(
         &nft_d,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_c),
             name: Some("dead.bit".to_string()),
@@ -3177,6 +3217,7 @@ async fn test_assets_nft_collection_activities_supports_action_filter() {
     core_batch.put_identity_collection_aggregate(
         &collection_id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 1,
@@ -3188,6 +3229,7 @@ async fn test_assets_nft_collection_activities_supports_action_filter() {
     core_batch.put_identity(
         &account_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: None,
             name: Some("burned.bit".to_string()),
@@ -3441,6 +3483,7 @@ async fn test_assets_nft_item_detail_mnft() {
     batch.put_mnft(
         &issuer_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftIssuer,
             collection_id: None,
             token_id: None,
@@ -3460,6 +3503,7 @@ async fn test_assets_nft_item_detail_mnft() {
     batch.put_mnft(
         &class_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(issuer_id.to_vec()),
             token_id: None,
@@ -3482,6 +3526,7 @@ async fn test_assets_nft_item_detail_mnft() {
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.to_vec()),
             token_id: Some(token_id.to_vec()),
@@ -3559,6 +3604,7 @@ async fn test_assets_nft_item_activities_mnft() {
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.to_vec()),
             token_id: Some(token_id.to_vec()),
@@ -3726,6 +3772,7 @@ async fn test_assets_nft_item_activities_dotbit() {
     batch.put_identity(
         &account_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(owner_c.clone()),
             name: Some("alice.bit".to_string()),
@@ -3938,6 +3985,7 @@ async fn test_assets_nft_item_activities_dotbit_recycled_has_recycle_history() {
     batch.put_identity(
         &account_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: None,
             name: Some("recycled.bit".to_string()),
@@ -4250,6 +4298,7 @@ async fn test_object_collection_items_serves_spore_cluster_rows_matching_totals(
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -4297,6 +4346,7 @@ async fn test_object_collection_items_serves_spore_cluster_rows_matching_totals(
             .put_spore_direct(
                 &[id_byte; 32],
                 &ObjectEntry {
+                    unread: None,
                     standard: ObjectStandard::Spore,
                     collection_id: Some(cluster_id.to_vec()),
                     token_id: None,
@@ -4602,6 +4652,7 @@ fn seed_dotcell_name(
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some(format!("{label}.cell")),
@@ -4615,6 +4666,7 @@ fn seed_dotcell_name(
     batch.put_identity_collection_aggregate(
         &ckbadger_store::types::DOTCELL_SENTINEL_COLLECTION,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             standard: IdentityStandard::DotCell,
             name: Some(".cell".to_string()),
             total_count: 1,
@@ -5366,6 +5418,7 @@ async fn test_assets_dotcell_children_of_parent() {
         batch.put_identity(
             &child_id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotCell,
                 owner_lock_hash: None,
                 name: Some("shop.v3-first-name.cell".to_string()),
@@ -5421,6 +5474,7 @@ async fn test_assets_dotcell_ring_endpoint() {
         batch.put_dotcell_ring(
             &hex20(DOTCELL_NAMESPACE_MAINNET),
             &ckbadger_store::types::DotCellRingRoot {
+                unread: None,
                 root_tx_hash: vec![0xA0; 32],
                 root_output_index: 0,
                 first_id: hex20(SUPPORT_ID),
@@ -5447,6 +5501,7 @@ async fn dotcell_root_without_names_is_empty_but_missing_member_aggregate_is_cor
         batch.put_dotcell_ring(
             &hex20(DOTCELL_NAMESPACE_MAINNET),
             &ckbadger_store::types::DotCellRingRoot {
+                unread: None,
                 root_tx_hash: vec![0xA0; 32],
                 root_output_index: 0,
                 first_id: hex20(SUPPORT_ID),
@@ -5813,6 +5868,7 @@ fn seed_dotcell_child(
     batch.put_identity(
         &child_id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some(format!("{label}.cell")),
@@ -6002,6 +6058,7 @@ async fn redesign_identity_item_uses_persisted_update_action() {
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: None,
@@ -6041,6 +6098,7 @@ async fn redesign_identity_item_uses_persisted_update_action() {
 
 fn regression_cluster_metadata() -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::SporeCluster,
         collection_id: None,
         token_id: None,
@@ -6085,6 +6143,7 @@ async fn regression_spore_collection_activity_count_fails_on_non_canonical_rows(
         batch.put_spore(
             &spore,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(id.to_vec()),
                 token_id: None,
@@ -6596,6 +6655,7 @@ async fn mnft_class_holders_and_items_carry_addresses() {
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.to_vec()),
             token_id: Some(token_id.clone()),
@@ -6673,6 +6733,7 @@ async fn mnft_class_item_rows_carry_token_index_and_class_name() {
         batch.put_mnft(
             &token_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(class_id.to_vec()),
                 token_id: Some(token_id.clone()),
@@ -6776,6 +6837,7 @@ async fn collection_holder_rows_carry_registry_lock_kind() {
         batch.put_identity_collection_aggregate(
             &collection,
             &IdentityCollectionAggregate {
+                unread_count: 0,
                 name: None,
                 standard,
                 total_count: 3,
@@ -6795,6 +6857,7 @@ async fn collection_holder_rows_carry_registry_lock_kind() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -6884,6 +6947,7 @@ async fn collection_holders_page_through_a_holder_whose_lock_has_600_bytes_of_ar
         batch.put_identity_collection_aggregate(
             &collection,
             &IdentityCollectionAggregate {
+                unread_count: 0,
                 name: None,
                 standard,
                 total_count: 6,
@@ -6905,6 +6969,7 @@ async fn collection_holders_page_through_a_holder_whose_lock_has_600_bytes_of_ar
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -7139,6 +7204,7 @@ async fn object_path_insights_for_spore_cluster_match_spore_insights() {
     batch.put_spore(
         &cluster,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -7436,6 +7502,7 @@ async fn by_pair_collection_holder_rows_name_a_lock_by_its_pair() {
         batch.put_identity_collection_aggregate(
             &collection,
             &IdentityCollectionAggregate {
+                unread_count: 0,
                 name: None,
                 standard,
                 total_count: 3,
@@ -7454,6 +7521,7 @@ async fn by_pair_collection_holder_rows_name_a_lock_by_its_pair() {
         .put_spore_direct(
             &cluster_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,

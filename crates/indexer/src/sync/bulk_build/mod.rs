@@ -5115,7 +5115,8 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
             resolved_tx
                 .resolved_inputs
                 .iter()
-                .map(|input| -> Result<crate::db::writer::activities::InputCellView<'_>> {
+                .enumerate()
+                .map(|(input_index, input)| -> Result<crate::db::writer::activities::InputCellView<'_>> {
                     let (is_dao_withdraw_request, dao_compensation) = match (
                         input.dao_state,
                         input.dao_compensation_ars,
@@ -5175,9 +5176,15 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
                         // An input reaches the builder without its data, so the
                         // consumed name's state comes from the facts stored
                         // when the cell was created.
+                        // A name the transaction froze keeps its consumed
+                        // side for the classifier (store layout 15), its
+                        // facts moved to the transaction's `TxUnread`.
                         dotcell: match input.protocol_facts.as_ref() {
                             Some(facts::CellProtocolFacts::DotCell(dotcell)) => Some(&dotcell.name),
-                            _ => None,
+                            _ => resolved_tx
+                                .unread
+                                .as_deref()
+                                .and_then(|unread| unread.frozen_dotcell(input_index)),
                         },
                         data_size: input.data_size,
                         data: bulk_input_dotbit_account_id(input)?,
@@ -5189,25 +5196,42 @@ pub(in crate::sync) fn build_tx_actions_list_for_bulk(
         );
     }
 
+    // The freeze rule's set of each transaction (store layout 15): the type
+    // scripts of its outputs the read refused, infrastructure excluded.
+    let mut block_unread_scripts = Vec::with_capacity(block_resolved.len());
+    for resolved_tx in block_resolved {
+        block_unread_scripts.push(match resolved_tx.unread.as_deref() {
+            Some(unread) => unread
+                .unread_type_script_ids(&resolved_tx.cells, &resolved_tx.tx_hash)?
+                .into_iter()
+                .map(|id| interner.resolve_bytes(id))
+                .collect::<Vec<_>>(),
+            None => Vec::new(),
+        });
+    }
     let tx_views = block_txs
         .iter()
         .zip(block_resolved)
         .zip(block_inputs)
         .zip(block_outputs)
+        .zip(block_unread_scripts)
         .map(
-            |(((tx, resolved_tx), inputs), outputs)| crate::db::writer::activities::TxView {
-                tx_hash: &tx.hash,
-                block_hash: &tx.block_hash,
-                tx_index: tx.tx_index,
-                block_number: tx.block_number,
-                timestamp: tx.timestamp_ms,
-                is_cellbase: tx.is_cellbase,
-                // Parsed once from the witnesses into the tx's facts, the same
-                // value the object reducer's `.bit` collection row logs when
-                // no catalogue names it.
-                dotbit_action: resolved_tx.dotbit_action.as_deref(),
-                inputs,
-                outputs,
+            |((((tx, resolved_tx), inputs), outputs), unread_item_type_scripts)| {
+                crate::db::writer::activities::TxView {
+                    unread_item_type_scripts,
+                    tx_hash: &tx.hash,
+                    block_hash: &tx.block_hash,
+                    tx_index: tx.tx_index,
+                    block_number: tx.block_number,
+                    timestamp: tx.timestamp_ms,
+                    is_cellbase: tx.is_cellbase,
+                    // Parsed once from the witnesses into the tx's facts, the same
+                    // value the object reducer's `.bit` collection row logs when
+                    // no catalogue names it.
+                    dotbit_action: resolved_tx.dotbit_action.as_deref(),
+                    inputs,
+                    outputs,
+                }
             },
         )
         .collect::<Vec<_>>();

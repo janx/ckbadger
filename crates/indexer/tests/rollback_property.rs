@@ -15176,6 +15176,32 @@ fn unread_item_row(store: &CkbadgerStore, item: UnreadItem, id: &[u8]) -> (bool,
     }
 }
 
+/// The item's row's unread mark (a ring root's: none here).
+fn unread_mark_of(
+    store: &CkbadgerStore,
+    item: UnreadItem,
+    id: &[u8],
+) -> Option<ckbadger_store::UnreadMark> {
+    use ckbadger_store::types::IdentityStandard;
+    let identity = |standard| {
+        store
+            .get_identity(standard, id)
+            .unwrap()
+            .and_then(|entry| entry.unread)
+    };
+    match item {
+        UnreadItem::Spore | UnreadItem::Cluster => {
+            store.get_spore(id).unwrap().and_then(|entry| entry.unread)
+        }
+        UnreadItem::MnftIssuer | UnreadItem::MnftClass | UnreadItem::MnftToken => {
+            store.get_mnft(id).unwrap().and_then(|entry| entry.unread)
+        }
+        UnreadItem::BitCell => identity(IdentityStandard::BitCell),
+        UnreadItem::DotbitAccount => identity(IdentityStandard::DotBit),
+        UnreadItem::DotCell => identity(IdentityStandard::DotCell),
+    }
+}
+
 /// Every collection activity row's actions (object and identity
 /// collections).
 fn collection_actions(store: &CkbadgerStore) -> Vec<ckbadger_store::types::AssetAction> {
@@ -15258,6 +15284,12 @@ fn assert_nothing_says_gone(
         "{what}: the item's row (live, owner) changed"
     );
     assert!(unread_item_row(store, item, &id).0, "{what}: not live");
+    let mark = unread_mark_of(store, item, &id);
+    assert_eq!(
+        mark.map(|mark| (mark.block_number, mark.tx_index)),
+        Some((2, 1)),
+        "{what}: the item's row carries the unread mark of the transaction"
+    );
     let departures = departures_of(store, &id);
     assert!(departures.is_empty(), "{what}: departures {departures:?}");
     compare_dumps(
@@ -15315,6 +15347,21 @@ async fn an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The block that freezes an item rolls back byte for byte, the unread mark
+/// and the collection's unread count with it: rolled back to the block that
+/// created the item, the store equals one that synced only to it; replayed,
+/// it is the store before (every item protocol, a block per batch and the
+/// two blocks in one batch).
+#[tokio::test]
+async fn the_block_that_freezes_an_item_rolls_back_byte_equal() {
+    for item in UNREAD_ITEMS {
+        let chain = unread_chain(item, ItemEnd::UnreadableSuccessor);
+        let tip = chain.len() - 1;
+        assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[1]).await;
+        assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1]).await;
+    }
 }
 
 /// The base behaviour stays: an item consumed by a transaction that creates

@@ -27,6 +27,7 @@ fn put_dotbit_account_row(batch: &mut StoreBatch, account: &[u8], block: i64, tx
     batch.put_identity(
         account,
         &ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: None,
@@ -185,6 +186,7 @@ fn seed_dotbit_registrations(store: &Arc<CkbadgerStore>, n: u32) -> Vec<(i64, i3
     batch.put_identity_collection_aggregate(
         &DOTBIT_SENTINEL_COLLECTION,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: i64::from(n),
@@ -309,6 +311,7 @@ fn object_delta(id: &[u8], delta: i8) -> ItemDelta {
 
 fn spore_entry(cluster: &[u8]) -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: Some(cluster.to_vec()),
         token_id: None,
@@ -328,6 +331,7 @@ fn spore_entry(cluster: &[u8]) -> ObjectEntry {
 
 fn cluster_entry(name: &str) -> ObjectEntry {
     ObjectEntry {
+        unread: None,
         standard: ObjectStandard::SporeCluster,
         collection_id: None,
         token_id: None,
@@ -647,6 +651,7 @@ async fn an_identity_a_delta_names_with_no_row_is_an_error_naming_it() {
     batch.put_identity_collection_aggregate(
         &DOTBIT_SENTINEL_COLLECTION,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 2,
@@ -712,6 +717,7 @@ async fn a_renewal_whose_account_has_no_row_is_an_error_naming_it() {
     batch.put_identity_collection_aggregate(
         &DOTBIT_SENTINEL_COLLECTION,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 2,
@@ -769,6 +775,7 @@ async fn identity_collection_renewal_is_an_update() {
     batch.put_identity_collection_aggregate(
         &DOTBIT_SENTINEL_COLLECTION,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".to_string()),
             standard: IdentityStandard::DotBit,
             total_count: 1,
@@ -948,6 +955,7 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
         batch.put_mnft(
             &token(n),
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(CLASS.to_vec()),
                 token_id: Some(token(n)),

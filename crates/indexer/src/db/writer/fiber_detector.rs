@@ -455,6 +455,7 @@ mod tests {
 
         let tx_hash = [0x40; 32];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xC0; 32],
             tx_index: 1,
@@ -547,6 +548,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x41; 32],
             block_hash: &[0xC1; 32],
             tx_index: 1,
@@ -640,6 +642,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x42; 32],
             block_hash: &[0xC2; 32],
             tx_index: 1,
@@ -727,6 +730,7 @@ mod tests {
             ),
         ];
         let open = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x40; 32],
             block_hash: &[0xC0; 32],
             tx_index: 1,
@@ -767,6 +771,7 @@ mod tests {
             None,
         )];
         let settle = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x43; 32],
             block_hash: &[0xC3; 32],
             tx_index: 1,
@@ -822,6 +827,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x43; 32],
             block_hash: &[0xC3; 32],
             tx_index: 1,
@@ -900,6 +906,7 @@ mod tests {
             None,
         )];
         let open = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[old_funding_owner; 32],
             block_hash: &[0xC6; 32],
             tx_index: 1,
@@ -952,6 +959,7 @@ mod tests {
 
         let splice_tx_hash = [0x47; 32];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &splice_tx_hash,
             block_hash: &[0xC7; 32],
             tx_index: 1,
@@ -1007,6 +1015,7 @@ mod tests {
             None,
         )];
         let spend = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x48; 32],
             block_hash: &[0xC8; 32],
             tx_index: 1,
@@ -1071,6 +1080,7 @@ mod tests {
         )];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x44; 32],
             block_hash: &[0xC4; 32],
             tx_index: 1,
@@ -1135,6 +1145,7 @@ mod tests {
 
         let tx_hash = [0x50; 32];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xD0; 32],
             tx_index: 1,
@@ -1287,6 +1298,7 @@ mod tests {
         ];
 
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &[0x45; 32],
             block_hash: &[0xC5; 32],
             tx_index: 1,
@@ -1537,6 +1549,7 @@ mod tests {
 
         let tx_hash = parse_hex_to_bytes(OPEN_TX_HASH);
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF1; 32],
             tx_index: 1,
@@ -1664,6 +1677,7 @@ mod tests {
             "0x4867bd9201a29591c2359cedd6cee74bee7448eb3b23b942aabf3b19b7ea7c32",
         );
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF2; 32],
             tx_index: 1,
@@ -1730,6 +1744,7 @@ mod tests {
 
         let tx_hash = [0x77; 32];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF3; 32],
             tx_index: 1,
@@ -1793,6 +1808,7 @@ mod tests {
             "0x2bce4f4cdd42a23386325ae204bbebfb94dba267dedbe80569e1553c2fedcc7f",
         );
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF4; 32],
             tx_index: 14,
@@ -1873,6 +1889,7 @@ mod tests {
 
         let tx_hash = [0x66; 32];
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF5; 32],
             tx_index: 1,
@@ -1935,6 +1952,7 @@ mod tests {
             "0xd1c4d6458fc57488752fd493c53c6111ec015030b43acc546f491bb780a14b7a",
         );
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF6; 32],
             tx_index: 2,
@@ -2011,6 +2029,7 @@ mod tests {
             "0x648c489a392b17e8345644f1612b8f112c6a1d680eff92034988b42946abceac",
         );
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xF7; 32],
             tx_index: 5,
@@ -2130,6 +2149,7 @@ mod tests {
         outputs: &[OwnedOutput],
     ) -> Vec<(String, serde_json::Value)> {
         let tx = TxView {
+            unread_item_type_scripts: Vec::new(),
             tx_hash: &tx_hash,
             block_hash: &[0xD1; 32],
             tx_index: 1,

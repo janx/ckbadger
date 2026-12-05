@@ -158,6 +158,7 @@ mod tests {
     impl Tx {
         fn view(&self) -> TxView<'_> {
             TxView {
+                unread_item_type_scripts: Vec::new(),
                 tx_hash: &self.hash,
                 block_hash: &[0xBB; 32],
                 tx_index: 1,

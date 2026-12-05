@@ -1441,6 +1441,7 @@ mod tests {
         let cluster_id = vec![0x11; 32];
         let spore_id = [0x22u8; 32];
         let spore_entry = ckbadger_store::types::ObjectEntry {
+            unread: None,
             standard: ckbadger_store::types::ObjectStandard::Spore,
             collection_id: Some(cluster_id.clone()),
             token_id: None,
@@ -1512,6 +1513,7 @@ mod tests {
 
     fn seed_decode_pending_spore(store: &CkbadgerStore, spore_id: &[u8; 32], cluster_id: &[u8]) {
         let spore_entry = ckbadger_store::types::ObjectEntry {
+            unread: None,
             standard: ckbadger_store::types::ObjectStandard::Spore,
             collection_id: Some(cluster_id.to_vec()),
             token_id: None,
@@ -1715,6 +1717,7 @@ mod tests {
             .put_spore_direct(
                 &id,
                 &ckbadger_store::types::ObjectEntry {
+                    unread: None,
                     standard: ckbadger_store::types::ObjectStandard::SporeCluster,
                     collection_id: None,
                     token_id: None,
@@ -1825,6 +1828,7 @@ mod tests {
             .put_spore_direct(
                 &cluster_at_id,
                 &ckbadger_store::types::ObjectEntry {
+                    unread: None,
                     standard: ckbadger_store::types::ObjectStandard::SporeCluster,
                     collection_id: None,
                     token_id: None,
@@ -2128,6 +2132,7 @@ mod tests {
         // content_type's version.
         let cluster_id = vec![0x11u8; 32];
         let cluster = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -2183,6 +2188,7 @@ mod tests {
         // A dob/0 spore whose collection points at a non-existent cluster.
         let spore_id = [0x22u8; 32];
         let spore = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(vec![0x99u8; 32]),
             token_id: None,
@@ -2278,6 +2284,7 @@ mod tests {
         // extract_dna_from_spore (where the transient fault occurs).
         let cluster_id = vec![0x11u8; 32];
         let cluster = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -2300,6 +2307,7 @@ mod tests {
         // write NO outcome and leave the spore listed for retry.
         let spore_id = [0x44u8; 32];
         let spore = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(cluster_id.clone()),
             token_id: None,
@@ -2360,6 +2368,7 @@ mod tests {
         use ckbadger_store::types::{ObjectEntry, ObjectStandard};
 
         let spore = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(vec![0x99; 32]),
             token_id: None,

@@ -125,6 +125,14 @@ impl BulkReducer for ObjectOwner {
     }
 
     fn apply_tx(&mut self, tx: &ResolvedTxFacts<'_>, ctx: &ReducerContext<'_>) -> Result<()> {
+        // The items the transaction froze (store layout 15): their rows get
+        // the unread mark; their inputs carry no facts, so nothing below
+        // consumes them.
+        if let Some(unread) = tx.unread.as_deref() {
+            for frozen in &unread.frozen {
+                self.freeze(frozen).with_context(|| consuming_tx(tx))?;
+            }
+        }
         let date_yyyymmdd = keys::timestamp_ms_to_date(tx.chain_time_ms);
         let mnft_tokens_consumed_in_tx = tx
             .resolved_inputs
@@ -801,6 +809,118 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// Mark the row of the item a transaction froze
+    /// (`facts::freeze_inputs`, the freeze rule): its unread mark, and its
+    /// collection aggregate's count of unread items where one exists for
+    /// it. Nothing else about the item changes (store layout 15). An item
+    /// whose row is missing is the run contradicting itself: its facts were
+    /// live.
+    fn freeze(&mut self, frozen: &crate::sync::bulk_build::facts::FrozenInput) -> Result<()> {
+        let mark = Some(frozen.mark);
+        let missing = |what: &str, id: &[u8]| {
+            anyhow!(
+                "frozen {what} 0x{} has no row: block={} tx_index={}",
+                hex::encode(id),
+                frozen.mark.block_number,
+                frozen.mark.tx_index
+            )
+        };
+        let count = |unread_count: &mut i64, id: &[u8]| -> Result<()> {
+            *unread_count = checked_next_i64(*unread_count, 1, "unread_count freeze", id, 0)?;
+            Ok(())
+        };
+        match &frozen.facts {
+            CellProtocolFacts::Spore(spore) => {
+                let entry = self
+                    .spore_entries
+                    .get_mut(spore.spore_id.as_slice())
+                    .ok_or_else(|| missing("Spore", &spore.spore_id))?;
+                entry.unread = mark;
+                if let Some(agg) = entry
+                    .collection_id
+                    .as_ref()
+                    .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
+                {
+                    count(&mut agg.unread_count, &spore.spore_id)?;
+                }
+            }
+            CellProtocolFacts::Cluster(cluster) => {
+                self.spore_entries
+                    .get_mut(cluster.cluster_id.as_slice())
+                    .ok_or_else(|| missing("Cluster", &cluster.cluster_id))?
+                    .unread = mark;
+            }
+            CellProtocolFacts::MnftIssuer(issuer) => {
+                self.mnft_entries
+                    .get_mut(issuer.issuer_id.as_slice())
+                    .ok_or_else(|| missing("m-NFT issuer", &issuer.issuer_id))?
+                    .unread = mark;
+            }
+            CellProtocolFacts::MnftClass(class) => {
+                self.mnft_entries
+                    .get_mut(class.class_id.as_slice())
+                    .ok_or_else(|| missing("m-NFT class", &class.class_id))?
+                    .unread = mark;
+            }
+            CellProtocolFacts::MnftToken(token) => {
+                self.mnft_entries
+                    .get_mut(token.token_id.as_slice())
+                    .ok_or_else(|| missing("m-NFT token", &token.token_id))?
+                    .unread = mark;
+                if let Some(agg) = self.object_collection_aggs.get_mut(&token.class_id) {
+                    count(&mut agg.unread_count, &token.token_id)?;
+                }
+            }
+            CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root() => {
+                self.dotcell_rings
+                    .get_mut(dotcell.namespace_args.as_slice())
+                    .ok_or_else(|| {
+                        missing(".cell ring root of namespace", &dotcell.namespace_args)
+                    })?
+                    .unread = mark;
+            }
+            facts @ (CellProtocolFacts::DidCkb(_)
+            | CellProtocolFacts::BitCell(_)
+            | CellProtocolFacts::Dotbit(_)
+            | CellProtocolFacts::DotCell(_)) => {
+                let (standard, id) = match facts {
+                    CellProtocolFacts::DidCkb(did) => {
+                        (IdentityStandard::DidCkb, did.did_id.as_slice())
+                    }
+                    CellProtocolFacts::BitCell(bit) => {
+                        (IdentityStandard::BitCell, bit.identity_id.as_slice())
+                    }
+                    CellProtocolFacts::Dotbit(account) => {
+                        (IdentityStandard::DotBit, account.account_id.as_slice())
+                    }
+                    CellProtocolFacts::DotCell(dotcell) => {
+                        (IdentityStandard::DotCell, dotcell.name.id.as_slice())
+                    }
+                    _ => unreachable!("the arm's facts are an identity's"),
+                };
+                self.identities
+                    .get_mut(keys::encode_identity_data_key(standard, id).as_slice())
+                    .ok_or_else(|| missing(standard.as_str(), id))?
+                    .unread = mark;
+                let agg = match standard {
+                    IdentityStandard::DidCkb => self.did_agg.as_mut(),
+                    IdentityStandard::BitCell => self.bit_cell_agg.as_mut(),
+                    IdentityStandard::DotBit => self.dotbit_agg.as_mut(),
+                    IdentityStandard::DotCell => self.dotcell_agg.as_mut(),
+                };
+                if let Some(agg) = agg {
+                    count(&mut agg.unread_count, id)?;
+                }
+            }
+            CellProtocolFacts::XudtExtensions(_) => bail!(
+                "xUDT extension facts are no item and are never frozen: block={} tx_index={}",
+                frozen.mark.block_number,
+                frozen.mark.tx_index
+            ),
+        }
+        Ok(())
+    }
+
     fn apply_input(&mut self, input: &ResolvedInputFacts) -> Result<()> {
         let Some(protocol) = input.protocol_facts.as_ref() else {
             return Ok(());
@@ -1021,6 +1141,7 @@ impl ObjectOwner {
         self.spore_entries.insert(
             cluster_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -1101,6 +1222,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: None,
@@ -1200,6 +1322,7 @@ impl ObjectOwner {
             self.dotcell_rings.insert(
                 namespace,
                 DotCellRingRoot {
+                    unread: None,
                     root_tx_hash: cell.outpoint.tx_hash.to_vec(),
                     root_output_index: output_index,
                     first_id: name.next_id,
@@ -1239,6 +1362,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotCell,
                 owner_lock_hash: None,
                 name: Some(format!("{}.cell", name.label)),
@@ -1454,6 +1578,7 @@ impl ObjectOwner {
         self.spore_entries.insert(
             spore_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(cluster_id.clone()),
                 token_id: None,
@@ -1659,6 +1784,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             issuer_id,
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftIssuer,
                 collection_id: None,
                 token_id: None,
@@ -1722,6 +1848,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             class_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftClass,
                 collection_id: Some(class.issuer_id.to_vec()),
                 token_id: None,
@@ -1840,6 +1967,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             token_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(class_id.clone()),
                 token_id: Some(token_id.clone()),
@@ -2041,6 +2169,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: witnessed.name,
@@ -2172,6 +2301,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::BitCell,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: Some(bit_cell.account.clone()),

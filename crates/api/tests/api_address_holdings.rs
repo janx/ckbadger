@@ -248,6 +248,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
     batch.put_dao_deposit(&previous_deposit, &withdrawing);
     batch.put_dao_by_withdraw_tx(&hash, 3, &previous_deposit);
     let object = |standard, collection_id, extra| ObjectEntry {
+        unread: None,
         standard,
         collection_id,
         token_id: None,
@@ -342,6 +343,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
         batch.put_identity(
             &id,
             &IdentityEntry {
+                unread: None,
                 standard,
                 owner_lock_hash: Some(owner.clone()),
                 name,
@@ -356,6 +358,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
     batch.put_identity(
         &[0x70; 20],
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(owner.clone()),
             name: None,
@@ -834,6 +837,7 @@ async fn address_named_dotcell_rights_do_not_add_physical_identity_cells_or_capa
     b.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("named.cell".into()),
@@ -1197,6 +1201,7 @@ async fn address_dotcell_ring_root_is_script_infrastructure_not_an_identity() {
     b.put_dotcell_ring(
         &[0x33; 20],
         &ckbadger_store::types::DotCellRingRoot {
+            unread: None,
             root_tx_hash: vec![0xf4; 32],
             root_output_index: 0,
             first_id: [0; 20],

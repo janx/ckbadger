@@ -224,6 +224,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
             .put_spore_direct(
                 &[0x51; 32],
                 &ObjectEntry {
+                    unread: None,
                     standard: ObjectStandard::Spore,
                     collection_id: Some(vec![0x41; 32]),
                     token_id: None,
@@ -249,6 +250,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
         .put_spore_direct(
             &[0x41; 32],
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -287,6 +289,7 @@ async fn display_fixture(missing_object: bool, malformed_file: bool) -> (axum::R
     identities.put_identity(
         &[0x71; 20],
         &ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: ckbadger_store::types::IdentityStandard::DidCkb,
             owner_lock_hash: None,
             name: None,
@@ -691,6 +694,7 @@ async fn every_kind_fixture(
         );
     }
     let object = |standard, collection_id, name: Option<&str>, extra| ObjectEntry {
+        unread: None,
         standard,
         collection_id,
         token_id: None,
@@ -775,6 +779,7 @@ async fn every_kind_fixture(
         batch.put_identity(
             &id,
             &IdentityEntry {
+                unread: None,
                 standard,
                 owner_lock_hash: None,
                 name: name.map(Into::into),

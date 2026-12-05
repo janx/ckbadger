@@ -434,6 +434,77 @@ impl std::fmt::Display for UnreadableReason {
     }
 }
 
+/// The standard of an item, beside its id: two standards' items of one id
+/// are two items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ItemStandard {
+    Spore,
+    Cluster,
+    MnftIssuer,
+    MnftClass,
+    MnftToken,
+    DidCkb,
+    BitCell,
+    DotbitAccount,
+    DotCellName,
+}
+
+/// One item: its standard and its id.
+pub type ItemKey<'a> = (ItemStandard, &'a [u8]);
+
+impl CellProtocolFacts {
+    /// The item these facts read the cell as; `None` for xUDT extension
+    /// facts, which are no item.
+    pub fn item_key(&self) -> Option<ItemKey<'_>> {
+        let standard = match self {
+            Self::Spore(_) => ItemStandard::Spore,
+            Self::DidCkb(_) => ItemStandard::DidCkb,
+            Self::Cluster(_) => ItemStandard::Cluster,
+            Self::MnftIssuer(_) => ItemStandard::MnftIssuer,
+            Self::MnftClass(_) => ItemStandard::MnftClass,
+            Self::MnftToken(_) => ItemStandard::MnftToken,
+            Self::Dotbit(_) => ItemStandard::DotbitAccount,
+            Self::BitCell(_) => ItemStandard::BitCell,
+            Self::DotCell(_) => ItemStandard::DotCellName,
+            Self::XudtExtensions(_) => return None,
+        };
+        Some((standard, self.item_id()?))
+    }
+}
+
+/// THE freeze rule (store layout 15, lane "protocol drift", T): whether a
+/// transaction that consumes the cell of the indexed item `consumed` (under
+/// the type script `consumed_type_script`) leaves that item FROZEN rather
+/// than consumed.
+///
+/// `unread_type_scripts` are the type scripts of the transaction's outputs
+/// that are under an item protocol's type script and that the read refused
+/// (protocol infrastructure excluded); `readable_outputs` are the items its
+/// readable outputs are. The item is frozen when its type script is among
+/// the first and no readable output is the same item: the chain did not say
+/// the item is gone, and the index cannot read what the transaction made of
+/// it. For a protocol whose id is in the type args (Spore, Cluster, m-NFT, a
+/// `.bit Cell` with args) the same type script IS the same item, so the test
+/// is exact; for one whose id is in the data (`.cell`, the `.bit`
+/// AccountCell, the legacy `.bit Cell`) it says only that the transaction has
+/// an unreadable cell of the protocol, and every consumed item of it without
+/// a readable successor is frozen: an honest "unknown", never a false
+/// "gone". did:ckb never freezes: its read looks at the type args alone, so a
+/// did:ckb-typed cell it refuses is under other args than any item's.
+///
+/// Both sync paths and the `.cell` classifier decide by this one function
+/// over the same facts (the bulk sync's interned script ids, the live path's
+/// script hashes): nothing else says "frozen".
+pub fn freezes<'a, S: PartialEq>(
+    unread_type_scripts: &[S],
+    consumed_type_script: &S,
+    consumed: ItemKey<'_>,
+    mut readable_outputs: impl Iterator<Item = ItemKey<'a>>,
+) -> bool {
+    unread_type_scripts.contains(consumed_type_script)
+        && !readable_outputs.any(|output| output == consumed)
+}
+
 /// A cell under an item protocol's type script that the protocol's read
 /// cannot read: the protocol and why. The cell is an ordinary cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1061,6 +1132,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The freeze rule: the consumed item's type script among the
+    /// unreadable outputs' and no readable output of the same item.
+    #[test]
+    fn an_item_freezes_exactly_when_its_type_script_is_unread_and_no_readable_cell_is_it() {
+        let id = [7u8; 32];
+        let other = [8u8; 32];
+        let item = (ItemStandard::Spore, id.as_slice());
+        let none = std::iter::empty::<ItemKey<'_>>;
+        assert!(freezes(&[1u8, 2], &2, item, none()));
+        assert!(!freezes(&[1u8], &2, item, none()), "another script");
+        assert!(!freezes::<u8>(&[], &2, item, none()), "nothing unread");
+        assert!(
+            !freezes(&[2u8], &2, item, [item].into_iter()),
+            "a readable successor of the same item"
+        );
+        assert!(
+            freezes(
+                &[2u8],
+                &2,
+                item,
+                [
+                    (ItemStandard::Spore, other.as_slice()),
+                    (ItemStandard::Cluster, id.as_slice())
+                ]
+                .into_iter()
+            ),
+            "another item, or another standard's item of the same id"
+        );
     }
 
     #[test]

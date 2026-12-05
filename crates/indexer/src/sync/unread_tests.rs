@@ -338,12 +338,42 @@ fn assert_the_name_is_not_recorded_as_gone(path: &str, store: &CkbadgerStore) {
         1,
         "{path}: the owner's count of names"
     );
+    // The row carries the unread mark: the transaction (block 3, position
+    // 1) and the frozen cell's capacity and occupied capacity (8 + a 33-byte
+    // lock + a 53-byte type script + 111 bytes of data).
+    assert_eq!(
+        row.unread,
+        Some(ckbadger_store::UnreadMark {
+            block_number: 3,
+            tx_index: 1,
+            capacity: 0x59682f000,
+            occupied_capacity: 205 * CKB,
+        }),
+        "{path}: the unread mark"
+    );
+    // The new cell is an ordinary cell whose marker names the protocol and
+    // the reason: a `.cell` name of layout 4.
+    assert_eq!(
+        store.get_unreadable_protocol_outpoint(&tx_hash, 0).unwrap(),
+        Some(ckbadger_store::UnreadableProtocolMarker {
+            protocol: ckbadger_store::unread::protocol_code::DOTCELL_NAME,
+            reason: ckbadger_store::unread::reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
+            detail: 4,
+        }),
+        "{path}: the marker"
+    );
+    assert_eq!(
+        dotcell_actions,
+        vec![crate::db::writer::dotcell_detector::DOTCELL_UNREAD_ACTION],
+        "{path}: the transaction's one .cell action says the name passed out of the read"
+    );
     // The collection: both names still live, and its feed holds no recycle.
     let agg = store
         .get_identity_collection_aggregate(&DOTCELL_SENTINEL_COLLECTION)
         .unwrap()
         .expect("the .cell collection aggregate");
     assert_eq!(agg.live_count, 1, "{path}: the collection's live names");
+    assert_eq!(agg.unread_count, 1, "{path}: the collection's unread names");
     for (_, _, entry) in store
         .list_identity_collection_activities(&DOTCELL_SENTINEL_COLLECTION, 10, None, None)
         .unwrap()

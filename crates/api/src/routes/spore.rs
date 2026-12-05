@@ -2097,6 +2097,7 @@ mod tests {
         owner_lock_hash: Option<Vec<u8>>,
     ) -> ckbadger_store::ObjectEntry {
         ckbadger_store::ObjectEntry {
+            unread: None,
             standard: ckbadger_store::ObjectStandard::Spore,
             collection_id: None,
             token_id: None,
@@ -2263,6 +2264,7 @@ mod tests {
         spore_map.insert(
             first_cluster.clone(),
             ckbadger_store::ObjectEntry {
+                unread: None,
                 standard: ckbadger_store::ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -2278,6 +2280,7 @@ mod tests {
         spore_map.insert(
             second_cluster.clone(),
             ckbadger_store::ObjectEntry {
+                unread: None,
                 standard: ckbadger_store::ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -2379,6 +2382,7 @@ mod tests {
             spore_map.insert(
                 id.clone(),
                 ckbadger_store::ObjectEntry {
+                    unread: None,
                     standard: ckbadger_store::ObjectStandard::SporeCluster,
                     collection_id: None,
                     token_id: None,
