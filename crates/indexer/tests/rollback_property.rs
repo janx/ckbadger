@@ -16898,3 +16898,107 @@ async fn a_spore_and_a_cluster_of_one_id_stop_every_sync_path_alike() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// `.cell`: an expiry that goes down (store layout 15, lane "protocol drift",
+// S, family 4)
+// ---------------------------------------------------------------------------
+
+/// The `.cell` name `unread` (owner 0x61) registered at block 1 with the
+/// expiry [`dotcell_name_under`] writes, and edited at block 2 into the same
+/// name, owner and records with the expiry `to`.
+fn dotcell_expiry_change_chain(to: u64) -> Vec<BlockResponseWithCycles> {
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..4).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let records = || vec![witness_with_records(&[0, 0]), "0x".to_string()];
+    let (cell, data_hex) =
+        dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 1_000, "unread", [0x61; 20]);
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            vec![(cell.clone(), data_hex.clone()), plain(FUND - 1_001, 0x20)],
+            records(),
+        )],
+    );
+    let mut bytes = hex::decode(data_hex.trim_start_matches("0x")).unwrap();
+    bytes[53..58].copy_from_slice(&to.to_le_bytes()[..5]);
+    chain.push(
+        t(2),
+        vec![tx(
+            0x7201,
+            vec![input(tx_hash(0x7101), 0), funding(1)],
+            vec![(cell, data(&bytes)), plain(FUND - 1, 0x21)],
+            records(),
+        )],
+    );
+    chain.blocks
+}
+
+/// A `.cell` name whose expiry goes down while its owner stays is no stop
+/// (the Cells account type is referenced by a Type ID whose binary is
+/// replaced; its builds' rule that an expiry only grows is no invariant of
+/// ours): both sync paths record one `dotcell:expiry_decrease` that says
+/// the expiry changed, from what to what, and nothing else (no party gains or
+/// loses the name, the collection row an Update), and write one store on the
+/// three ways; a rollback of the block is byte-equal. Red on 35757668: every
+/// path stopped at "dotcell expiry decreased".
+#[tokio::test]
+async fn a_dotcell_expiry_that_goes_down_is_recorded_as_what_changed_on_both_sync_paths() {
+    use ckbadger_store::types::AssetAction;
+    let chain = dotcell_expiry_change_chain(4_000_000_000);
+    let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 2)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [("bulk", &bulk.domain), ("live", &per_block.domain)] {
+        let hash = tx_hash(0x7201);
+        let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+        let row = store
+            .get_tx_actions(block, tx_index, &hash)
+            .unwrap()
+            .expect("the activity row");
+        let actions: Vec<(String, String)> = row
+            .protocol_actions
+            .iter()
+            .map(|action| (action.protocol.clone(), action.action.clone()))
+            .collect();
+        assert_eq!(
+            actions,
+            vec![("dotcell".to_string(), "expiry_decrease".to_string())],
+            "{path}"
+        );
+        let metadata = row.protocol_actions[0].metadata_value().unwrap();
+        assert_eq!(metadata["changes"], serde_json::json!(["expiry"]), "{path}");
+        assert_eq!(
+            metadata["expiryFrom"],
+            serde_json::json!(4_102_444_800u64),
+            "{path}"
+        );
+        assert_eq!(
+            metadata["expiryTo"],
+            serde_json::json!(4_000_000_000u64),
+            "{path}"
+        );
+        assert!(
+            row.participants
+                .iter()
+                .all(|participant| participant.item_deltas.is_empty()),
+            "{path}: nobody gains or loses the name: {:?}",
+            row.participants
+        );
+        // The registration's row (a Mint) and the edit's (an Update).
+        let actions = collection_actions(store);
+        assert!(
+            actions.len() == 2
+                && actions.contains(&AssetAction::Mint)
+                && actions.contains(&AssetAction::Update),
+            "{path}: {actions:?}"
+        );
+    }
+    assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
+    let tip = chain.len() - 1;
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[1]).await;
+    assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1]).await;
+}
