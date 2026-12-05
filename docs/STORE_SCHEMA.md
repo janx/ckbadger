@@ -661,7 +661,9 @@ frozen state as its CONSUMED SIDE is one rule, `protocol_cell::reads_back_with_c
 does when it consumes a cell the read refused under the item's type script (the unreadable-protocol
 marker's cell) and no readable cell of the same item (that cell's consume is then its consumed side;
 the shape needs two live cells of one item, one frozen and one read, which only the protocol's
-contract forbids, and on it both paths stop today at the late consume's "already consumed"). Both
+contract forbids; the late consume of a row that readable cell's consume left not live consumes
+nothing again, as for any second consume of the m-NFT class, token and issuer, `.bit Cell` and
+`.bit` AccountCell, while Spore, Cluster and `.cell` stop there, "already consumed"). Both
 paths ask it over the facts their consume pass read, never over the item's row after the
 transaction's consumes. Then the frozen state is a consumed item of the transaction wherever a
 consume shows: the frozen holder (the lock hash of the item's last readable cell; a `.cell` name's
@@ -799,15 +801,20 @@ account lock and the price type unchanged. The metadata lists every one of these
 (`validated`); the sale lock's `f1160f64…` (`validated`), `57cdfaa4…` and `00744b0f…`
 (`not_validated`: from 31e5a89 the sale lock sells only by `type`, and account-cell-type counts
 an offer under the type pair alone). Each `.cell` stop rests on a guarantee read in the source of
-the three commits alike (`contracts/account-cell-type/src/main.rs`, lines at ac4780e / 31e5a89 / 6d29dab2):
+the three commits alike (`contracts/account-cell-type/src/main.rs`, lines at ac4780e / 31e5a89 / 6d29dab2;
+the account type is referenced by a Type ID whose binary has been replaced since, on testnet three
+times in 28 hours in November 2026, so what those builds guarantee is no invariant of the next, and
+these stops stand only as lane S's STOP of the protocol-drift round, 2026-12-06):
 "created twice", "consumed twice" and "identity already consumed" (one live cell a name id) on
 the ring's uniqueness: a new id only strictly inside its predecessor's range (`between`, 271 /
 272 / 272), removed only as covered (`covers`, 873 / 892 / 899), and the ring begun once, by
 consuming the namespace's one genesis token (`validate_genesis`, 207-209 / 208-210 / 208-210;
 `require_genesis_token`, 1064 / 1145 / 1152), which rests on that token being a Type ID cell (the
 node: input 0 of the genesis `0x219d1540…`, block 20,515,882, is under the Type ID script, so it
-exists once); "expiry decreased" (a name's expiry never goes down) on renew requiring it to grow
-(786 / 805 / 812) and every other one-in-one-out action keeping it; the one relink a transaction on the counts of the
+exists once). An expiry that goes down (those builds' renew requires it to grow, 786 / 805 / 812,
+and every other one-in-one-out action keeps it) stops nothing since lane S: it is the action
+`dotcell:expiry_decrease` with the two expiries, collection action Update, no party gaining or
+losing the name. The one relink a transaction rests on the counts of the
 cells under its own script hash (`collect` by `load_script_hash`, 72-74 / 73-75 / 73-75): a
 registration one in and two out (239 / 240 / 240), a recycle two in and one out (835 / 854 / 861),
 every other action one in and one out (`one_in_one_out`, 675-775 / 694-794 / 701-801). Under the
