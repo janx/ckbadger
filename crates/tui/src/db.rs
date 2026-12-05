@@ -1001,6 +1001,124 @@ pub struct PeersData {
     pub error: Option<String>,
 }
 
+/// `/protocol-reads` as the TUI and `ckbadger status` read it (lane "protocol
+/// drift", U, plan W-5): the parts their lines say.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReadsSummary {
+    pub protocols: Vec<ProtocolReadSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReadSummary {
+    pub family_id: String,
+    pub references: Vec<ProtocolReferenceSummary>,
+    pub unreadable_cells: UnreadableCellsSummary,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReferenceSummary {
+    pub code_hash: String,
+    pub hash_type: String,
+    pub binary: Option<ProtocolBinarySummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolBinarySummary {
+    pub version_hash: String,
+    pub registered: bool,
+    pub code_cell: Option<ProtocolCodeCellSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolCodeCellSummary {
+    pub block_number: i64,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableCellsSummary {
+    pub total: u64,
+    pub live: u64,
+    pub first: Option<UnreadableCellAtSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableCellAtSummary {
+    pub block_number: i64,
+    /// The protocol's name (`.cell name`, `Spore`, …).
+    pub protocol: String,
+}
+
+/// THE lines the TUI and `ckbadger status` say of the protocols this
+/// explorer reads as items: one naming, by protocol, how many cells the read
+/// refused (how many live) and the block of the first; one naming each item
+/// protocol's Type ID that runs a binary the registry does not list. None
+/// when there is neither.
+pub fn protocol_read_lines(answer: &ProtocolReadsSummary) -> Vec<String> {
+    let mut lines = Vec::new();
+    let unreadable: Vec<String> = answer
+        .protocols
+        .iter()
+        .filter_map(|protocol| {
+            let cells = &protocol.unreadable_cells;
+            let first = cells.first.as_ref()?;
+            Some(format!(
+                "{} {} ({} live), the first at block {}",
+                first.protocol, cells.total, cells.live, first.block_number
+            ))
+        })
+        .collect();
+    if !unreadable.is_empty() {
+        lines.push(format!(
+            "Unreadable protocol cells: {}",
+            unreadable.join("; ")
+        ));
+    }
+    let unregistered: Vec<String> = answer
+        .protocols
+        .iter()
+        .flat_map(|protocol| {
+            protocol
+                .references
+                .iter()
+                .filter(|reference| reference.hash_type == "type")
+                .filter_map(move |reference| {
+                    let binary = reference
+                        .binary
+                        .as_ref()
+                        .filter(|binary| !binary.registered)?;
+                    Some(format!(
+                        "{} Type ID {} runs {}{}",
+                        protocol.family_id,
+                        reference.code_hash,
+                        binary.version_hash,
+                        binary
+                            .code_cell
+                            .as_ref()
+                            .map(|cell| format!(
+                                " (code cell created at block {})",
+                                cell.block_number
+                            ))
+                            .unwrap_or_default()
+                    ))
+                })
+        })
+        .collect();
+    if !unregistered.is_empty() {
+        lines.push(format!(
+            "Binaries the registry does not list: {}",
+            unregistered.join("; ")
+        ));
+    }
+    lines
+}
+
 /// Recent window (seconds) bounding the hourly `/network/history` trend fetches so the API
 /// payload stays flat over time. 48h is generous versus the handful of visible trend bars.
 const PEERS_TREND_WINDOW_SECS: u64 = 48 * 3600;
@@ -1062,6 +1180,18 @@ impl TuiDb {
             out.reachable_history = h.points;
         }
         out
+    }
+
+    /// [`protocol_read_lines`] of the network's `/protocol-reads`; a failed
+    /// read is its one line.
+    pub async fn get_protocol_read_lines(&self) -> Vec<String> {
+        match self
+            .fetch_json::<ProtocolReadsSummary>("/protocol-reads")
+            .await
+        {
+            Ok(answer) => protocol_read_lines(&answer),
+            Err(error) => vec![format!("Protocol reads: {error}")],
+        }
     }
 
     /// GET `self.api_url + path` and decode JSON, mapping every failure to a String

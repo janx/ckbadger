@@ -1153,10 +1153,12 @@ async fn print_single_network_sync_status(workdir: &Path) -> Result<()> {
     let store_paths = resolve_store_paths(workdir, &config.store);
 
     let secondary_path = secondary_store_path(&store_paths.domain_data, SecondaryStoreOwner::Cli);
+    let network = ckbadger_indexer::parser::registry::Network::from_name(&config.ckb.network)?;
     for line in sync_status_lines(
         &store_paths.domain_data,
         &secondary_path,
         store_runtime_config(&config.store, workdir)?,
+        network,
     ) {
         println!("{line}");
     }
@@ -1170,13 +1172,14 @@ fn sync_status_lines(
     domain_data_path: &Path,
     secondary_path: &Path,
     runtime_config: ckbadger_store::StoreRuntimeConfig,
+    network: ckbadger_indexer::parser::registry::Network,
 ) -> Vec<String> {
     match CkbadgerStore::open_domain_secondary_with_runtime(
         domain_data_path,
         secondary_path,
         runtime_config,
     ) {
-        Ok(store) => sync_status_report(&store, domain_data_path),
+        Ok(store) => sync_status_report(&store, domain_data_path, network),
         Err(e) => vec![format!(
             "Could not open store: {} (has the indexer run yet?)",
             e
@@ -1188,8 +1191,14 @@ fn sync_status_lines(
 /// `domain_data_path`. The store's layout is read first (resync fix round
 /// N7): a store of another layout is shown as the refusal, both layouts
 /// named, with the way out, never as its tip; a fresh store (no row, no
-/// stamp yet) is a fresh start and its status is shown.
-fn sync_status_report(store: &CkbadgerStore, domain_data_path: &Path) -> Vec<String> {
+/// stamp yet) is a fresh start and its status is shown. Then what the store
+/// holds of the protocols this explorer reads as items, when there is
+/// something to say ([`protocol_read_lines`]).
+fn sync_status_report(
+    store: &CkbadgerStore,
+    domain_data_path: &Path,
+    network: ckbadger_indexer::parser::registry::Network,
+) -> Vec<String> {
     match store.check_store_layout() {
         Err(e) => return vec![format!("Could not read the store layout: {e:#}")],
         Ok(Err(mismatch)) => {
@@ -1218,9 +1227,36 @@ fn sync_status_report(store: &CkbadgerStore, domain_data_path: &Path) -> Vec<Str
             if status.deep_fork_detected {
                 lines.push("  WARNING: deep fork detected".to_string());
             }
+            lines.extend(protocol_read_lines(store, network));
             lines
         }
         Err(e) => vec![format!("Could not read sync status: {}", e)],
+    }
+}
+
+/// What `ckbadger status` says of the protocols this explorer reads as items
+/// (lane "protocol drift", U, plan W-5): the API's one answer
+/// (`/protocol-reads`, `routes::protocol_reads::protocol_reads`) over the
+/// store it opened, in the lines the TUI says too
+/// (`ckbadger_tui::db::protocol_read_lines`). Nothing when there is nothing
+/// to say.
+fn protocol_read_lines(
+    store: &CkbadgerStore,
+    network: ckbadger_indexer::parser::registry::Network,
+) -> Vec<String> {
+    let summary = ckbadger_api::routes::protocol_reads::protocol_reads(store, network)
+        .and_then(|answer| Ok(serde_json::to_value(answer)?))
+        .and_then(|answer| {
+            Ok(serde_json::from_value::<
+                ckbadger_tui::db::ProtocolReadsSummary,
+            >(answer)?)
+        });
+    match summary {
+        Ok(summary) => ckbadger_tui::db::protocol_read_lines(&summary)
+            .into_iter()
+            .map(|line| format!("  {line}"))
+            .collect(),
+        Err(e) => vec![format!("  Could not read the protocol reads: {e:#}")],
     }
 }
 
@@ -2367,6 +2403,7 @@ mod tests {
                 &domain,
                 &dir.path().join("cli-secondary"),
                 ckbadger_store::StoreRuntimeConfig::default(),
+                ckbadger_indexer::parser::registry::Network::Mainnet,
             );
             assert_eq!(
                 lines[0],
@@ -2419,6 +2456,7 @@ mod tests {
             &domain,
             &dir.path().join("cli-secondary"),
             ckbadger_store::StoreRuntimeConfig::default(),
+            ckbadger_indexer::parser::registry::Network::Mainnet,
         );
         assert_eq!(lines, vec![format!("Sync status: {being_created}")]);
         assert_eq!(super::verify_failed_start(&domain), Some(being_created));
@@ -2491,7 +2529,11 @@ mod tests {
         store.set_network_identity("mainnet").unwrap();
         store.set_store_layout(7).unwrap();
         assert_eq!(
-            super::sync_status_report(&store, path),
+            super::sync_status_report(
+                &store,
+                path,
+                ckbadger_indexer::parser::registry::Network::Mainnet
+            ),
             vec![
                 format!("Sync status: refused (domain store {})", path.display()),
                 format!(
@@ -2507,14 +2549,87 @@ mod tests {
         let fresh = tempfile::tempdir().unwrap();
         let fresh_store = ckbadger_store::CkbadgerStore::open_domain(fresh.path()).unwrap();
         assert_eq!(
-            super::sync_status_report(&fresh_store, fresh.path())[0],
+            super::sync_status_report(
+                &fresh_store,
+                fresh.path(),
+                ckbadger_indexer::parser::registry::Network::Mainnet
+            )[0],
             "Sync status:"
         );
 
         store
             .set_store_layout(ckbadger_store::STORE_LAYOUT)
             .unwrap();
-        assert_eq!(super::sync_status_report(&store, path)[0], "Sync status:");
+        assert_eq!(
+            super::sync_status_report(
+                &store,
+                path,
+                ckbadger_indexer::parser::registry::Network::Mainnet
+            )[0],
+            "Sync status:"
+        );
+    }
+
+    /// Lane "protocol drift", U, step 6: `ckbadger status` names, by protocol,
+    /// the cells the read refused (how many, how many live, the block of the
+    /// first), from the API's one answer over the store it opened, and says
+    /// nothing of it when there are none.
+    #[test]
+    fn status_names_the_cells_the_read_refused_and_nothing_when_there_are_none() {
+        use ckbadger_store::unread::{protocol_code, reason_code};
+        let dir = tempfile::tempdir().unwrap();
+        let store = ckbadger_store::CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("testnet").unwrap();
+        store
+            .set_store_layout(ckbadger_store::STORE_LAYOUT)
+            .unwrap();
+        let network = ckbadger_indexer::parser::registry::Network::Testnet;
+        let quiet = super::sync_status_report(&store, dir.path(), network);
+        assert!(
+            quiet
+                .iter()
+                .all(|line| !line.contains("Unreadable") && !line.contains("registry")),
+            "{quiet:?}"
+        );
+
+        let tx = [0x13u8; 32];
+        let mut batch = ckbadger_store::StoreBatch::new(&store);
+        batch.put_tx_hash_map(&tx, 23_206_788, 1);
+        batch.put_tx_index(
+            23_206_788,
+            1,
+            &ckbadger_store::TxIndexEntry {
+                tx_hash: tx,
+                is_cellbase: false,
+                timestamp: 0,
+                inputs_count: 2,
+                outputs_count: 2,
+                fee: 0,
+                tx_size: 1,
+                cycles: None,
+                semantic_tags: 0,
+            },
+        );
+        batch.put_unreadable_protocol_outpoint(
+            &tx,
+            0,
+            &ckbadger_store::UnreadableProtocolMarker::new(
+                protocol_code::DOTCELL_NAME,
+                reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
+                4,
+            )
+            .unwrap(),
+        );
+        batch.commit().unwrap();
+        let lines = super::sync_status_report(&store, dir.path(), network);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.contains("Unreadable"))
+                .collect::<Vec<_>>(),
+            vec!["  Unreadable protocol cells: .cell name 1 (1 live), the first at block 23206788"],
+            "{lines:?}"
+        );
     }
 
     use super::*;
