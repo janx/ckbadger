@@ -1259,6 +1259,11 @@ interface Cell {
       observedAtBlock: number;
       reactivation: boolean;
       thisBinary: boolean;
+      /**
+       * Whether the registry names this version (the API's one decision); `false` for a binary
+       * the chain delivered under the Type ID that the registry does not list.
+       */
+      registered: boolean;
     }>;
     upgradeCohort: Array<{
       previousTxHash: string;
@@ -3734,6 +3739,12 @@ interface ScriptVersionDetailApi {
   scriptKind: string | null;
   website: string | null;
   deprecated: boolean;
+  /**
+   * Whether the registry names this version (the API's one decision, `utils::is_registered_version`).
+   * `false` for a binary the chain delivered under the family's type id that the registry does not
+   * list: a version of the family by its Type ID lineage, observed on chain, not in the registry.
+   */
+  registered: boolean;
   canonicalReferenceHash: string | null;
   canonicalHashType: string | null;
   deployedAt: number | null;
@@ -3777,6 +3788,48 @@ export interface ScriptHistoryMarkerApi {
   codeCellOutputIndex: number;
   eventTxHash: string;
   custody: ScriptCustodyApi;
+}
+
+/**
+ * `/protocol-reads` (protocol drift round, lane W): the protocols this explorer reads as items on
+ * this network (the indexer's own set: Spore, Cluster, m-NFT issuer / class / token, did:ckb,
+ * `.bit Cell`, `.bit` AccountCell, `.cell` name), each with the pairs the registry registers for it
+ * and the binary each runs. A page asks which families are item protocols here, never a list of
+ * its own.
+ */
+export interface ProtocolReadsResponse {
+  network: string;
+  protocols: ProtocolRead[];
+}
+
+/** One protocol this explorer reads as items, by its script family. */
+export interface ProtocolRead {
+  familyId: string;
+  references: ProtocolReadReference[];
+}
+
+/** One registered reference of an item protocol and the binary it runs now. */
+export interface ProtocolReadReference {
+  codeHash: string;
+  hashType: string;
+  /**
+   * By `type`: the binary the Type ID is bound to, `null` where it runs nothing on this network
+   * (never deployed, or retired). By a data hash type: the reference itself, listed.
+   */
+  binary: ProtocolReadBinary | null;
+}
+
+export interface ProtocolReadBinary {
+  versionHash: string;
+  /**
+   * Whether the registry lists the binary (the API's one decision). `false`: the chain delivered it
+   * under the Type ID after the registry was written, and this explorer's reading of the
+   * protocol's cells was not checked against it.
+   */
+  registered: boolean;
+  familyId: string | null;
+  /** By `type`: the live code cell holding it and the block that created that cell. */
+  codeCell: { txHash: string; outputIndex: number; blockNumber: number } | null;
 }
 
 interface ScriptFamilyDetailApi {
@@ -3870,6 +3923,11 @@ interface ScriptLookupInfo {
   ownedKnowledgeSum: string;
   codeCellsLiveCount: number;
   codeCellsTotal: number;
+  /**
+   * Whether the registry names the binary the pair resolves to (`codeHash`); `null` where the pair
+   * resolves to no one binary.
+   */
+  registered?: boolean | null;
   /** `unresolved`: no binary resolves the pair; its name and usage stand. */
   resolutionState?: 'resolved' | 'ambiguous' | 'unresolved';
   ambiguity?: ScriptResolutionAmbiguity | null;
@@ -6227,6 +6285,11 @@ export const api = {
     query.set('code_hash', codeHash);
     query.set('hash_type', hashType);
     return fetchApi(`/scripts/code-cell?${query}`);
+  },
+
+  /** The protocols this explorer reads as items and the binary each registered reference runs. */
+  getProtocolReads: (): Promise<ProtocolReadsResponse> => {
+    return fetchApi('/protocol-reads');
   },
 
   getCodeCells: (codeHash: string, hashType: ScriptRefHashType): Promise<CodeCellsResponse> => {

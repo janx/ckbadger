@@ -7504,6 +7504,24 @@ async fn same_block_type_id_family(
     versions: &[[u8; 32]],
     cells: &[SameBlockCell],
 ) -> serde_json::Value {
+    let store = same_block_type_id_store(name, versions, &[], cells);
+    let app = create_router(test_config(store)).await;
+    let (status, detail) = get_json(&app, &format!("/scripts/{}", name.replace(' ', "%20"))).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    detail
+}
+
+/// The store of [`same_block_type_id_family`]: every version registered by the
+/// Type ID (as label import writes the registry) but those in `unregistered`,
+/// which hold the row the indexer's Type ID lineage writes for a binary the
+/// chain delivered under the Type ID and the registry does not list: the
+/// family, the deployment, no registered reference.
+fn same_block_type_id_store(
+    name: &str,
+    versions: &[[u8; 32]],
+    unregistered: &[[u8; 32]],
+    cells: &[SameBlockCell],
+) -> Arc<CkbadgerStore> {
     let store = test_store();
     let mut blocks: Vec<i64> = cells
         .iter()
@@ -7555,7 +7573,11 @@ async fn same_block_type_id_family(
                 version_hash: version.to_vec(),
                 family_id: Some(id.clone()),
                 name: Some(name.to_string()),
-                registered_references: vec![(reference.clone(), 1)],
+                registered_references: if unregistered.contains(version) {
+                    Vec::new()
+                } else {
+                    vec![(reference.clone(), 1)]
+                },
                 type_id_deployments: entries,
                 canonical_reference_hash: Some(reference.clone()),
                 canonical_hash_type: Some(1),
@@ -7622,10 +7644,7 @@ async fn same_block_type_id_family(
         put_canonical_script_tx(&mut batch, &tx, cell.block, cell.tx_index, 1);
     }
     batch.commit().unwrap();
-    let app = create_router(test_config(store)).await;
-    let (status, detail) = get_json(&app, &format!("/scripts/{}", name.replace(' ', "%20"))).await;
-    assert_eq!(status, StatusCode::OK, "{detail}");
-    detail
+    store
 }
 
 /// A history's events as (event, block, transaction index, the code cell's
@@ -7768,6 +7787,88 @@ async fn a_scripts_history_marks_a_same_block_return_and_its_holder() {
         detail["references"][0]["custody"]["class"], "retired",
         "{detail}"
     );
+}
+
+/// Protocol drift round, lane W, step 1: a binary the chain delivered under a
+/// family's Type ID that the registry does not list is a version of the family
+/// (the indexer's Type ID lineage gives it the family, its code cell and its
+/// block) and is not registered; the registered one is. The family's detail
+/// says which (`registered`), and so does the lookup of the binary each pair
+/// resolves to: the Type ID, which runs the delivered binary now, and the
+/// registered binary by its data hash. Before the round the two versions read
+/// alike, an ordinary "v2 current" beside "v1".
+#[tokio::test]
+async fn a_version_the_chain_delivered_and_the_registry_does_not_list_is_not_registered() {
+    let (listed, delivered) = ([0x8a; 32], [0x8b; 32]);
+    let store = same_block_type_id_store(
+        "Drift Script",
+        &[listed, delivered],
+        &[delivered],
+        &[
+            SameBlockCell {
+                version: listed,
+                block: 30,
+                tx_index: 1,
+                holder: 0x01,
+                consumed_by: Some((40, 1)),
+            },
+            SameBlockCell {
+                version: delivered,
+                block: 40,
+                tx_index: 1,
+                holder: 0x01,
+                consumed_by: None,
+            },
+        ],
+    );
+    let app = create_router(test_config(store)).await;
+    let (status, detail) = get_json(&app, "/scripts/Drift%20Script").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let hex = |hash: &[u8]| format!("0x{}", hex::encode(hash));
+    let registered: Vec<(String, serde_json::Value)> = detail["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|version| {
+            (
+                version["versionHash"].as_str().unwrap().to_string(),
+                version["registered"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(registered.len(), 2, "{detail}");
+    assert!(
+        registered.contains(&(hex(&listed), serde_json::json!(true))),
+        "{detail}"
+    );
+    assert!(
+        registered.contains(&(hex(&delivered), serde_json::json!(false))),
+        "{detail}"
+    );
+
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &[0x6a; 32]);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/scripts/lookup")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"scripts":[{{"codeHash":"{}","hashType":"type"}},{{"codeHash":"{}","hashType":"data1"}}]}}"#,
+            hex(&reference),
+            hex(&listed)
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let by_type = &json[&format!("{}:type", hex(&reference))];
+    assert_eq!(by_type["resolutionState"], "resolved", "{json}");
+    assert_eq!(by_type["codeHash"], hex(&delivered), "{json}");
+    assert_eq!(by_type["registered"], false, "{json}");
+    let by_data1 = &json[&format!("{}:data1", hex(&listed))];
+    assert_eq!(by_data1["resolutionState"], "resolved", "{json}");
+    assert_eq!(by_data1["codeHash"], hex(&listed), "{json}");
+    assert_eq!(by_data1["registered"], true, "{json}");
 }
 
 /// Lane "scripts list", round 2, item 6: a code cell's creation place and

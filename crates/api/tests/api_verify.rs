@@ -1826,7 +1826,7 @@ fn real_route_transfer() -> (
 }
 
 /// Serve the production router `app` and run `check` against it.
-async fn run_check_on_real_router(
+pub(crate) async fn run_check_on_real_router(
     app: axum::Router,
     check: Box<dyn ckbadger_indexer::verify::checks::Check>,
 ) -> anyhow::Result<ckbadger_indexer::verify::checks::CheckResult> {

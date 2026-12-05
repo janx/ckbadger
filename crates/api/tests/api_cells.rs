@@ -3274,6 +3274,19 @@ async fn one_output_cell_app_at(
     capacity: u64,
     seed: impl FnOnce(&mut StoreBatch),
 ) -> (axum::Router, [u8; 32], TestCkbChain) {
+    one_output_cell_app_seeding(block, lock, type_, data, capacity, |batch, _| seed(batch)).await
+}
+
+/// [`one_output_cell_app_at`] whose `seed` is handed the cell's transaction
+/// hash too (a row keyed by the cell's out point: its code index row).
+async fn one_output_cell_app_seeding(
+    block: u64,
+    lock: ckb_types::packed::Script,
+    type_: Option<ckb_types::packed::Script>,
+    data: Vec<u8>,
+    capacity: u64,
+    seed: impl FnOnce(&mut StoreBatch, &[u8; 32]),
+) -> (axum::Router, [u8; 32], TestCkbChain) {
     use ckb_types::bytes::Bytes;
     use ckb_types::core::{Capacity, TransactionBuilder};
     use ckb_types::packed;
@@ -3322,7 +3335,7 @@ async fn one_output_cell_app_at(
         },
         block,
     );
-    seed(&mut batch);
+    seed(&mut batch, &tx_hash);
     batch.commit().unwrap();
     seed_genesis_baseline(&store);
     seed_cell_transaction(&store, &tx_hash, block, 1);
@@ -3557,6 +3570,95 @@ async fn code_cell_of_a_type_id_deployment_lists_its_type_pair_and_its_used_data
             },
         ])
     );
+}
+
+/// Protocol drift round, lane W, step 1: a code cell's Type ID lineage says of
+/// each version whether the registry names it. One code cell under one Type
+/// ID, twice: with the version row label import writes (registered by the
+/// Type ID) it reads `registered: true`; with the row the indexer's Type ID
+/// lineage writes for a binary the registry does not list (the family, the
+/// deployment, no registered reference) it reads `false`.
+#[tokio::test]
+async fn a_code_cells_type_id_lineage_says_whether_the_registry_names_each_version() {
+    use ckb_types::core::ScriptHashType;
+    use ckb_types::prelude::*;
+    const SECP: &str = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+    for registered in [true, false] {
+        let data = code_cell_bytes(0x32);
+        let binary = fixture_data_hash(&data);
+        let lock = fixture_script(SECP, ScriptHashType::Type, &[0x32; 20]);
+        let type_id = fixture_script(
+            &hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+            ScriptHashType::Type,
+            &[0x5b; 32],
+        );
+        let deployment: [u8; 32] = type_id.calc_script_hash().unpack();
+        let (binary_in, deployment_in) = (binary.clone(), deployment);
+        let (app, tx_hash, _chain) = one_output_cell_app_seeding(
+            123,
+            lock,
+            Some(type_id),
+            data,
+            200_000_000_000,
+            move |batch, tx_hash| {
+                batch.put_script_family(
+                    "drift-type",
+                    &ckbadger_store::types::ScriptFamilyInfo {
+                        family_id: "drift-type".to_string(),
+                        name: "Drift Type".to_string(),
+                        versions_count: 1,
+                        ..Default::default()
+                    },
+                );
+                batch.put_script_version(
+                    &binary_in,
+                    &ckbadger_store::types::ScriptVersionInfo {
+                        version_hash: binary_in.clone(),
+                        registered_references: if registered {
+                            vec![(deployment_in.to_vec(), 1)]
+                        } else {
+                            Vec::new()
+                        },
+                        type_id_deployments: vec![(deployment_in.to_vec(), 123)],
+                        name: Some("Drift Type".to_string()),
+                        family_id: Some("drift-type".to_string()),
+                        canonical_reference_hash: Some(deployment_in.to_vec()),
+                        canonical_hash_type: Some(1),
+                        ..Default::default()
+                    },
+                );
+                batch.put_script_version_by_family("drift-type", &binary_in);
+                batch.put_script_reference_to_version(1, &deployment_in, &binary_in);
+                batch.put_cell_by_data_hash(
+                    &binary_in,
+                    123,
+                    tx_hash,
+                    0,
+                    code_cell_place(0, 1_700_000_000_000),
+                );
+                let secp = hex::decode(SECP.trim_start_matches("0x")).unwrap();
+                batch.put_live_code_cell(
+                    &deployment_in,
+                    tx_hash,
+                    0,
+                    &code_cell_row(&binary_in, true, &secp, 1, &[0x32; 20]),
+                );
+            },
+        )
+        .await;
+
+        let (status, json) = get_json(&app, &format!("/cells/0x{}/0", hex::encode(tx_hash))).await;
+        assert_eq!(status, StatusCode::OK, "got {json}");
+        let versions = json["codeCell"]["typeIdVersions"].as_array().unwrap();
+        assert_eq!(versions.len(), 1, "{json}");
+        assert_eq!(
+            versions[0]["versionHash"],
+            format!("0x{}", hex::encode(&binary)),
+            "{json}"
+        );
+        assert_eq!(versions[0]["thisBinary"], true, "{json}");
+        assert_eq!(versions[0]["registered"], registered, "{json}");
+    }
 }
 
 /// Lane rd/api-lock-names, T MUST-2: a code cell with no type script is
