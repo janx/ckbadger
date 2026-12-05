@@ -16183,21 +16183,27 @@ async fn a_reread_with_no_unreadable_input_ends_the_frozen_holding_at_row_level(
     }
 }
 
-/// The one shape the bulk sync's way back does not see (store layout 15),
-/// pinned so that a change to it shows: a frozen `.cell` name read again
-/// with NO unreadable input (its row's late consume, which the object
-/// reducer makes at the row; the sequencer, which sees no row, keeps the
-/// freeze's record), recycled while readable, then registered again by a
-/// transaction that consumes another name's unreadable cell. The sequencer
-/// takes its stale record for a read back with its consumed side; the
-/// object reducer finds the row unfrozen and stops, naming the item, rather
-/// than write a consumed side the row no longer has. The live path, which
-/// reads the row, registers the name. No chain today holds it (it needs a
-/// readable registration while names of the same namespace stay unreadable,
-/// and a name read again with no unreadable input); the hand-back of lane
-/// "protocol drift" T, second dispatch, gives the way to close it.
+/// The bulk sync's record of a freeze ends where its item is read again,
+/// with or without an unreadable input (store layout 15, the way back), so
+/// it exists exactly while the item's row is frozen. The chain: a `.cell`
+/// name frozen (block 2), its unreadable cell spent with no successor
+/// (block 3), the name registered from a plain cell alone, read again with
+/// NO unreadable input (block 4: the row's late consume alone), recycled
+/// while readable (block 5), then registered again by a transaction that
+/// spends another name's unreadable cell and re-creates it unreadable
+/// (block 6). The three ways write one store, row for row, and block 6 is
+/// an ordinary registration of the name by its new holder: the name is not
+/// frozen there, so it has no consumed side. Red on store layout 15 before
+/// this rule: the bulk sync kept the record after block 4, took it at block
+/// 6 for a read back with its consumed side, and stopped there, where the
+/// live path registers the name (pinned until then as
+/// `a_stale_freeze_record_stops_the_bulk_sync_by_name`, which this test
+/// replaces).
 #[tokio::test]
-async fn a_stale_freeze_record_stops_the_bulk_sync_by_name() {
+async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input() {
+    use ckbadger_store::types::{
+        AssetAction, IdentityExtra, IdentityStandard, ParticipantId, DOTCELL_SENTINEL_COLLECTION,
+    };
     let t = |n: u64| T0 + n * 10 * MINUTE;
     let records = || witness_with_records(&[0, 0]);
     let mut chain = ChainBuilder::new();
@@ -16279,20 +16285,73 @@ async fn a_stale_freeze_record_stops_the_bulk_sync_by_name() {
         )],
     );
     let chain = chain.blocks;
-    three_ways_on(NETWORK, &chain, 5)
+    let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 6)
         .await
-        .unwrap_or_else(|stops| panic!("to block 5: {stops}"));
-    let stops = match three_ways_on(NETWORK, &chain, 6).await {
-        Ok(_) => panic!("the bulk sync took the stale record and went on"),
-        Err(stops) => stops,
-    };
-    assert!(
-        stops.contains("the bulk sync stopped")
-            && stops.contains("read back with its consumed side, whose row carries None"),
-        "{stops}"
-    );
-    assert!(
-        !stops.contains("the live path"),
-        "the live path reads the row: {stops}"
-    );
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    let id = DotCellParser::derive_id("unread");
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live (a block per batch)", &per_block.domain),
+        ("live (the chain in one batch)", &one_batch.domain),
+    ] {
+        let row = store
+            .get_identity(IdentityStandard::DotCell, &id)
+            .unwrap()
+            .expect("the name's row");
+        assert!(
+            row.is_live && row.unread.is_none(),
+            "{path}: the name is held and not frozen: {row:?}"
+        );
+        assert!(
+            matches!(&row.extra, IdentityExtra::DotCell { owner_hash20, .. } if *owner_hash20 == [0x63; 20]),
+            "{path}: held by its new holder: {row:?}"
+        );
+        assert_eq!(
+            store
+                .get_identity_collection_aggregate(&DOTCELL_SENTINEL_COLLECTION)
+                .unwrap()
+                .expect("the .cell aggregate")
+                .unread_count,
+            0,
+            "{path}: no name unread"
+        );
+        let (protocol_actions, _) = network_lock_tx_of(store, 0x7601);
+        assert_eq!(
+            protocol_actions,
+            vec![("dotcell".to_string(), "register".to_string())],
+            "{path}: block 6 registers the name"
+        );
+        let feed: Vec<AssetAction> = collection_rows_of_block(store, 6)
+            .into_iter()
+            .flat_map(|(_, value)| bincode::deserialize::<Vec<AssetAction>>(&value).unwrap())
+            .collect();
+        assert_eq!(
+            feed,
+            vec![AssetAction::Mint],
+            "{path}: the feed shows the creation"
+        );
+        let hash = tx_hash(0x7601);
+        let (block, tx_index) = store.get_tx_location(&hash).unwrap().unwrap();
+        let deltas: Vec<(ParticipantId, bool)> = store
+            .get_tx_actions(block, tx_index, &hash)
+            .unwrap()
+            .expect("the activity row")
+            .participants
+            .iter()
+            .flat_map(|participant| {
+                participant
+                    .item_deltas
+                    .iter()
+                    .filter(|delta| delta.item_id == id)
+                    .map(|delta| (participant.id, delta.negative))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(
+            deltas,
+            vec![(ParticipantId::LockPrefix([0x63; 20]), false)],
+            "{path}: the new holder receives the name and nobody gives it up"
+        );
+    }
+    assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
 }
