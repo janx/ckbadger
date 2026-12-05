@@ -1385,27 +1385,6 @@ impl BatchWriter {
         Ok(item_action)
     }
 
-    /// Consume a Spore, or a did:ckb or `.bit Cell` identity.
-    ///
-    /// `identity` is the identity standard the consumed cell's type script
-    /// names (did:ckb, `.bit Cell`), `None` for a Spore: the row consumed is
-    /// that standard's item of the id (`identity_data` is keyed by the
-    /// standard and the id), never another standard's or a Spore of the same
-    /// id bytes.
-    ///
-    /// For an identity: marks it consumed in the identity store and returns
-    /// `None` (identities have no collection hierarchy); a standard with no
-    /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
-    /// caller names the cell).
-    ///
-    /// For a Spore: returns the row's `collection_id`, its cluster or, for a
-    /// Spore in no cluster, the Sole Spores sentinel; `None` is a row with no
-    /// collection, which no writer writes (the caller then records no
-    /// activity, where the bulk sync stops: "live spore missing collection_id
-    /// during consume"). A Spore with no row of the id is
-    /// [`missing_spore_at_consume`], one of another standard
-    /// [`spore_id_of_another_standard`] (the caller names the cell).
-    /// Bails on double-consume (identity or spore already consumed).
     /// Freeze a Spore or a Cluster (the freeze rule,
     /// `protocol_cell::freezes`): its row gets the unread mark and nothing
     /// else changes; a Spore's cluster aggregate, where one exists, counts it
@@ -1539,9 +1518,9 @@ impl BatchWriter {
         batch: &mut StoreBatch,
         state: &mut SporeBatchState,
     ) -> Result<()> {
-        if self.frozen_identity_row(standard, id, state)?.is_none() {
+        let Some(frozen) = self.frozen_identity_row(standard, id, state)? else {
             return Ok(());
-        }
+        };
         match standard {
             IdentityStandard::DotCell => {
                 let id20: [u8; 20] = id.try_into().map_err(|_| {
@@ -1549,6 +1528,14 @@ impl BatchWriter {
                 })?;
                 self.consume_dotcell_name(&id20, batch, state)?;
             }
+            // A frozen row that is not live: a readable cell of the item, a
+            // second live cell of its id, was consumed since the freeze (lane
+            // "protocol drift", S). Consuming the row again changes nothing,
+            // and that cell's consume left this transaction's consumed side
+            // where it was this transaction's; the bulk sync's consume of the
+            // row is the same no-op (`ObjectOwner::consume_did`,
+            // `consume_bit_cell`).
+            IdentityStandard::BitCell | IdentityStandard::DidCkb if !frozen.is_live => {}
             IdentityStandard::BitCell | IdentityStandard::DidCkb => {
                 self.consume_spore(Some(standard), id, block_number, tx_hash, batch, state)?;
                 if !with_consumed_side {
@@ -1593,6 +1580,40 @@ impl BatchWriter {
         Ok(())
     }
 
+    /// Consume a Spore, or a did:ckb or `.bit Cell` identity.
+    ///
+    /// `identity` is the identity standard the consumed cell's type script
+    /// names (did:ckb, `.bit Cell`), `None` for a Spore: the row consumed is
+    /// that standard's item of the id (`identity_data` is keyed by the
+    /// standard and the id), never another standard's or a Spore of the same
+    /// id bytes.
+    ///
+    /// For an identity: marks it consumed in the identity store and returns
+    /// `None` (identities have no collection hierarchy); a standard with no
+    /// row of the id is [`super::dotbit::missing_identity_at_consume`] (the
+    /// caller names the cell). An identity whose row is already not live is a
+    /// chain shape: two live cells of one id, each spent (store layout 15,
+    /// lane "protocol drift", S). Only the did:ckb and `.bit Cell` contracts
+    /// forbid it, and both are referenced by a Type ID whose code cell's lock
+    /// is a key's (secp256k1 or multisig, read on both networks' nodes
+    /// 2026-12-06): their binary can be replaced, so their rule is no
+    /// invariant of ours (the protocol-drift plan, section 0, rule 3). As the
+    /// m-NFT class and token's consume (`super::mnft`), consuming it changes
+    /// nothing of the row or of what the row's state counts; it records what
+    /// the bulk sync records for every consumed identity cell, the row's state
+    /// for the action of the item's re-creation by this transaction.
+    ///
+    /// For a Spore: returns the row's `collection_id`, its cluster or, for a
+    /// Spore in no cluster, the Sole Spores sentinel; `None` is a row with no
+    /// collection, which no writer writes (the caller then records no
+    /// activity, where the bulk sync stops: "live spore missing collection_id
+    /// during consume"). A Spore with no row of the id is
+    /// [`missing_spore_at_consume`], one of another standard
+    /// [`spore_id_of_another_standard`] (the caller names the cell), one
+    /// already consumed "spore already consumed": the Spore binaries are
+    /// referenced by a data hash and their source refuses two live cells of
+    /// one id (`ObjectOwner::consume_spore` quotes the lines), so only the
+    /// store contradicting itself reaches it.
     pub(crate) fn consume_spore(
         &self,
         identity: Option<IdentityStandard>,
@@ -1610,10 +1631,17 @@ impl BatchWriter {
                 ));
             };
             if !identity.is_live {
-                bail!(
-                    "consume_spore: identity already consumed: spore_id=0x{}",
-                    hex::encode(spore_id)
+                state.consumed_for_actions.insert(
+                    (standard, spore_id.to_vec(), tx_hash.to_vec()),
+                    IdentityActionState::from_entry(&identity).with_context(|| {
+                        format!(
+                            "identity action snapshot: item=0x{} block={block_number} tx=0x{}",
+                            hex::encode(spore_id),
+                            hex::encode(tx_hash)
+                        )
+                    })?,
                 );
+                return Ok(None);
             }
             state.consumed_for_actions.insert(
                 (standard, spore_id.to_vec(), tx_hash.to_vec()),

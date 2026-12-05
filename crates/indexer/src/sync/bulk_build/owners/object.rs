@@ -2781,11 +2781,11 @@ impl ObjectOwner {
                     did_id,
                 )
             })?;
+        // A row already not live: two live cells of one id, each spent, a
+        // chain shape (lane "protocol drift", S; the live path's
+        // `consume_spore` says why): consuming it changes nothing.
         if !entry.is_live {
-            bail!(
-                "did:ckb identity already consumed: did_id=0x{}",
-                hex::encode(did_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone();
         entry.is_live = false;
@@ -2919,8 +2919,12 @@ impl ObjectOwner {
         Ok(())
     }
 
-    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
-    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// What the issuer contract's source says of a consumed issuer's entry
+    /// (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop), which holds
+    /// for the binaries read and not for the next one its Type ID may name
+    /// (lane "protocol drift", S: an entry already not live is consumed as a
+    /// class's, changing nothing; `db/writer/mnft.rs`
+    /// `consume_mnft_issuer_or_class`): its
     /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
     /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
     /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
@@ -2931,9 +2935,10 @@ impl ObjectOwner {
     /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
     /// first_output_index)`): one creation an args, which holds the conclusion
     /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
-    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
-    /// more (token) bytes, so no id names two standards. The checks below are the
-    /// store contradicting itself (re-sync round C, round 2, R1).
+    /// 20 bytes of the script's hash: one script, one live cell, by that source.
+    /// Ids are 20 (issuer), 24 (class) and 28 or more (token) bytes, so no id
+    /// names two standards: the missing entry and the standard check below are
+    /// the store contradicting itself (re-sync round C, round 2, R1).
     fn consume_mnft_issuer(&mut self, issuer_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .mnft_entries
@@ -2951,11 +2956,12 @@ impl ObjectOwner {
                 hex::encode(issuer_id)
             );
         }
+        // An entry already not live: a chain shape, as a class's (lane
+        // "protocol drift", S; `db/writer/mnft.rs`
+        // `consume_mnft_issuer_or_class` says why): consuming it changes
+        // nothing.
         if !entry.is_live {
-            bail!(
-                "mNFT issuer already consumed: issuer_id=0x{}",
-                hex::encode(issuer_id)
-            );
+            return Ok(());
         }
         entry.is_live = false;
         entry.owner_lock_hash = None;
@@ -3066,11 +3072,12 @@ impl ObjectOwner {
                     account_id,
                 )
             })?;
+        // A row already not live: two live AccountCells of one account, each
+        // spent, a chain shape (lane "protocol drift", S; the live path's
+        // `consume_dotbit_account_with_state` says why): consuming it changes
+        // nothing.
         if !entry.is_live {
-            bail!(
-                ".bit account already consumed: account_id=0x{}",
-                hex::encode(account_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(
@@ -3111,11 +3118,11 @@ impl ObjectOwner {
                     identity_id,
                 )
             })?;
+        // A row already not live: two live cells of one id, each spent, a
+        // chain shape (lane "protocol drift", S; the live path's
+        // `consume_spore` says why): consuming it changes nothing.
         if !entry.is_live {
-            bail!(
-                ".bit Cell identity already consumed: identity_id=0x{}",
-                hex::encode(identity_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(

@@ -16432,14 +16432,14 @@ const THREE_WAYS: [&str; 3] = [
 /// a readable cell of a frozen item reads no consumed side back from the
 /// frozen state, whether or not it also spends the item's unreadable cell
 /// ([`two_live_cells_chain`]); the readable cell's consume is its consumed
-/// side. The m-NFT class and token, whose consumes take a row already
-/// consumed as a chain shape, write one store on the three ways. Every other
-/// protocol stops on all three where the insert's late consume meets the
-/// frozen row the readable cell's consume left not live ("already
-/// consumed", the family of the protocol-drift plan's appendix C, Lane
-/// S's), the `.bit` AccountCell's live path where that late consume reads
-/// the row's holder ("no 32-byte holder"): pinned here so that the lane
-/// that settles a second consume of one item turns them into parity. Red on
+/// side. The m-NFT issuer, class and token, the `.bit Cell` and the `.bit`
+/// AccountCell, whose consumes take a row already consumed as a chain shape
+/// (lane S: the class and token's precedent, the others since), write one
+/// store on the three ways. Spore, Cluster and `.cell` stop on all three
+/// where the insert's late consume meets the frozen row the readable cell's
+/// consume left not live ("already consumed": kept by lane S, see
+/// `two_live_cells_of_one_item_each_spent_are_written_alike_by_both_sync_paths`).
+/// Red on
 /// bb19d295: where the unreadable cell was spent too, the live path read the
 /// row after the consume and stopped at its missing holder ("a frozen
 /// item's row has no holder"); for the m-NFT token without it, its late
@@ -16452,12 +16452,22 @@ async fn a_frozen_item_spent_beside_a_readable_cell_of_it_reads_nothing_back_on_
         for with_unreadable in [true, false] {
             let what = format!("{item:?}, its unreadable cell spent too: {with_unreadable}");
             let chain = two_live_cells_chain(item, with_unreadable);
+            // Lane S lifted the second consume where only a contract its
+            // Type ID can replace forbids it (the m-NFT issuer, the `.bit
+            // Cell`, the `.bit` AccountCell): their rows assert the parity
+            // the m-NFT class and token's always did. Spore and Cluster keep
+            // the stop (data-hash binaries whose source refuses two live
+            // cells of one id), `.cell` keeps it (lane S's STOP: its live
+            // input view is the row's, its bulk one the cell's own).
             let expected_stops = match item {
-                UnreadItem::MnftClass | UnreadItem::MnftToken => None,
-                UnreadItem::DotbitAccount => {
-                    Some(["already consumed", "no 32-byte holder", "no 32-byte holder"])
+                UnreadItem::Spore | UnreadItem::Cluster | UnreadItem::DotCell => {
+                    Some(["already consumed"; 3])
                 }
-                _ => Some(["already consumed"; 3]),
+                UnreadItem::MnftIssuer
+                | UnreadItem::MnftClass
+                | UnreadItem::MnftToken
+                | UnreadItem::BitCell
+                | UnreadItem::DotbitAccount => None,
             };
             let outcome = std::panic::AssertUnwindSafe(async {
                 three_ways_on(NETWORK, &chain, 3)
