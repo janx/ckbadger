@@ -47,9 +47,7 @@ use ckbadger_indexer::parser::protocol_cell::{
     ProtocolCellBytes, ProtocolCellRead,
 };
 use ckbadger_indexer::parser::udt::UdtParser;
-use ckbadger_store::types::{
-    derive_dotcell_id, DotCellNameData, IdentityEntry, IdentityExtra, IdentityStandard,
-};
+use ckbadger_store::types::{derive_dotcell_id, DotCellNameData, IdentityStandard};
 use ckbadger_store::CkbadgerStore;
 use futures::StreamExt;
 
@@ -472,8 +470,10 @@ impl FrozenReread {
 /// aside (its frozen row is the insert's alone). Nothing is read from the
 /// store for a transaction that consumes no cell the read refused, nor for
 /// one with an input not resolved (it gets no view: [`ResolvedPoolTx::tx_view`]).
-/// A row naming a `.cell` name whose label does not hash to its id is the
-/// store contradicting itself.
+/// A frozen `.cell` name's frozen name is the indexer's
+/// (`db::dotcell_name_from_extra`, the live path's): a row of another kind,
+/// or a label that does not hash to its id, is the store contradicting
+/// itself, refused there.
 pub fn frozen_rereads(
     store: &CkbadgerStore,
     tx: &ResolvedPoolTx,
@@ -564,7 +564,15 @@ pub fn frozen_rereads(
                 None,
             ),
             ItemStandard::DotCellName => match store.get_identity(IdentityStandard::DotCell, id)? {
-                Some(row) if row.unread.is_some() => (row.unread, Some(frozen_name(&row, id)?)),
+                Some(row) if row.unread.is_some() => {
+                    let id20: [u8; 20] = id.try_into().map_err(|_| {
+                        anyhow::anyhow!("a .cell name id is 20 bytes: 0x{}", hex::encode(id))
+                    })?;
+                    // The indexer's one path from a `.cell` row to its name,
+                    // the live path's way back's.
+                    let name = ckbadger_indexer::db::dotcell_name_from_extra(&row.extra, &id20)?;
+                    (row.unread, Some(name))
+                }
                 _ => (None, None),
             },
         };
@@ -579,47 +587,6 @@ pub fn frozen_rereads(
         });
     }
     Ok(rereads)
-}
-
-/// A frozen `.cell` name's frozen name, from its row: the fields the
-/// indexer's live path reads back into the classifier's consumed side
-/// (`db::writer::dotcell`'s `dotcell_name_from_extra`, not exported). A row
-/// of another kind, or a label that does not hash to the id, is the store
-/// contradicting itself.
-fn frozen_name(row: &IdentityEntry, id: &[u8]) -> anyhow::Result<DotCellNameData> {
-    let IdentityExtra::DotCell {
-        label,
-        layout_version,
-        expired_at,
-        owner_hash20,
-        manager_hash20,
-        next_id,
-        records_hash,
-        ..
-    } = &row.extra
-    else {
-        anyhow::bail!(
-            "frozen .cell name 0x{} carries no .cell extra",
-            hex::encode(id)
-        );
-    };
-    let derived = derive_dotcell_id(label);
-    anyhow::ensure!(
-        derived.as_slice() == id,
-        "frozen .cell name 0x{} stores label {label:?}, which hashes to 0x{}",
-        hex::encode(id),
-        hex::encode(derived)
-    );
-    Ok(DotCellNameData {
-        layout_version: *layout_version,
-        records_hash: *records_hash,
-        next_id: *next_id,
-        expired_at: *expired_at,
-        owner_hash20: *owner_hash20,
-        manager_hash20: *manager_hash20,
-        label: label.clone(),
-        id: derived,
-    })
 }
 
 /// The outpoints a transaction spends, in input order, skipping the cellbase
