@@ -1551,19 +1551,20 @@ type Predecessor = (Vec<u8>, i16, ckbadger_store::ConsumedCellInfo);
 ///
 /// An id that can have several cells (`several`: the one list,
 /// `asset_history::several_live_cells_an_id`; round 3 after the gate, A3)
-/// can have two consumed by the transaction that made a cell: the link
-/// follows the consumed cell of the cell's own holder, and with none of
-/// them the holder changed (the cell is held since its creation). Two
-/// consumed cells of the holder in one transaction leave which history is
-/// the cell's to a rule no reader states (the m-NFT token, whose rule the
-/// others follow, has no held-since history): refused, naming them, as a
-/// question. Any other id has one cell a transaction: a second predecessor
-/// in one transaction is the store contradicting itself.
+/// can have several consumed by the transaction that made a cell: the cell
+/// is held since the EARLIEST start among the consumed cells of its own
+/// holder, each of theirs by this same rule, so a chain of such transactions
+/// reaches back to the first (the owner's ruling, 2026-12-06: "2 按你的建议",
+/// the recommendation "我建议算较早的，因为持有人一直没变"). Consumed cells of
+/// other holders do not enter; with none of the holder's the cell is held
+/// since its creation. Any other id (a `.cell` name) has one cell a
+/// transaction: a second predecessor in one transaction is the store
+/// contradicting itself.
 fn identity_held_since(
     hash: &[u8],
     info: &PositionedCellInfo,
     lock_hash: &[u8; 32],
-    consumed: Vec<(Vec<u8>, i16, ckbadger_store::ConsumedCellInfo)>,
+    consumed: Vec<Predecessor>,
     consumers: Vec<[u8; 32]>,
     several: bool,
 ) -> Result<i64> {
@@ -1582,40 +1583,58 @@ fn identity_held_since(
             "identity history has multiple predecessors in one transaction"
         );
     }
-    let mut tx = hash.to_vec();
-    let mut since = info.created_at_block;
-    let mut seen = HashSet::new();
-    while let Some(in_one) = predecessors.remove(&tx) {
+    // Depth first over the creating transactions, without recursion (a
+    // history can be long): each transaction's held-since once its holder's
+    // consumed cells' are known. `on_path` holds the transactions being
+    // expanded: meeting one again is a cycle.
+    let mut since_of: HashMap<Vec<u8>, i64> = HashMap::new();
+    let mut on_path: HashSet<Vec<u8>> = HashSet::new();
+    let mut stack: Vec<(Vec<u8>, i64, bool)> = vec![(hash.to_vec(), info.created_at_block, false)];
+    while let Some((tx, created_at, expanded)) = stack.pop() {
+        if since_of.contains_key(&tx) {
+            continue;
+        }
+        let in_one = predecessors.get(&tx).map(Vec::as_slice).unwrap_or_default();
+        let owned = in_one
+            .iter()
+            .filter(|(_, _, previous)| previous.cell.lock_script_hash() == *lock_hash);
+        if expanded {
+            on_path.remove(&tx);
+            let since = owned
+                .map(|(h, _, _)| {
+                    since_of.get(h).copied().ok_or_else(|| {
+                        anyhow!(
+                            "identity history: the held-since of 0x{} was not read before \
+                             the cell it made",
+                            hex::encode(h)
+                        )
+                    })
+                })
+                .try_fold(created_at, |earliest, since| since.map(|s| earliest.min(s)))?;
+            since_of.insert(tx, since);
+            continue;
+        }
         ensure!(
-            seen.insert(tx.clone()),
+            on_path.insert(tx.clone()),
             "identity ownership history contains a cycle"
         );
-        for (_, _, previous) in &in_one {
+        for (_, _, previous) in in_one {
             ensure!(
-                previous.consumed_at_block == since && previous.created_at_block <= since,
+                previous.consumed_at_block == created_at && previous.created_at_block <= created_at,
                 "identity predecessor heights contradict consume→recreate link"
             );
         }
-        let mut owned = in_one
-            .into_iter()
-            .filter(|(_, _, previous)| previous.cell.lock_script_hash() == *lock_hash);
-        let Some((h, i, previous)) = owned.next() else {
-            break;
-        };
-        if let Some((other, other_index, _)) = owned.next() {
-            anyhow::bail!(
-                "identity history has multiple predecessors in one transaction, 0x{}, both \
-                 held by its holder (0x{}:{i}, 0x{}:{other_index}): which one's history is the \
-                 new cell's is a question no rule answers",
-                hex::encode(&tx),
-                hex::encode(&h),
-                hex::encode(&other)
-            );
+        stack.push((tx, created_at, true));
+        for (h, _, previous) in owned {
+            if !since_of.contains_key(h) {
+                stack.push((h.clone(), previous.created_at_block, false));
+            }
         }
-        since = previous.created_at_block;
-        tx = h;
     }
-    Ok(since)
+    since_of
+        .get(hash)
+        .copied()
+        .ok_or_else(|| anyhow!("identity history: the held-since of the current cell was not read"))
 }
 
 #[cfg(test)]
@@ -1674,6 +1693,108 @@ mod tests {
             .to_string();
         assert!(
             error.contains("live DAO cell lacks deposit/withdrawal index"),
+            "{error}"
+        );
+    }
+
+    /// A cell of an identity held by `holder` (its lock's args).
+    fn held_by(holder: u8) -> ckbadger_store::LiveCellInfo {
+        ckbadger_store::LiveCellInfo {
+            capacity: 500_00000000,
+            lock_code_hash: [0x9b; 32],
+            lock_hash_type: 1,
+            lock_args: vec![holder; 20],
+            type_code_hash: Some([0x04; 32]),
+            type_hash_type: Some(1),
+            type_args: Some(vec![0x5c; 20]),
+            data_size: 0,
+            udt_amount: None,
+            data_hash: None,
+        }
+    }
+
+    /// `out` (a transaction, an output) consumed at `consumed_at` by the
+    /// transaction `by`, created at `created_at`, held by `holder`.
+    fn consumed(
+        out: u8,
+        holder: u8,
+        created_at: i64,
+        consumed_at: i64,
+        by: u8,
+    ) -> (Predecessor, [u8; 32]) {
+        (
+            (
+                vec![out; 32],
+                0,
+                ckbadger_store::ConsumedCellInfo {
+                    cell: held_by(holder),
+                    consumed_at_block: consumed_at,
+                    consumed_tx_idx: 1,
+                    created_at_block: created_at,
+                },
+            ),
+            [by; 32],
+        )
+    }
+
+    /// The held-since of the cell of `holder` that transaction `tx` made at
+    /// `created_at`, from `history`.
+    fn held_since(
+        tx: u8,
+        created_at: i64,
+        holder: u8,
+        history: Vec<(Predecessor, [u8; 32])>,
+        several: bool,
+    ) -> Result<i64> {
+        let (consumed, consumers): (Vec<_>, Vec<_>) = history.into_iter().unzip();
+        let lock_hash = held_by(holder).lock_script_hash();
+        identity_held_since(
+            &[tx; 32],
+            &PositionedCellInfo::new(held_by(holder), created_at),
+            &lock_hash,
+            consumed,
+            consumers,
+            several,
+        )
+    }
+
+    /// The owner's ruling, 2026-12-06 ("2 按你的建议": the earlier): a cell
+    /// made by a transaction that consumed several cells of its id held by
+    /// its own holder is held since the earliest of their starts, each by the
+    /// same rule (a chain reaches back to the first); another holder's
+    /// consumed cell does not enter. An id that keeps one cell a transaction
+    /// (a `.cell` name) refuses a second predecessor, as before.
+    #[test]
+    fn a_cell_from_its_holders_cells_is_held_since_the_earliest() {
+        // Holder 0x01's A (block 2) and B (block 5) into C (block 9).
+        let two = || vec![consumed(0xa1, 1, 2, 9, 0xc1), consumed(0xa2, 1, 5, 9, 0xc1)];
+        assert_eq!(held_since(0xc1, 9, 1, two(), true).unwrap(), 2);
+        let mut reversed = two();
+        reversed.reverse();
+        assert_eq!(held_since(0xc1, 9, 1, reversed, true).unwrap(), 2);
+        // Another holder's cell from block 1 does not enter.
+        let mut mixed = two();
+        mixed.push(consumed(0xa3, 2, 1, 9, 0xc1));
+        assert_eq!(held_since(0xc1, 9, 1, mixed, true).unwrap(), 2);
+        // None of the holder's: held since its creation.
+        assert_eq!(
+            held_since(0xc1, 9, 1, vec![consumed(0xa3, 2, 1, 9, 0xc1)], true).unwrap(),
+            9
+        );
+        // A chain: A (2) and B (5) into C (9); C and D (7) into E (12).
+        let chain = vec![
+            consumed(0xa1, 1, 2, 9, 0xc1),
+            consumed(0xa2, 1, 5, 9, 0xc1),
+            consumed(0xc1, 1, 9, 12, 0xe1),
+            consumed(0xd1, 1, 7, 12, 0xe1),
+        ];
+        assert_eq!(held_since(0xe1, 12, 1, chain, true).unwrap(), 2);
+        // A `.cell` name keeps one cell a transaction.
+        let error = held_since(0xc1, 9, 1, two(), false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("multiple predecessors in one transaction"),
             "{error}"
         );
     }
