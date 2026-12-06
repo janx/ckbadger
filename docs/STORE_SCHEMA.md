@@ -1802,11 +1802,13 @@ a primary, which every multi-CF read path already assumes:
   asked for the shown blocks' rewards: no view is pinned while the node answers), plus
   background full-store scans (cache warmup), which interleave external I/O with minutes-long
   scans and accept drift rather than freeze catch-up.
-- No handler should hold its pin while the node answers: catch-up is exclusive with pinned scopes,
-  so a node that accepts a call and does not answer holds back every secondary's catch-up for as
-  long as the client waits (2026-12-06: a test binary hung 46 minutes on `/pipeline`'s). Today
-  `/pipeline` and `/blocks/{id}/proposal-fees` release it first; the other handlers that ask the
-  node still hold it (listed in round 2 after the gate, lane A2's hand-back).
+- No handler holds its pin while the node answers: catch-up is exclusive with pinned scopes, so a
+  node that accepts a call and does not answer would hold back every secondary's catch-up for as
+  long as the client waits (2026-12-06: a test binary hung 46 minutes on `/pipeline`'s). Every
+  node call goes through `crate::ask_node`: a request that still pins its view lets the pin go
+  before the call and pins a fresh view after it; one that released its view stays released. Each
+  handler reads the store before it asks the node, or states what holds the reads on either side
+  of the answer together (`docs/API.md`, Conventions, Read consistency).
 - WebSocket block broadcasts pin only the bounded synchronous local payload build
   after the RPC tip request. The pin keeps block headers and canonical tx-index
   hashes in one catch-up view and is released before the next ticker/RPC await.
