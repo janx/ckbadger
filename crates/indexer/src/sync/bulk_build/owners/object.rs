@@ -212,24 +212,33 @@ impl BulkReducer for ObjectOwner {
                         )
                     })
                     .with_context(|| consuming_tx(tx))?;
-                consumed_for_actions.insert(
-                    (standard, id),
-                    ConsumedIdentityAction {
-                        state: IdentityActionState::from_entry(previous).with_context(|| {
-                            format!(
-                                "identity action snapshot: item=0x{} block={} tx=0x{}",
-                                hex::encode(id),
-                                tx.block_number,
-                                hex::encode(tx.tx_hash)
+                // A row already not live (the item's second live cell
+                // spent after its first): no consumed state, so a
+                // re-creation by this transaction is a Mint, by the row view
+                // (lane "protocol drift", S, round 2, R7: the owner's ruling;
+                // the live path's consumes record none for such a row).
+                if previous.is_live {
+                    consumed_for_actions.insert(
+                        (standard, id),
+                        ConsumedIdentityAction {
+                            state: IdentityActionState::from_entry(previous).with_context(
+                                || {
+                                    format!(
+                                        "identity action snapshot: item=0x{} block={} tx=0x{}",
+                                        hex::encode(id),
+                                        tx.block_number,
+                                        hex::encode(tx.tx_hash)
+                                    )
+                                },
+                            )?,
+                            dotbit_input_owner: matches!(
+                                input.protocol_facts,
+                                Some(CellProtocolFacts::Dotbit(_))
                             )
-                        })?,
-                        dotbit_input_owner: matches!(
-                            input.protocol_facts,
-                            Some(CellProtocolFacts::Dotbit(_))
-                        )
-                        .then(|| ctx.resolve_identity(input.lock_script_hash_id)),
-                    },
-                );
+                            .then(|| ctx.resolve_identity(input.lock_script_hash_id)),
+                        },
+                    );
+                }
             }
             if let Some(collection_id) =
                 classify_nft_collection_from_protocol(&input.protocol_facts)
@@ -1084,6 +1093,14 @@ impl ObjectOwner {
             .identities
             .get(keys::encode_identity_data_key(standard, id).as_slice())
             .ok_or_else(|| crate::db::writer::dotbit::missing_identity_at_consume(standard, id))?;
+        // A frozen row a readable cell of the item (its second live cell)
+        // consumed since the freeze is not live: its consumed side records no
+        // consumed state, as any consume of a row already consumed (lane
+        // "protocol drift", S, round 2, R7), and the re-creation is a Mint;
+        // the frozen holder still gives the frozen cell up (above).
+        if !row.is_live {
+            return Ok(());
+        }
         consumed_for_actions.insert(
             (standard, id),
             ConsumedIdentityAction {

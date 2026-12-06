@@ -1655,9 +1655,12 @@ impl BatchWriter {
     /// 2026-12-06): their binary can be replaced, so their rule is no
     /// invariant of ours (the protocol-drift plan, section 0, rule 3). As the
     /// m-NFT class and token's consume (`super::mnft`), consuming it changes
-    /// nothing of the row or of what the row's state counts; it records what
-    /// the bulk sync records for every consumed identity cell, the row's state
-    /// for the action of the item's re-creation by this transaction.
+    /// nothing of the row or of what the row's state counts, and it records no
+    /// consumed state (lane "protocol drift", S, round 2, R7: the owner's
+    /// ruling, the row view): the item's re-creation by this transaction finds
+    /// the row not live and no input of it, a Mint
+    /// (`IdentityActionState::for_output`), as the bulk sync's `apply_tx`
+    /// records none for such a row.
     ///
     /// For a Spore: returns the row's `collection_id`, its cluster or, for a
     /// Spore in no cluster, the Sole Spores sentinel; `None` is a row with no
@@ -1687,16 +1690,6 @@ impl BatchWriter {
                 ));
             };
             if !identity.is_live {
-                state.consumed_for_actions.insert(
-                    (standard, spore_id.to_vec(), tx_hash.to_vec()),
-                    IdentityActionState::from_entry(&identity).with_context(|| {
-                        format!(
-                            "identity action snapshot: item=0x{} block={block_number} tx=0x{}",
-                            hex::encode(spore_id),
-                            hex::encode(tx_hash)
-                        )
-                    })?,
-                );
                 return Ok(None);
             }
             state.consumed_for_actions.insert(
