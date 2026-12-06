@@ -809,10 +809,10 @@ async fn test_search_dotcell_name_hashes_to_direct_hit() {
                 extra: IdentityExtra::DotCell {
                     label: "support".to_string(),
                     namespace_args: [0xb4; 20],
-                    layout_version: 3,
+                    first_byte: 3,
                     expired_at: 1_821_507_678,
-                    owner_hash20: [0x57; 20],
-                    manager_hash20: [0x57; 20],
+                    owner: ckbadger_store::types::ParticipantId::LockPrefix([0x57; 20]),
+                    manager: ckbadger_store::types::ParticipantId::LockPrefix([0x57; 20]),
                     next_id: [0x65; 20],
                     records_hash: [0x72; 32],
                     records: Vec::new(),

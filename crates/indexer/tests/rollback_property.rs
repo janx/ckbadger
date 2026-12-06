@@ -9910,7 +9910,7 @@ fn assert_shared_id_rows(what: &str, store: &CkbadgerStore, events: &[SharedEven
                     "{what}: the .cell name"
                 );
                 let IdentityExtra::DotCell {
-                    owner_hash20,
+                    owner: stored_owner,
                     label,
                     parent_id,
                     ..
@@ -9925,7 +9925,8 @@ fn assert_shared_id_rows(what: &str, store: &CkbadgerStore, events: &[SharedEven
                     "{what}: a sub-name of bit"
                 );
                 assert_eq!(
-                    *owner_hash20, [SHARED_DOTCELL_OWNERS[owner]; 20],
+                    stored_owner.as_bytes(),
+                    [SHARED_DOTCELL_OWNERS[owner]; 20],
                     "{what}: .cell owner"
                 );
             }
@@ -15160,7 +15161,7 @@ fn unread_item_row(store: &CkbadgerStore, item: UnreadItem, id: &[u8]) -> (bool,
             .unwrap()
             .expect("the item's row");
         let owner = match &entry.extra {
-            IdentityExtra::DotCell { owner_hash20, .. } => owner_hash20.to_vec(),
+            IdentityExtra::DotCell { owner, .. } => owner.as_bytes().to_vec(),
             _ => entry.owner_lock_hash.clone().unwrap_or_default(),
         };
         (entry.is_live, owner)
@@ -16303,7 +16304,7 @@ async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_in
             "{path}: the name is held and not frozen: {row:?}"
         );
         assert!(
-            matches!(&row.extra, IdentityExtra::DotCell { owner_hash20, .. } if *owner_hash20 == [0x63; 20]),
+            matches!(&row.extra, IdentityExtra::DotCell { owner, .. } if owner.as_bytes() == [0x63; 20]),
             "{path}: held by its new holder: {row:?}"
         );
         assert_eq!(

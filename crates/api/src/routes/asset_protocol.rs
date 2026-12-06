@@ -870,14 +870,20 @@ pub(crate) fn protocol(
                 },
                 S::DotCell=>{
                     let name=ckbadger_indexer::parser::DotCellParser::parse_name_data(&data)?;anyhow::ensure!(name.id.as_slice()==id,".cell payload identity mismatch");
-                    dotcell_versions.push(DotCellVersionFacts{tx_hash:version.response.tx_hash.clone(),consumed_by_tx:version.response.consumed_by_tx.clone(),manager_hash20:name.manager_hash20,block_number:version.response.block_number,timestamp:version.response.timestamp.clone()});
+                    dotcell_versions.push(DotCellVersionFacts{tx_hash:version.response.tx_hash.clone(),consumed_by_tx:version.response.consumed_by_tx.clone(),manager_hash20:name.manager.prefix20(),block_number:version.response.block_number,timestamp:version.response.timestamp.clone()});
                     let witness=tx.witnesses.get(index).ok_or_else(||anyhow::anyhow!(".cell records witness missing at output {index}"))?;
                     let records=ckbadger_indexer::parser::DotCellParser::parse_witness_records(witness,&name.records_hash)?;
                     let resolver=super::identities::DotCellPartyResolver::new(&state.store,&state.ckb_network);
-                    let owner=resolver.resolve(&name.owner_hash20).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;let manager=resolver.resolve(&name.manager_hash20).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;
-                    for (n,a,b) in [("layoutVersion",0,1),("recordsHash",1,33),("nextId",33,53),("expiredAt",53,58),("owner",58,78),("manager",78,98),("label",98,data.len())]{fields.push(field(&data,n,a,b)?)}
+                    let owner=resolver.resolve(&name.owner.prefix20()).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;let manager=resolver.resolve(&name.manager.prefix20()).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;
+                    // Store layout 15 (lane "protocol drift", V, "must
+                    // compile"): this byte map and its field meanings are
+                    // layout 3's, first byte 0x03; a version of another first
+                    // byte gets none here until the second dispatch reads the
+                    // parser's table for it (no field is labelled with
+                    // layout 3's words over layout 4's bytes).
+                    if name.first_byte==0x03 {for (n,a,b) in [("layoutVersion",0,1),("recordsHash",1,33),("nextId",33,53),("expiredAt",53,58),("owner",58,78),("manager",78,98),("label",98,data.len())]{fields.push(field(&data,n,a,b)?)}}
                     let records:Vec<_>=records.iter().map(super::identities::dotcell_record_response).collect();
-                    serde_json::json!({"name":format!("{}.cell",name.label),"label":name.label,"layoutVersion":name.layout_version,"expiredAt":name.expired_at.to_string(),"recordsHash":format!("0x{}",hex::encode(name.records_hash)),"nextId":format!("0x{}",hex::encode(name.next_id)),"owner":owner,"manager":manager,"records":records})
+                    serde_json::json!({"name":format!("{}.cell",name.label),"label":name.label,"layoutVersion":name.layout(),"expiredAt":name.expired_at.to_string(),"recordsHash":format!("0x{}",hex::encode(name.records_hash)),"nextId":format!("0x{}",hex::encode(name.next_id)),"owner":owner,"manager":manager,"records":records})
                 }
             };
             Ok(ProtocolVersion{cell:version.response.clone(),data_hex:format!("0x{}",hex::encode(data)),fields,decoded})

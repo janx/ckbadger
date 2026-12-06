@@ -3509,12 +3509,13 @@ pub(crate) fn list_identity_items_inner(
         )?;
 
         for (identity_id, entry) in &page_items {
+            // The owner's 20-byte prefix under either data layout (store
+            // layout 15; the second dispatch answers layout 4's whole lock
+            // hash).
             let (expired_at, owner_hash20) = match &entry.extra {
                 ckbadger_store::types::IdentityExtra::DotCell {
-                    expired_at,
-                    owner_hash20,
-                    ..
-                } => (Some(*expired_at), *owner_hash20),
+                    expired_at, owner, ..
+                } => (Some(*expired_at), owner.prefix20()),
                 _ => {
                     return Err(ApiError::internal(format!(
                         ".cell identity has wrong extra variant: identity_id=0x{}",

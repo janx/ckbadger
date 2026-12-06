@@ -317,8 +317,10 @@ fn protocol_facts_heap_bytes(facts: &CellProtocolFacts) -> u64 {
         }
         CellProtocolFacts::Dotbit(facts) => string_bytes(&facts.account),
         CellProtocolFacts::BitCell(facts) => facts.account.capacity() as u64,
+        // The boxed facts themselves, then what they hold.
         CellProtocolFacts::DotCell(facts) => {
-            facts.name.label.capacity() as u64
+            std::mem::size_of::<crate::parser::protocol_cell::DotCellProtocolFacts>() as u64
+                + facts.name.label.capacity() as u64
                 + facts
                     .records
                     .iter()

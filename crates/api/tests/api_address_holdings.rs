@@ -847,10 +847,12 @@ async fn address_named_dotcell_rights_do_not_add_physical_identity_cells_or_capa
             extra: IdentityExtra::DotCell {
                 label: "named".into(),
                 namespace_args: [0; 20],
-                layout_version: 1,
+                first_byte: 1,
                 expired_at: 1_950_000_000,
-                owner_hash20: owner[..20].try_into().unwrap(),
-                manager_hash20: [0; 20],
+                owner: ckbadger_store::types::ParticipantId::LockPrefix(
+                    owner[..20].try_into().unwrap(),
+                ),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: vec![],

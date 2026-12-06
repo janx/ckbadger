@@ -1571,10 +1571,29 @@ pub fn identity_display_name(standard: IdentityStandard) -> &'static str {
 
 // ── `.cell` (DotCell) name cell types ───────────────────────────────────────
 //
-// The cell layout these describe is spec §1.2, verified byte-for-byte on both
-// networks on 2026-09-23. They live in the store crate because the identity
-// entry (`IdentityExtra::DotCell`) is built from exactly these fields and both
-// the indexer's parser and the API's read path must speak one vocabulary.
+// The cell layouts these describe are data layout 3 (spec §1.2, verified
+// byte-for-byte on both networks on 2026-09-23) and data layout 4 (read from
+// 219 testnet outputs, 2026-12-05; no public source). The offset tables are
+// the parser's (`ckbadger_indexer::parser::dotcell`). They live in the store
+// crate because the identity entry (`IdentityExtra::DotCell`) is built from
+// exactly these fields and both the indexer's parser and the API's read path
+// must speak one vocabulary.
+
+/// The data layout of a `.cell` name cell: its data's first byte with the high
+/// bit cleared. THE one derivation of the layout from the first byte (the
+/// parser's dispatch to an offset table and every reader of a stored name ask
+/// it); [`dotcell_first_byte_high_bit`] is the rest of the byte.
+pub fn dotcell_layout(first_byte: u8) -> u8 {
+    first_byte & 0x7f
+}
+
+/// The high bit of a `.cell` name cell's first byte. THE one derivation. The
+/// index keeps the byte as the chain has it and gives this bit no meaning: what
+/// it means is not known (testnet's names have carried it since block
+/// 23,213,534 on some writes and not on others; observed, no source).
+pub fn dotcell_first_byte_high_bit(first_byte: u8) -> bool {
+    first_byte & 0x80 != 0
+}
 
 /// One decoded record from a name cell's witness payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1590,12 +1609,20 @@ pub struct DotCellRecord {
 /// `id` is derived, not stored on chain: `blake2b(label)[..20]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DotCellNameData {
-    pub layout_version: u8,
+    /// The data's first byte, as the chain has it: its layout is
+    /// [`Self::layout`], its high bit [`Self::first_byte_high_bit`].
+    pub first_byte: u8,
     pub records_hash: [u8; 32],
     pub next_id: [u8; 20],
     pub expired_at: u64,
-    pub owner_hash20: [u8; 20],
-    pub manager_hash20: [u8; 20],
+    /// The owner, at the width the chain stores it: the first 20 bytes of
+    /// the owner's lock script hash under layout 3
+    /// ([`ParticipantId::LockPrefix`]), the whole lock script hash under
+    /// layout 4 ([`ParticipantId::Lock`]). Never padded, never cut; the
+    /// 20-byte prefix is derived ([`ParticipantId::prefix20`]).
+    pub owner: ParticipantId,
+    /// The manager, at the width the chain stores it (as [`Self::owner`]).
+    pub manager: ParticipantId,
     pub label: String,
     pub id: [u8; 20],
 }
@@ -1614,6 +1641,16 @@ pub fn derive_dotcell_id(label: &str) -> [u8; 20] {
 }
 
 impl DotCellNameData {
+    /// The data layout ([`dotcell_layout`] of the first byte).
+    pub fn layout(&self) -> u8 {
+        dotcell_layout(self.first_byte)
+    }
+
+    /// The first byte's high bit ([`dotcell_first_byte_high_bit`]).
+    pub fn first_byte_high_bit(&self) -> bool {
+        dotcell_first_byte_high_bit(self.first_byte)
+    }
+
     /// The ring root carries an empty label. It is protocol infrastructure,
     /// not an identity.
     pub fn is_root(&self) -> bool {
@@ -1653,19 +1690,21 @@ pub enum IdentityExtra {
     },
     /// did:ckb identity: reserved for future fields.
     DidCkb,
-    /// `.cell` name. Ownership is stored exactly as the chain stores it — two
-    /// 20-byte lock-hash prefixes — and `IdentityEntry.owner_lock_hash` stays
-    /// `None`, because the chain never gives a full hash here.
+    /// `.cell` name. Ownership is stored exactly as the chain stores it: the
+    /// owner and the manager each a 20-byte lock-hash prefix under data layout
+    /// 3, a whole lock hash under layout 4 ([`DotCellNameData::owner`]).
     DotCell {
         /// "alice" or "shop.alice"; `IdentityEntry.name` is this + ".cell".
         label: String,
         /// The deployment's type-script args.
         namespace_args: [u8; 20],
-        layout_version: u8,
+        /// The data's first byte, as the chain has it
+        /// ([`DotCellNameData::first_byte`]).
+        first_byte: u8,
         /// Unix seconds (u40 on chain).
         expired_at: u64,
-        owner_hash20: [u8; 20],
-        manager_hash20: [u8; 20],
+        owner: ParticipantId,
+        manager: ParticipantId,
         next_id: [u8; 20],
         records_hash: [u8; 32],
         /// Decoded from the creating transaction's witness, hash-verified.
@@ -2893,8 +2932,10 @@ pub struct ItemDelta {
     pub negative: bool,
 }
 
-/// 交易影响到的一方。`Lock` 是交易里某个 cell 的 lock hash；`LockPrefix` 是协议在
-/// 数据或 args 里以 lock hash 前 20 字节指名的一方。变体顺序即排序顺序。
+/// 交易影响到的一方。`Lock` 是完整的 lock hash：交易里某个 cell 的 lock，或协议在
+/// 数据或 args 里以完整 lock hash 指名的一方（`.cell` 布局 4 的 owner / manager）；
+/// `LockPrefix` 是协议以 lock hash 前 20 字节指名的一方（`.cell` 布局 3）。变体顺序即
+/// 排序顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ParticipantId {
     Lock([u8; 32]),
@@ -2938,6 +2979,22 @@ impl ParticipantId {
         let mut out = [0u8; 20];
         out.copy_from_slice(&self.as_bytes()[..20]);
         out
+    }
+
+    /// Whether two parties are one: two whole lock hashes when they are
+    /// equal, two prefixes when they are equal, and a prefix and a whole lock
+    /// hash when the prefix is that hash's first 20 bytes (a protocol naming a
+    /// party by the first 20 bytes of its lock hash names that lock's party).
+    /// THE one answer: the `.cell` classifier asks it whether a name's owner or
+    /// manager changed (and through it the expired-takeover test), and the
+    /// activity builder merges the parties a transaction names by it.
+    pub fn is_same_party(&self, other: &ParticipantId) -> bool {
+        match (self, other) {
+            (Self::Lock(a), Self::Lock(b)) => a == b,
+            (Self::LockPrefix(a), Self::LockPrefix(b)) => a == b,
+            (Self::Lock(hash), Self::LockPrefix(prefix))
+            | (Self::LockPrefix(prefix), Self::Lock(hash)) => hash[..20] == prefix[..],
+        }
     }
 }
 
@@ -4527,12 +4584,12 @@ mod tests {
     #[test]
     fn dotcell_name_data_reports_root_and_sub_name_parent() {
         let mut name = DotCellNameData {
-            layout_version: 3,
+            first_byte: 3,
             records_hash: [0u8; 32],
             next_id: [0u8; 20],
             expired_at: 0,
-            owner_hash20: [0u8; 20],
-            manager_hash20: [0u8; 20],
+            owner: ParticipantId::LockPrefix([0u8; 20]),
+            manager: ParticipantId::LockPrefix([0u8; 20]),
             label: String::new(),
             id: derive_dotcell_id(""),
         };
@@ -5950,6 +6007,56 @@ mod tests {
 #[cfg(test)]
 mod participant_model_tests {
     use super::*;
+
+    /// One party: two whole lock hashes when equal, two prefixes when equal,
+    /// a prefix and a whole lock hash when the prefix is its first 20 bytes;
+    /// either order.
+    #[test]
+    fn is_same_party_matches_widths_by_their_common_prefix() {
+        let h = [0xABu8; 32];
+        let mut tail = h;
+        tail[31] = 0x00; // the same first 20 bytes, another lock
+        let mut p = [0u8; 20];
+        p.copy_from_slice(&h[..20]);
+        let mut q = p;
+        q[19] ^= 1;
+        let lock = ParticipantId::Lock;
+        let prefix = ParticipantId::LockPrefix;
+        assert!(lock(h).is_same_party(&lock(h)));
+        assert!(
+            !lock(h).is_same_party(&lock(tail)),
+            "two whole hashes compare whole"
+        );
+        assert!(prefix(p).is_same_party(&prefix(p)));
+        assert!(!prefix(p).is_same_party(&prefix(q)));
+        assert!(prefix(p).is_same_party(&lock(h)));
+        assert!(lock(h).is_same_party(&prefix(p)));
+        assert!(
+            prefix(p).is_same_party(&lock(tail)),
+            "a prefix names any lock it begins"
+        );
+        assert!(!prefix(q).is_same_party(&lock(h)));
+        assert!(!lock(h).is_same_party(&prefix(q)));
+    }
+
+    /// The first byte of a `.cell` name cell: the layout is the byte with its
+    /// high bit cleared, and the high bit is the rest; nothing else.
+    #[test]
+    fn a_dotcell_first_byte_is_its_layout_and_its_high_bit() {
+        for (byte, layout, high_bit) in [
+            (0x03u8, 3u8, false),
+            (0x04, 4, false),
+            (0x83, 3, true),
+            (0x84, 4, true),
+            (0x05, 5, false),
+            (0x80, 0, true),
+            (0xff, 0x7f, true),
+            (0x00, 0, false),
+        ] {
+            assert_eq!(dotcell_layout(byte), layout, "0x{byte:02x}");
+            assert_eq!(dotcell_first_byte_high_bit(byte), high_bit, "0x{byte:02x}");
+        }
+    }
 
     #[test]
     fn participant_id_matches_full_hash_and_prefix() {

@@ -92,7 +92,9 @@ pub mod reason_code {
     pub const DOTCELL_FOREIGN_NAMESPACE: u8 = 20;
     /// `.cell` name: data of `detail` bytes, shorter than the header.
     pub const DOTCELL_DATA_TOO_SHORT: u8 = 21;
-    /// `.cell` name: a layout version byte the read does not know, `detail`.
+    /// `.cell` name: a first byte that is no data layout the read knows,
+    /// `detail` that byte as the chain has it (the read knows 0x03, 0x04,
+    /// 0x83, 0x84: layouts 3 and 4, with or without the byte's high bit).
     pub const DOTCELL_UNSUPPORTED_LAYOUT: u8 = 22;
     /// `.cell` name: the label is not UTF-8; `detail` is the length of its
     /// valid prefix.

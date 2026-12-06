@@ -4,9 +4,16 @@
 //!
 //! Testnet tx `0x13a8b53a…e671` (`dotcell_fixtures::T10_EDIT_INTO_LAYOUT_4`)
 //! rewrote the `.cell` name `up1127consent` from data layout 3 into layout
-//! 4, which the read refuses. Before layout 15 both sync paths recorded the
-//! name as recycled: a `dotcell:recycle` action, the identity row not live,
-//! its owner index row gone, `-1` for its owner. The chain says none of that.
+//! 4, which the read then refused. Before layout 15 both sync paths recorded
+//! the name as recycled: a `dotcell:recycle` action, the identity row not
+//! live, its owner index row gone, `-1` for its owner. The chain says none of
+//! that.
+//!
+//! The read knows layout 4 now (lane "protocol drift", V), so the freeze and
+//! the way back are driven here by the same transaction with ONE byte changed,
+//! stated where it is: its output 0's first byte 0x04 → 0x05, a first byte the
+//! read does not know. The real bytes, unchanged, are two `edit_records` of
+//! the name (the real-shape tests, `dotcell_real_shapes`).
 
 use std::sync::Arc;
 
@@ -145,15 +152,30 @@ fn genesis_cellbase_hash() -> String {
     cellbase(0, vec![]).hash
 }
 
+/// T10 with ONE byte changed (lane "protocol drift", V): output 0's first
+/// byte, the name in layout 4 (0x04), becomes 0x05, a first byte the read
+/// does not know, so the read refuses that cell (reason: its first byte) and
+/// the name freezes as it did when the read knew layout 3 alone. Every other
+/// byte is the transaction's own, and its hash stays.
+pub(crate) fn t10_with_an_unknown_first_byte() -> TransactionView {
+    let mut tx = fixture::T10_EDIT_INTO_LAYOUT_4.transaction();
+    assert!(
+        tx.outputs_data[0].starts_with("0x04"),
+        "T10's output 0 is the name in layout 4"
+    );
+    tx.outputs_data[0] = format!("0x05{}", &tx.outputs_data[0][4..]);
+    tx
+}
+
 /// The chain of the real case: block 1 creates the name `up1127consent` in
 /// layout 3 at the out point the real transaction spends (output 1 of
 /// `0x4318938d…`, with that transaction's witness 1, which carries its
 /// records); block 2 creates the plain cell it spends (output 2 of
-/// `0x5465972d…`); block 3 is the real transaction. The first two carry the
-/// real transactions' hashes, the cells the real transaction spends, and
-/// inputs from the genesis funding (the seams take a transaction's hash as
-/// given).
-fn real_case_chain() -> Vec<BlockResponseWithCycles> {
+/// `0x5465972d…`); block 3 is the transaction (`third`: the real one, or T10
+/// with its output's first byte changed). The first two carry the real
+/// transactions' hashes, the cells the real transaction spends, and inputs
+/// from the genesis funding (the seams take a transaction's hash as given).
+fn real_case_chain(third: TransactionView) -> Vec<BlockResponseWithCycles> {
     let tx = &fixture::T10_EDIT_INTO_LAYOUT_4;
     let (name_creator, name_index) = tx.input_outpoints[0];
     let (plain_creator, plain_index) = tx.input_outpoints[1];
@@ -189,7 +211,7 @@ fn real_case_chain() -> Vec<BlockResponseWithCycles> {
         block(0, vec![]),
         block(1, vec![create_name]),
         block(2, vec![create_plain]),
-        block(3, vec![tx.transaction()]),
+        block(3, vec![third]),
     ]
 }
 
@@ -257,10 +279,16 @@ fn up1127consent_id() -> [u8; 20] {
     ckbadger_store::types::derive_dotcell_id("up1127consent")
 }
 
-/// The name's owner in layout 3: `owner_hash20` of T10's input 0.
+/// The name's owner in layout 3: the 20-byte owner of T10's input 0.
 fn up1127consent_owner20() -> [u8; 20] {
     let data = parse_hex_to_bytes(fixture::T10_EDIT_INTO_LAYOUT_4.inputs[0].data);
     data[58..78].try_into().unwrap()
+}
+
+/// The name's owner in layout 4: the whole lock hash of T11's output 0.
+fn up1127consent_owner32() -> [u8; 32] {
+    let data = parse_hex_to_bytes(fixture::T11_EDIT_AFTER_LAYOUT_4.outputs[0].data);
+    data[58..90].try_into().unwrap()
 }
 
 /// What the store says the real transaction did to `up1127consent`.
@@ -318,8 +346,12 @@ fn assert_the_name_is_not_recorded_as_gone(path: &str, store: &CkbadgerStore) {
         .expect("the name's row");
     assert!(row.is_live, "{path}: the name's row is not live");
     match &row.extra {
-        IdentityExtra::DotCell { owner_hash20, .. } => {
-            assert_eq!(*owner_hash20, owner20, "{path}: the owner changed")
+        IdentityExtra::DotCell { owner, .. } => {
+            assert_eq!(
+                *owner,
+                ParticipantId::LockPrefix(owner20),
+                "{path}: the owner changed"
+            )
         }
         other => panic!("{path}: {other:?}"),
     }
@@ -352,13 +384,14 @@ fn assert_the_name_is_not_recorded_as_gone(path: &str, store: &CkbadgerStore) {
         "{path}: the unread mark"
     );
     // The new cell is an ordinary cell whose marker names the protocol and
-    // the reason: a `.cell` name of layout 4.
+    // the reason: a `.cell` name whose first byte (0x05) is no layout the
+    // read knows.
     assert_eq!(
         store.get_unreadable_protocol_outpoint(&tx_hash, 0).unwrap(),
         Some(ckbadger_store::UnreadableProtocolMarker {
             protocol: ckbadger_store::unread::protocol_code::DOTCELL_NAME,
             reason: ckbadger_store::unread::reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
-            detail: 4,
+            detail: 0x05,
         }),
         "{path}: the marker"
     );
@@ -388,57 +421,51 @@ fn assert_the_name_is_not_recorded_as_gone(path: &str, store: &CkbadgerStore) {
 
 /// T-0: the real transaction, on both sync paths. Red on store layout 14
 /// (both paths recorded `dotcell:recycle`, the row not live, the owner
-/// index row gone, `-1` for the owner).
+/// index row gone, `-1` for the owner). Re-pointed (lane "protocol drift",
+/// V; it was `the_real_edit_into_layout_4_leaves_the_name_held_on_both_sync_paths`):
+/// the read knows layout 4 now, so the successor the read cannot read is T10's
+/// output 0 with its first byte changed to 0x05 ([`t10_with_an_unknown_first_byte`]);
+/// every assertion stands, the marker's detail is that byte.
 #[tokio::test]
-async fn the_real_edit_into_layout_4_leaves_the_name_held_on_both_sync_paths() {
+async fn an_edit_into_a_first_byte_the_read_does_not_know_leaves_the_name_held_on_both_sync_paths()
+{
     let _guard = crate::db::writer::activities::test_detector_override::without_extra_detectors();
-    let chain = real_case_chain();
-    // The read refuses the new cell for its layout byte, and reads the
-    // spent one.
-    let output = &fixture::T10_EDIT_INTO_LAYOUT_4.outputs[0];
-    assert_eq!(parse_hex_to_bytes(output.data)[0], 4);
+    let chain = real_case_chain(t10_with_an_unknown_first_byte());
+    // The read refuses the new cell for its first byte, and reads the spent
+    // one.
+    let output = &chain[3].block.transactions[1].outputs_data[0];
+    assert_eq!(parse_hex_to_bytes(output)[0], 0x05);
     let bulk = bulk_store(&chain);
     assert_the_name_is_not_recorded_as_gone("bulk", &bulk.domain);
     let live = live_store(&chain).await;
     assert_the_name_is_not_recorded_as_gone("live", &live.domain);
 }
 
-/// T11 (`dotcell_fixtures::T11_EDIT_AFTER_LAYOUT_4`, the real transaction that
-/// consumed `up1127consent`'s layout-4 cell next) with ONE synthetic step:
-/// its output 0, the name in layout 4, re-encoded in layout 3 — the layout
-/// byte 4 → 3, and the 32-byte owner `[58..90]` and manager `[90..122]` cut
-/// to their first 20 bytes (layout 3's `[58..78]`, `[78..98]`); the records
-/// hash, the next id, the expiry and the label are its own bytes, and its
-/// witness 0 (the records) is real. With the read as it is (layout 3 only)
-/// every later cell of the name is unreadable too: this is the cell a read
-/// that knows the name's layout would read, the way back on real bytes.
-fn t11_with_output0_in_layout_3() -> TransactionView {
-    let mut tx = fixture::T11_EDIT_AFTER_LAYOUT_4.transaction();
-    let v4 = parse_hex_to_bytes(fixture::T11_EDIT_AFTER_LAYOUT_4.outputs[0].data);
-    assert_eq!(v4[0], 4, "T11's output 0 is the name in layout 4");
-    let mut v3 = vec![3u8];
-    v3.extend_from_slice(&v4[1..58]);
-    v3.extend_from_slice(&v4[58..78]);
-    v3.extend_from_slice(&v4[90..110]);
-    v3.extend_from_slice(&v4[122..]);
-    tx.outputs_data[0] = format!("0x{}", hex::encode(v3));
-    tx
-}
-
-/// T, step 5, the real shape: T10 froze `up1127consent`; the next real
-/// transaction of the name, its output read again (above), is an
-/// `edit_records` of the frozen name (its records hash changed, its owner
-/// did not), on both sync paths: no register, no recycle, no unread, nobody
-/// gains or loses the name, the row live and held as before, its mark
-/// cleared, the collection's unread count back to 0.
+/// T, step 5, the real shape: T10 (its output's first byte changed to 0x05,
+/// [`t10_with_an_unknown_first_byte`]) froze `up1127consent`; the next real
+/// transaction of the name, T11 (`dotcell_fixtures::T11_EDIT_AFTER_LAYOUT_4`,
+/// its REAL bytes: its output 0 is the name in layout 4, which the read
+/// reads), spends that unreadable cell and is an `edit_records` of the frozen
+/// name (its records hash changed, its owner did not), on both sync paths:
+/// no register, no recycle, no unread, nobody gains or loses the name, the
+/// row live and held by the same owner (now stored whole, layout 4's
+/// width), its mark cleared, the collection's unread count back to 0.
+/// Re-pointed (lane "protocol drift", V): T11 took one synthetic step (its
+/// output re-encoded in layout 3) while the read knew layout 3 alone; it
+/// takes none now, and the freeze it reads back from is T10's with one byte
+/// changed.
 #[tokio::test]
 async fn the_real_way_back_of_up1127consent_is_an_edit_not_a_register() {
     let _guard = crate::db::writer::activities::test_detector_override::without_extra_detectors();
-    let mut chain = real_case_chain();
-    chain.push(block(4, vec![t11_with_output0_in_layout_3()]));
+    let mut chain = real_case_chain(t10_with_an_unknown_first_byte());
+    chain.push(block(
+        4,
+        vec![fixture::T11_EDIT_AFTER_LAYOUT_4.transaction()],
+    ));
     let tx_hash = parse_hex_to_bytes(fixture::T11_EDIT_AFTER_LAYOUT_4.tx_hash);
     let id = up1127consent_id();
     let owner20 = up1127consent_owner20();
+    let owner32 = up1127consent_owner32();
     for (path, stores) in [
         ("bulk", bulk_store(&chain)),
         ("live", live_store(&chain).await),
@@ -478,8 +505,12 @@ async fn the_real_way_back_of_up1127consent_is_an_edit_not_a_register() {
         assert!(row.is_live, "{path}: the name's row is live");
         assert_eq!(row.unread, None, "{path}: the unread mark is cleared");
         match &row.extra {
-            IdentityExtra::DotCell { owner_hash20, .. } => {
-                assert_eq!(*owner_hash20, owner20, "{path}: the owner")
+            IdentityExtra::DotCell { owner, .. } => {
+                assert_eq!(*owner, ParticipantId::Lock(owner32), "{path}: the owner");
+                assert!(
+                    owner.is_same_party(&ParticipantId::LockPrefix(owner20)),
+                    "{path}: the same owner as the frozen layout 3 name's"
+                );
             }
             other => panic!("{path}: {other:?}"),
         }

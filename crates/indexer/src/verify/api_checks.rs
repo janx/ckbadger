@@ -14628,7 +14628,7 @@ mod tests {
                 "assets/identities/dotcell/holders",
                 json!({
                     "data": [{
-                        "ownerHashPrefix": format!("0x{}", hex::encode(name.owner_hash20)),
+                        "ownerHashPrefix": format!("0x{}", hex::encode(name.owner.prefix20())),
                         "address": address,
                         "itemCount": 1,
                     }],

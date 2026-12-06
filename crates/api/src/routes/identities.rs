@@ -1255,13 +1255,18 @@ async fn get_dotcell_item_detail(
         records,
         parent_id,
     ) = match &entry.extra {
+        // Store layout 15 (lane "protocol drift", V, "must compile"): a name
+        // keeps its first byte and its owner and manager at the width its
+        // layout stores; this answer still names the layout number and
+        // resolves both parties by their 20-byte prefix, as before (the
+        // second dispatch answers the whole lock hash of layout 4).
         ckbadger_store::types::IdentityExtra::DotCell {
             label,
             namespace_args,
-            layout_version,
+            first_byte,
             expired_at,
-            owner_hash20,
-            manager_hash20,
+            owner,
+            manager,
             next_id,
             records_hash,
             records,
@@ -1269,10 +1274,10 @@ async fn get_dotcell_item_detail(
         } => (
             label.clone(),
             *namespace_args,
-            *layout_version,
+            ckbadger_store::types::dotcell_layout(*first_byte),
             *expired_at,
-            *owner_hash20,
-            *manager_hash20,
+            owner.prefix20(),
+            manager.prefix20(),
             *next_id,
             *records_hash,
             records.clone(),

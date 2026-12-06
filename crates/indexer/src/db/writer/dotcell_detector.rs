@@ -231,11 +231,11 @@ fn sale_instances(
 /// writers (which restart `created_at` on a takeover).
 pub(crate) fn is_expired_takeover(
     previous_expired_at: u64,
-    previous_owner20: &[u8; 20],
-    next_owner20: &[u8; 20],
+    previous_owner: &ParticipantId,
+    next_owner: &ParticipantId,
     block_timestamp_ms: i64,
 ) -> Result<bool> {
-    if previous_owner20 == next_owner20 {
+    if previous_owner.is_same_party(next_owner) {
         return Ok(false);
     }
     let block_seconds = u64::try_from(block_timestamp_ms)
@@ -449,8 +449,8 @@ pub(crate) fn classify_dotcell_transitions(
                 id,
                 label: name.label.clone(),
                 kind: DotCellTransitionKind::Register {
-                    owner20: name.owner_hash20,
-                    manager20: name.manager_hash20,
+                    owner20: name.owner.prefix20(),
+                    manager20: name.manager.prefix20(),
                     expired_at: name.expired_at,
                     parent_id: name.parent_id(),
                     relinked: relinks.into_new_next.get(&id).copied(),
@@ -458,7 +458,7 @@ pub(crate) fn classify_dotcell_transitions(
                 changes: vec!["created"],
                 // A registration assigns the manager, so the manager gained a
                 // right here even when it is the owner themselves.
-                manager_changed_to: Some(name.manager_hash20),
+                manager_changed_to: Some(name.manager.prefix20()),
             },
             // Consumed with no readable cell of the name: frozen (the one
             // rule both sync paths applied to the name's row) when the
@@ -495,7 +495,7 @@ pub(crate) fn classify_dotcell_transitions(
                 id,
                 label: previous.label.clone(),
                 kind: DotCellTransitionKind::Recycle {
-                    owner20: previous.owner_hash20,
+                    owner20: previous.owner.prefix20(),
                     relinked: relinks.away_from_old_next.get(&id).copied(),
                 },
                 changes: vec!["removed"],
@@ -512,10 +512,10 @@ pub(crate) fn classify_dotcell_transitions(
                     );
                 }
                 let mut changes: Vec<&'static str> = Vec::new();
-                if previous.owner_hash20 != name.owner_hash20 {
+                if previous.owner.prefix20() != name.owner.prefix20() {
                     changes.push("owner");
                 }
-                if previous.manager_hash20 != name.manager_hash20 {
+                if previous.manager.prefix20() != name.manager.prefix20() {
                     changes.push("manager");
                 }
                 if previous.expired_at != name.expired_at {
@@ -530,7 +530,7 @@ pub(crate) fn classify_dotcell_transitions(
 
                 let kinds = if !changes.is_empty() && changes.iter().all(|c| *c == "next") {
                     vec![DotCellTransitionKind::RingLink]
-                } else if previous.owner_hash20 != name.owner_hash20 {
+                } else if previous.owner.prefix20() != name.owner.prefix20() {
                     owner_change_kinds(previous, name, &sales, tx.timestamp)?
                 } else if name.expired_at > previous.expired_at {
                     vec![DotCellTransitionKind::Renew {
@@ -544,10 +544,10 @@ pub(crate) fn classify_dotcell_transitions(
                     }]
                 } else if previous.records_hash != name.records_hash {
                     vec![DotCellTransitionKind::EditRecords]
-                } else if previous.manager_hash20 != name.manager_hash20 {
+                } else if previous.manager.prefix20() != name.manager.prefix20() {
                     vec![DotCellTransitionKind::EditManager {
-                        from20: previous.manager_hash20,
-                        to20: name.manager_hash20,
+                        from20: previous.manager.prefix20(),
+                        to20: name.manager.prefix20(),
                     }]
                 } else {
                     vec![DotCellTransitionKind::Touch]
@@ -557,8 +557,8 @@ pub(crate) fn classify_dotcell_transitions(
                 // re-list). Every step carries the tx's whole list of changes;
                 // the manager the tx hands the name to is named once, on the
                 // step that leaves it there.
-                let manager_changed_to =
-                    (previous.manager_hash20 != name.manager_hash20).then_some(name.manager_hash20);
+                let manager_changed_to = (previous.manager.prefix20() != name.manager.prefix20())
+                    .then_some(name.manager.prefix20());
                 let last = kinds.len() - 1;
                 for (i, kind) in kinds.into_iter().enumerate() {
                     out.push(DotCellTransition {
@@ -609,17 +609,17 @@ fn owner_change_kinds(
 ) -> Result<Vec<DotCellTransitionKind>> {
     if is_expired_takeover(
         previous.expired_at,
-        &previous.owner_hash20,
-        &name.owner_hash20,
+        &previous.owner,
+        &name.owner,
         block_timestamp_ms,
     )? {
         return Ok(vec![DotCellTransitionKind::Takeover {
-            from20: previous.owner_hash20,
-            to20: name.owner_hash20,
+            from20: previous.owner.prefix20(),
+            to20: name.owner.prefix20(),
         }]);
     }
-    let from_sale = sales.get(&previous.owner_hash20);
-    let to_sale = sales.get(&name.owner_hash20);
+    let from_sale = sales.get(&previous.owner.prefix20());
+    let to_sale = sales.get(&name.owner.prefix20());
     let leave_sale = |sale_hash20: [u8; 20], (seller32, price): ([u8; 32], u64), to20: [u8; 20]| {
         if to20[..] == seller32[..20] {
             DotCellTransitionKind::CancelSale {
@@ -641,25 +641,29 @@ fn owner_change_kinds(
         (Some(&from), Some(&(seller32, price))) => {
             let intermediate: [u8; 20] = seller32[..20].try_into().expect("20 bytes");
             vec![
-                leave_sale(previous.owner_hash20, from, intermediate),
+                leave_sale(previous.owner.prefix20(), from, intermediate),
                 DotCellTransitionKind::List {
                     from_owner20: intermediate,
-                    sale_hash20: name.owner_hash20,
+                    sale_hash20: name.owner.prefix20(),
                     seller32,
                     price,
                 },
             ]
         }
         (None, Some(&(seller32, price))) => vec![DotCellTransitionKind::List {
-            from_owner20: previous.owner_hash20,
-            sale_hash20: name.owner_hash20,
+            from_owner20: previous.owner.prefix20(),
+            sale_hash20: name.owner.prefix20(),
             seller32,
             price,
         }],
-        (Some(&from), None) => vec![leave_sale(previous.owner_hash20, from, name.owner_hash20)],
+        (Some(&from), None) => vec![leave_sale(
+            previous.owner.prefix20(),
+            from,
+            name.owner.prefix20(),
+        )],
         (None, None) => vec![DotCellTransitionKind::Transfer {
-            from20: previous.owner_hash20,
-            to20: name.owner_hash20,
+            from20: previous.owner.prefix20(),
+            to20: name.owner.prefix20(),
         }],
     })
 }
@@ -1332,13 +1336,13 @@ mod tests {
                     let namespace_args: [u8; 20] = self.type_args.as_deref()?.try_into().ok()?;
                     let name = DotCellParser::parse_name_data(&self.data).ok()?;
                     is_name_cell.then(|| {
-                        CellProtocolFacts::DotCell(
+                        CellProtocolFacts::DotCell(Box::new(
                             crate::parser::protocol_cell::DotCellProtocolFacts {
                                 name,
                                 namespace_args,
                                 records: Vec::new(),
                             },
-                        )
+                        ))
                     })
                 })
                 .as_ref()
@@ -1431,14 +1435,17 @@ mod tests {
     }
 
     /// Lane "protocol drift", T, step 6: the real edit of `up1127consent`
-    /// into layout 4 (T10). With the transaction's unreadable output under
-    /// the name's type script in the set (`TxView::unread_item_type_scripts`),
-    /// the consumed name passed out of the read: one `unread` action, no
-    /// party gains or loses it, and its collection action is an update.
-    /// Without the set (the base, and the tx-pool mirror) the same view
-    /// reads as a recycle.
+    /// (T10). With the transaction's unreadable output under the name's type
+    /// script in the set (`TxView::unread_item_type_scripts`), the consumed
+    /// name passed out of the read: one `unread` action, no party gains or
+    /// loses it, and its collection action is an update. Without the set (the
+    /// base, and the tx-pool mirror) the same view reads as a recycle.
+    /// Re-pointed (lane "protocol drift", V; it was
+    /// `the_real_edit_into_layout_4_is_unread_not_a_recycle`): the read knows
+    /// layout 4 now, so output 0's first byte is changed from 0x04 to 0x05, a
+    /// first byte it does not know; every other byte is T10's.
     #[test]
-    fn the_real_edit_into_layout_4_is_unread_not_a_recycle() {
+    fn an_edit_into_a_first_byte_the_read_does_not_know_is_unread_not_a_recycle() {
         let network = crate::parser::registry::Network::Testnet;
         let tx = &crate::parser::test_helpers::real_dotcell::T10_EDIT_INTO_LAYOUT_4;
         // The bridge decodes a fixture's name cells; output 0 is the one the
@@ -1452,6 +1459,11 @@ mod tests {
             },
         );
         unreadable.data = parse_hex_to_bytes(tx.outputs[0].data);
+        assert_eq!(
+            unreadable.data[0], 0x04,
+            "T10's output 0 is the name in layout 4"
+        );
+        unreadable.data[0] = 0x05;
         let owned = OwnedTx {
             tx_hash: parse_hex_to_bytes(tx.tx_hash),
             block_hash: parse_hex_to_bytes(tx.block_hash),
@@ -1463,7 +1475,10 @@ mod tests {
             outputs: vec![unreadable, OwnedCell::from_fixture(network, &tx.outputs[1])],
         };
         let mut view = owned.view();
-        assert!(view.outputs[0].item.is_none(), "layout 4 is not read");
+        assert!(
+            view.outputs[0].item.is_none(),
+            "a first byte the read does not know is not read"
+        );
         let unread = view.outputs[0].type_script_hash.expect("a typed output");
         view.unread_item_type_scripts = vec![unread];
         let transitions = classify_dotcell_transitions(network, &view).unwrap();

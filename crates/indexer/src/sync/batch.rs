@@ -6820,11 +6820,11 @@ mod consumed_daily_item_tests {
                 account: "eight.bit".to_string(),
                 expired_at: 0,
             }),
-            CellProtocolFacts::DotCell(DotCellProtocolFacts {
+            CellProtocolFacts::DotCell(Box::new(DotCellProtocolFacts {
                 name,
                 namespace_args: [9; 20],
                 records: Vec::new(),
-            }),
+            })),
             CellProtocolFacts::XudtExtensions(Vec::new()),
         ];
         let mut tags_seen = Vec::new();
@@ -12028,11 +12028,7 @@ mod tests {
                 .expect("maria");
             assert!(maria.is_live);
             match &maria.extra {
-                IdentityExtra::DotCell {
-                    next_id,
-                    owner_hash20,
-                    ..
-                } => {
+                IdentityExtra::DotCell { next_id, owner, .. } => {
                     assert_eq!(
                         next_id.to_vec(),
                         crate::rpc::parse_hex_to_bytes(
@@ -12040,7 +12036,10 @@ mod tests {
                         ),
                         "the ring relink is undone"
                     );
-                    assert_eq!(*owner_hash20, maria_owner);
+                    assert_eq!(
+                        *owner,
+                        ckbadger_store::types::ParticipantId::LockPrefix(maria_owner)
+                    );
                 }
                 other => panic!("{other:?}"),
             }
@@ -12669,11 +12668,11 @@ mod tests {
             assert!(maria.is_live);
             let (maria_owner, maria_records, maria_next) = match &maria.extra {
                 IdentityExtra::DotCell {
-                    owner_hash20,
+                    owner,
                     records,
                     next_id,
                     ..
-                } => (*owner_hash20, records.len(), *next_id),
+                } => (owner.prefix20(), records.len(), *next_id),
                 other => panic!("{other:?}"),
             };
             assert_eq!(
@@ -12692,7 +12691,7 @@ mod tests {
                 .unwrap()
                 .expect("joaom.cell indexed");
             let joaom_owner = match &joaom.extra {
-                IdentityExtra::DotCell { owner_hash20, .. } => *owner_hash20,
+                IdentityExtra::DotCell { owner, .. } => owner.prefix20(),
                 other => panic!("{other:?}"),
             };
             assert_eq!(

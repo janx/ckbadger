@@ -1136,10 +1136,19 @@ fn dotcell_decode(
     name: &ckbadger_store::types::DotCellNameData,
 ) -> anyhow::Result<Option<CellDeterministicDecode>> {
     use ckbadger_indexer::parser::dotcell::{
-        DOTCELL_EXPIRY_RANGE, DOTCELL_HEADER_LEN, DOTCELL_LAYOUT_VERSION_RANGE,
-        DOTCELL_MANAGER_RANGE, DOTCELL_NEXT_ID_RANGE, DOTCELL_OWNER_RANGE,
-        DOTCELL_RECORDS_HASH_RANGE, DOTCELL_ZERO_ID,
+        DOTCELL_FIRST_BYTE_RANGE, DOTCELL_LAYOUT_3, DOTCELL_ZERO_ID,
     };
+
+    // Store layout 15 (lane "protocol drift", V, "must compile"): the
+    // segment words below are layout 3's, first byte 0x03 (an owner of "first
+    // 20 bytes", a "layout version" byte). A name of another first byte gets
+    // no byte map here until the second dispatch writes its words from the
+    // parser's table; no segment is labelled with layout 3's words over
+    // layout 4's bytes.
+    if name.first_byte != 0x03 {
+        return Ok(None);
+    }
+    let table = &DOTCELL_LAYOUT_3;
 
     let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
     let segment = |label: &str,
@@ -1170,11 +1179,11 @@ fn dotcell_decode(
     } else {
         hex(&name.next_id)
     };
-    let owner = hex(&name.owner_hash20);
-    let manager = if name.manager_hash20 == name.owner_hash20 {
-        format!("{} (same as owner)", hex(&name.manager_hash20))
+    let owner = hex(name.owner.as_bytes());
+    let manager = if name.manager == name.owner {
+        format!("{} (same as owner)", hex(name.manager.as_bytes()))
     } else {
-        format!("{} (delegated)", hex(&name.manager_hash20))
+        format!("{} (delegated)", hex(name.manager.as_bytes()))
     };
     let label = if name.is_root() {
         "(empty)".to_string()
@@ -1189,44 +1198,44 @@ fn dotcell_decode(
     let segments = vec![
         segment(
             "layout_version",
-            DOTCELL_LAYOUT_VERSION_RANGE,
+            DOTCELL_FIRST_BYTE_RANGE,
             "Layout version (u8)",
-            name.layout_version.to_string(),
+            name.layout().to_string(),
         ),
         segment(
             "records_hash",
-            DOTCELL_RECORDS_HASH_RANGE,
+            table.records_hash.clone(),
             "blake2b of the records payload, carried in WitnessArgs.output_type of the \
              creating transaction's witness at this output index",
             hex(&name.records_hash),
         ),
         segment(
             "next_id",
-            DOTCELL_NEXT_ID_RANGE,
+            table.next_id.clone(),
             "Next name id in the ordered uniqueness ring (zero = end of ring)",
             next_id.clone(),
         ),
         segment(
             "expired_at",
-            DOTCELL_EXPIRY_RANGE,
+            table.expiry.clone(),
             "Expiry, unix seconds (u40 little-endian)",
             format!("{expired_at} (unix {})", name.expired_at),
         ),
         segment(
             "owner_hash20",
-            DOTCELL_OWNER_RANGE,
+            table.owner.clone(),
             "Owner: first 20 bytes of the owner's lock script hash",
             owner.clone(),
         ),
         segment(
             "manager_hash20",
-            DOTCELL_MANAGER_RANGE,
+            table.manager.clone(),
             "Manager: first 20 bytes of the manager's lock script hash",
             manager,
         ),
         segment(
             "label",
-            DOTCELL_HEADER_LEN..data.len(),
+            table.header_len..data.len(),
             "Name label, UTF-8 (empty only on the ring root); id = blake2b(label)[..20]",
             label,
         ),
@@ -1250,7 +1259,8 @@ fn dotcell_decode(
         summary: format!(
             "{}.cell name cell (layout v{}); owner {owner}; expires {expired_at}; records are in \
              the creating transaction's witness at this output index",
-            name.label, name.layout_version
+            name.label,
+            name.layout()
         ),
         segments,
     }))
