@@ -13,6 +13,7 @@ mod api_blocks;
 mod api_cells;
 mod api_charts;
 mod api_collection_feed;
+mod api_consensus_node_down;
 mod api_dao;
 mod api_dao_consumed_cells;
 mod api_dao_unspendable;
