@@ -1136,19 +1136,20 @@ fn dotcell_decode(
     name: &ckbadger_store::types::DotCellNameData,
 ) -> anyhow::Result<Option<CellDeterministicDecode>> {
     use ckbadger_indexer::parser::dotcell::{
-        DOTCELL_FIRST_BYTE_RANGE, DOTCELL_LAYOUT_3, DOTCELL_ZERO_ID,
+        DotCellLayout, DOTCELL_FIRST_BYTE_RANGE, DOTCELL_ZERO_ID,
     };
 
-    // Store layout 15 (lane "protocol drift", V, "must compile"): the
-    // segment words below are layout 3's, first byte 0x03 (an owner of "first
-    // 20 bytes", a "layout version" byte). A name of another first byte gets
-    // no byte map here until the second dispatch writes its words from the
-    // parser's table; no segment is labelled with layout 3's words over
-    // layout 4's bytes.
-    if name.first_byte != 0x03 {
-        return Ok(None);
-    }
-    let table = &DOTCELL_LAYOUT_3;
+    // The parser's ONE table of the name's layout (store layout 15, lane
+    // "protocol drift", V): every first byte the read reads (0x03, 0x04,
+    // 0x83, 0x84) has its byte map; the owner and manager segments span the
+    // width the layout stores.
+    let layout = DotCellLayout::of_first_byte(name.first_byte).ok_or_else(|| {
+        anyhow::anyhow!(
+            ".cell name read with first byte 0x{:02x}, no layout the read knows",
+            name.first_byte
+        )
+    })?;
+    let table = layout.table();
 
     let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
     let segment = |label: &str,
@@ -1180,6 +1181,21 @@ fn dotcell_decode(
         hex(&name.next_id)
     };
     let owner = hex(name.owner.as_bytes());
+    // The owner and manager segments by the width the layout stores them.
+    let (owner_label, owner_meaning, manager_label, manager_meaning) = match layout {
+        DotCellLayout::Three => (
+            "owner_hash20",
+            "Owner: first 20 bytes of the owner's lock script hash",
+            "manager_hash20",
+            "Manager: first 20 bytes of the manager's lock script hash",
+        ),
+        DotCellLayout::Four => (
+            "owner_lock_hash",
+            "Owner: the owner's lock script hash",
+            "manager_lock_hash",
+            "Manager: the manager's lock script hash",
+        ),
+    };
     let manager = if name.manager == name.owner {
         format!("{} (same as owner)", hex(name.manager.as_bytes()))
     } else {
@@ -1197,10 +1213,16 @@ fn dotcell_decode(
 
     let segments = vec![
         segment(
-            "layout_version",
+            "first_byte",
             DOTCELL_FIRST_BYTE_RANGE,
-            "Layout version (u8)",
-            name.layout().to_string(),
+            "First byte: its low seven bits are the data layout; its high bit is kept as the \
+             chain has it",
+            format!(
+                "0x{:02x}: layout {}, high bit {}",
+                name.first_byte,
+                name.layout(),
+                u8::from(name.first_byte_high_bit())
+            ),
         ),
         segment(
             "records_hash",
@@ -1222,15 +1244,15 @@ fn dotcell_decode(
             format!("{expired_at} (unix {})", name.expired_at),
         ),
         segment(
-            "owner_hash20",
+            owner_label,
             table.owner.clone(),
-            "Owner: first 20 bytes of the owner's lock script hash",
+            owner_meaning,
             owner.clone(),
         ),
         segment(
-            "manager_hash20",
+            manager_label,
             table.manager.clone(),
-            "Manager: first 20 bytes of the manager's lock script hash",
+            manager_meaning,
             manager,
         ),
         segment(
@@ -4721,6 +4743,12 @@ async fn get_address_dotcell_names(
     } else {
         parse_hash32(&addr, "address/lock script hash")?
     };
+    // Both give the 32 bytes of a lock script hash (a blake2b-256 output, a
+    // parsed 32-byte hash): a layout 4 name's owner is compared whole.
+    let lock_hash: [u8; 32] = lock_hash
+        .as_slice()
+        .try_into()
+        .expect("a lock script hash is 32 bytes");
     let owner20: [u8; 20] = lock_hash[..20].try_into().expect("20 bytes");
     let limit = params.limit.clamp(1, 100) as usize;
     let cursor: Option<[u8; 20]> = match params.cursor.as_deref() {
@@ -4764,10 +4792,13 @@ async fn get_address_dotcell_names(
                     hex::encode(id)
                 ))
             })?;
-        let (label, expired_at) = match &entry.extra {
+        let (label, expired_at, owner) = match &entry.extra {
             ckbadger_store::types::IdentityExtra::DotCell {
-                label, expired_at, ..
-            } => (label.clone(), *expired_at),
+                label,
+                expired_at,
+                owner,
+                ..
+            } => (label.clone(), *expired_at, *owner),
             _ => {
                 return Err(ApiError::internal(format!(
                     ".cell identity has wrong extra variant: identity_id=0x{}",
@@ -4775,6 +4806,14 @@ async fn get_address_dotcell_names(
                 )))
             }
         };
+        // The owner index keys a name by its owner's first 20 bytes; a name
+        // is this address's when its owner IS the address's lock as the
+        // name's data stores it (`ParticipantId::matches`): by those 20 bytes
+        // under layout 3, by the whole lock hash under layout 4 (store layout
+        // 15, lane "protocol drift", V).
+        if !owner.matches(&lock_hash) {
+            continue;
+        }
         rows.push(AddressDotCellNameResponse {
             identity_id: format!("0x{}", hex::encode(id)),
             name: format!("{label}.cell"),
@@ -6731,6 +6770,61 @@ mod tests {
             .unwrap_or_else(|| panic!("segment {label} missing from {decode:?}"))
     }
 
+    /// `support.cell` re-encoded in data layout 4 (first byte 0x04 or 0x84,
+    /// its owner and manager the whole lock hash whose first 20 bytes are
+    /// layout 3's), with its own records: the byte map is the layout 4
+    /// table's (owner `[58..90]`, manager `[90..122]`, label from 122), and
+    /// the first byte's segment says the byte, the layout and the high bit
+    /// (lane "protocol drift", V).
+    #[test]
+    fn test_analyze_cell_data_decodes_a_layout_4_name_and_its_first_byte() {
+        let v3 = hex_bytes(DOTCELL_SUPPORT_DATA);
+        let mut owner = v3[58..78].to_vec();
+        owner.extend_from_slice(&[0xabu8; 12]);
+        for (first_byte, high_bit) in [(0x04u8, 0u8), (0x84, 1)] {
+            let mut data = vec![first_byte];
+            data.extend_from_slice(&v3[1..58]);
+            data.extend_from_slice(&owner);
+            data.extend_from_slice(&owner);
+            data.extend_from_slice(&v3[98..]);
+            let info = dotcell_name_info(&data);
+            let analysis =
+                analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
+            let decode = analysis.deterministic.expect("dotcell name decode");
+            assert_eq!(decode.kind, "dotcell_name");
+            assert!(decode.summary.contains("(layout v4)"), "{}", decode.summary);
+            let shape: Vec<(&str, i32, i32)> = decode
+                .segments
+                .iter()
+                .map(|s| (s.label.as_str(), s.start, s.end))
+                .collect();
+            assert_eq!(
+                shape,
+                vec![
+                    ("first_byte", 0, 1),
+                    ("records_hash", 1, 33),
+                    ("next_id", 33, 53),
+                    ("expired_at", 53, 58),
+                    ("owner_lock_hash", 58, 90),
+                    ("manager_lock_hash", 90, 122),
+                    ("label", 122, 129),
+                ]
+            );
+            assert_eq!(
+                decode.segments[0].human_value,
+                format!("0x{first_byte:02x}: layout 4, high bit {high_bit}")
+            );
+            assert_eq!(
+                dotcell_segment(&decode, "owner_lock_hash").human_value,
+                format!("0x{}", hex::encode(&owner))
+            );
+            assert_eq!(
+                dotcell_segment(&decode, "manager_lock_hash").human_value,
+                format!("0x{} (same as owner)", hex::encode(&owner))
+            );
+        }
+    }
+
     #[test]
     fn test_analyze_cell_data_decodes_dotcell_name() {
         let data = hex_bytes(DOTCELL_SUPPORT_DATA);
@@ -6754,7 +6848,10 @@ mod tests {
         assert_eq!(
             shape,
             vec![
-                ("layout_version", 0, 1),
+                // Re-pinned (lane "protocol drift", V): the first byte's
+                // segment says the byte, its layout and its high bit (it was
+                // `layout_version`, "3", while the read knew layout 3 alone).
+                ("first_byte", 0, 1),
                 ("records_hash", 1, 33),
                 ("next_id", 33, 53),
                 ("expired_at", 53, 58),
@@ -6763,7 +6860,7 @@ mod tests {
                 ("label", 98, 105),
             ]
         );
-        assert_eq!(decode.segments[0].human_value, "3");
+        assert_eq!(decode.segments[0].human_value, "0x03: layout 3, high bit 0");
         assert_eq!(
             decode.segments[1].human_value,
             "0x72ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e2"
