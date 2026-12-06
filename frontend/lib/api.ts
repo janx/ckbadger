@@ -3371,6 +3371,13 @@ interface AddressDotCellName {
   label: string;
   name: string;
   expiredAt: number;
+  /**
+   * The name's unread mark in the row form the other lists carry (protocol drift round, lane U):
+   * a transaction made its cell one this explorer could not read, and the row is the last state
+   * it read; `null` for a name it reads (the route answers it from the Rust catch-up of the round,
+   * `lane-u/BRIEF-3.md`, item 8).
+   */
+  unread: UnreadMarkRow | null;
 }
 
 interface CollectionActivity {

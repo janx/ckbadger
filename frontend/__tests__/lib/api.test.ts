@@ -1485,6 +1485,8 @@ describe('api', () => {
                   label: 'support',
                   name: 'support.cell',
                   expiredAt: 1821507678,
+                  // lane U: the row's unread mark, from the Rust catch-up (BRIEF-3, item 8)
+                  unread: null,
                 },
               ],
               limit: 50,
@@ -1499,6 +1501,7 @@ describe('api', () => {
       expect(names.data).toHaveLength(1);
       expect(names.data[0].name).toBe('support.cell');
       expect(names.data[0].expiredAt).toBe(1821507678);
+      expect(names.data[0].unread).toBeNull();
     });
 
     it('fetches mnft item detail', async () => {
