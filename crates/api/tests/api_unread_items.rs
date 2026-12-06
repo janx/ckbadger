@@ -389,6 +389,20 @@ async fn every_list_row_of_a_frozen_item_carries_its_mark() {
         row(&bit_cells["data"], "nftId", &bit_cell_id())["unread"],
         row_mark()
     );
+    // An address's `.cell` names (lane U, third dispatch, item 8): the owner
+    // index keeps the frozen name under its last read owner (the name's
+    // owner is the first 20 bytes of a lock hash), and its row says so.
+    let owner = format!("0x{}", hex::encode([HOLDER; 32]));
+    let owned = ok_json(
+        app,
+        &format!("/addresses/{owner}/dotcell-names?limit=100"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        row(&owned["data"], "name", "frozen.cell")["unread"],
+        row_mark()
+    );
 
     // An address's cells: the frozen items' unreadable successors it holds
     // say what they are (the frozen items themselves have no live cell).
@@ -549,6 +563,74 @@ async fn an_item_feed_reads_the_freeze_and_the_reread_as_the_indexer_recorded_th
         .unwrap_or_else(|| panic!("{recorded}"))
         .clone();
     assert_eq!(row["actions"], serde_json::json!(["update"]), "{row}");
+}
+
+/// Lane U, third dispatch, item 9: the gallery of a cluster that holds a
+/// frozen Spore and a Spore read again answers (it was a 500 for the whole
+/// page, "live gallery item has no live cell"): the frozen Spore stays in
+/// the list, its row marked, and states the last cell the read read (the
+/// mint's output, which the freeze spent); the Spore read again states its
+/// live cell. The other routes of the frozen Spore that ask its canonical
+/// versions answer too.
+#[tokio::test]
+async fn a_clusters_gallery_keeps_a_frozen_spore_at_the_last_cell_it_read() {
+    let synced = synced().await;
+    let app = &synced.app;
+    let gallery = ok_json(
+        app,
+        &format!("/spore/clusters/{}/gallery?limit=100", hex(&CLUSTER)),
+        None,
+    )
+    .await;
+    let row = |id: &[u8; 32]| {
+        gallery["data"]
+            .as_array()
+            .unwrap_or_else(|| panic!("gallery: {gallery}"))
+            .iter()
+            .find(|row| {
+                row["sporeId"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(&hex(id)))
+            })
+            .unwrap_or_else(|| panic!("{} in {gallery}", hex(id)))
+            .clone()
+    };
+    assert_eq!(gallery["total"], 2, "{gallery}");
+    let frozen = row(&FROZEN_SPORE);
+    assert_eq!(frozen["unread"], row_mark(), "{frozen}");
+    assert_eq!(
+        frozen["txHash"],
+        hex(&synced.chain.tx_hash(MINT)).as_str(),
+        "the last cell the read read: {frozen}"
+    );
+    assert_eq!(frozen["outputIndex"], mint::FROZEN_SPORE, "{frozen}");
+    let read = row(&REREAD_SPORE);
+    assert!(read["unread"].is_null(), "{read}");
+    assert_eq!(
+        read["txHash"],
+        hex(&synced.chain.tx_hash(REREAD)).as_str(),
+        "its live cell: {read}"
+    );
+    assert_eq!(read["outputIndex"], 0, "{read}");
+    for route in [
+        "cell-versions",
+        "protocol",
+        "genetics",
+        "activity-feed?limit=50",
+    ] {
+        ok_json(
+            app,
+            &format!("/spore/objects/{}/{route}", hex(&FROZEN_SPORE)),
+            None,
+        )
+        .await;
+    }
+    ok_json(
+        app,
+        &format!("/spore/clusters/{}/insights", hex(&CLUSTER)),
+        None,
+    )
+    .await;
 }
 
 /// `/protocol-reads` counts the cells each read refused and the items it has

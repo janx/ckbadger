@@ -263,12 +263,19 @@ fn dotcell_name(label: &str) -> (CellOutput, String) {
 /// reads; 4 is the testnet layout of 2026-11-29 it does not: lane "protocol
 /// drift", U).
 pub(crate) fn dotcell_name_of_layout(label: &str, layout: u8) -> (CellOutput, String) {
+    dotcell_name_cell(label, layout, 4_102_444_800)
+}
+
+/// [`dotcell_name_of_layout`] with the expiry `expiry` (seconds, the
+/// layout's 40-bit field; lane "protocol drift", U, third dispatch: a renew,
+/// an expiry that goes down).
+pub(crate) fn dotcell_name_cell(label: &str, layout: u8, expiry: u64) -> (CellOutput, String) {
     let mut data = vec![layout];
     data.extend_from_slice(&ckbadger_indexer::parser::DotCellParser::records_hash(
         &RECORDS,
     ));
     data.extend_from_slice(&[0u8; 20]);
-    data.extend_from_slice(&4_102_444_800u64.to_le_bytes()[..5]);
+    data.extend_from_slice(&expiry.to_le_bytes()[..5]);
     data.extend_from_slice(&[HOLDER; 20]);
     data.extend_from_slice(&[HOLDER; 20]);
     data.extend_from_slice(label.as_bytes());
