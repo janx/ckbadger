@@ -776,6 +776,26 @@ async fn synced_at_the_end(blocks: &[BlockResponseWithCycles], name: &str) -> Sy
     SyncedAtTheEnd { apps, _node: node }
 }
 
+/// When `cell`'s holder has held the item since, by the token's rule for
+/// cells and the owner's ruling (2026-12-06: the earlier) for a cell made
+/// from several: the earliest start among the cells of its own holder its
+/// creating transaction consumed, each by this same rule; with none of them,
+/// its own creation. Another holder's consumed cell does not enter.
+fn held_since(steps: &[Step], cell: Cell) -> u64 {
+    let cells = cells_of(steps);
+    steps[cell.0 as usize - 1]
+        .spends
+        .iter()
+        .filter_map(|spent| {
+            cells
+                .iter()
+                .find(|c| (c.0, c.1) == *spent && c.2 == cell.2)
+                .copied()
+        })
+        .map(|consumed| held_since(steps, consumed))
+        .fold(cell.0, u64::min)
+}
+
 /// What one synced store answers for the item of `standard` after `shape`:
 /// every route of the item, its collection and its holders, with the facts
 /// the token's rule fixes: what did not answer, or answered otherwise.
@@ -860,17 +880,7 @@ async fn neighbour_answers(
     // holder: none, then it is held since its own creation.
     if standard != Standard::MnftToken {
         for cell in live_at(shape.steps, last) {
-            let since = shape.steps[cell.0 as usize - 1]
-                .spends
-                .iter()
-                .filter(|spent| {
-                    cells_of(shape.steps)
-                        .iter()
-                        .any(|c| (c.0, c.1) == **spent && c.2 == cell.2)
-                })
-                .map(|spent| spent.0)
-                .min()
-                .unwrap_or(cell.0);
+            let since = held_since(shape.steps, cell);
             let (status, cells) = get_json(
                 app,
                 &format!("/addresses/{}/cells?limit=100", lock_hash(cell.2)),
@@ -930,63 +940,137 @@ async fn the_neighbour_shapes_answer_as_the_token_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Round 3 after the gate, A3, item 2's STOP: a transaction that consumes two
-/// cells of one id, both its new cell's holder's. The m-NFT token's routes
-/// all answer, and the token has no held-since history: no rule of the
-/// token's says which of the two histories is the new identity cell's
-/// (the earlier one's start, the later one's?). That one reading, the
-/// holder's cells' `heldSinceBlock`, stays refused, naming the transaction
-/// and both cells: a question for the owner. Every other route answers.
+/// The owner's ruling on round 3's question (2026-12-06, "2 按你的建议": the
+/// earlier, "我建议算较早的，因为持有人一直没变"): a cell made by a transaction
+/// that consumes several cells of its id held by its own holder is held
+/// since the earliest start among them, each by the same rule. Shapes: two
+/// cells of one holder from blocks 1 and 2 merged (the inputs in creation
+/// order, and reversed); three; another holder's cell from an earlier block
+/// beside them (it does not enter); a chain of two such transactions. Each
+/// synced for the m-NFT token (every route answers) and for did:ckb, the
+/// `.bit Cell` and the `.bit` account on both sync paths: every route
+/// answers, and each live cell's `heldSinceBlock` is the rule's.
 #[tokio::test]
-async fn a_cell_from_two_cells_of_its_own_holder_is_a_question() {
-    let steps: &[Step] = &[
-        Step {
-            spends: &[],
-            creates: &[FIRST],
+async fn a_cell_from_cells_of_its_own_holder_is_held_since_the_earliest() {
+    let shapes: &[Shape] = &[
+        Shape {
+            name: "A (1) and B (2) of one holder into C",
+            steps: &[
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(1, 0), (2, 0)],
+                    creates: &[FIRST],
+                },
+            ],
         },
-        Step {
-            spends: &[],
-            creates: &[FIRST],
+        Shape {
+            name: "B (2) and A (1) of one holder into C, inputs reversed",
+            steps: &[
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(2, 0), (1, 0)],
+                    creates: &[FIRST],
+                },
+            ],
         },
-        Step {
-            spends: &[(1, 0), (2, 0)],
-            creates: &[FIRST],
+        Shape {
+            name: "three cells of one holder into C",
+            steps: &[
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(3, 0), (1, 0), (2, 0)],
+                    creates: &[FIRST],
+                },
+            ],
+        },
+        Shape {
+            name: "another holder's earlier cell beside two of the holder's",
+            steps: &[
+                Step {
+                    spends: &[],
+                    creates: &[SECOND],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(1, 0), (2, 0), (3, 0)],
+                    creates: &[FIRST],
+                },
+            ],
+        },
+        Shape {
+            name: "a chain of two such transactions",
+            steps: &[
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(1, 0), (2, 0)],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[],
+                    creates: &[FIRST],
+                },
+                Step {
+                    spends: &[(3, 0), (4, 0)],
+                    creates: &[FIRST],
+                },
+            ],
         },
     ];
-    let shape = Shape {
-        name: "A and B of one holder spent into C of that holder",
-        steps,
-    };
     let mut wrong = Vec::new();
-    for standard in [
-        Standard::MnftToken,
-        Standard::DidCkb,
-        Standard::BitCell,
-        Standard::DotBit,
-    ] {
-        let name = format!("{standard:?}, {}", shape.name);
-        let (chain, blocks) = chain_of(standard, shape.steps, 0);
-        let synced = synced_at_the_end(&blocks, &name).await;
-        for (path, app, _dirs) in &synced.apps {
-            let what = format!("{name}, {path}");
-            let cells = format!("/addresses/{}/cells?limit=100", lock_hash(FIRST));
-            for wrongly in neighbour_answers(app, standard, &shape, &chain, &what).await {
-                // The question, and nothing else, for an identity.
-                let refused = standard != Standard::MnftToken
-                    && (wrongly.contains("/cells: 500") || wrongly.contains("is held since None"));
-                if !refused {
-                    wrong.push(wrongly);
-                }
-            }
-            if standard != Standard::MnftToken {
-                let (status, json) = get_json(app, &cells).await;
-                if status != StatusCode::INTERNAL_SERVER_ERROR
-                    || !json["message"]
-                        .as_str()
-                        .is_some_and(|m| m.contains("question no rule answers"))
-                {
-                    wrong.push(format!("{what}: {cells}: {status} {json}"));
-                }
+    for shape in shapes {
+        for standard in [
+            Standard::MnftToken,
+            Standard::DidCkb,
+            Standard::BitCell,
+            Standard::DotBit,
+        ] {
+            let name = format!("{standard:?}, {}", shape.name);
+            let (chain, blocks) = chain_of(standard, shape.steps, 0);
+            let synced = synced_at_the_end(&blocks, &name).await;
+            for (path, app, _dirs) in &synced.apps {
+                wrong.extend(
+                    neighbour_answers(app, standard, shape, &chain, &format!("{name}, {path}"))
+                        .await,
+                );
             }
         }
     }

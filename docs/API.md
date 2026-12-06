@@ -1042,7 +1042,10 @@ the current class name/composition, while historical transaction tiles retain
 their immutable-evidence rules. `createdAtBlock` is the current outpoint creation
 height; identity `heldSinceBlock` additionally follows canonical same-owner
 consume/recreate links. Transfers and disconnected burn/remint lifecycles reset
-that interval. For a DAO request, the row outpoint/lock is the current cell and
+that interval. A cell made by a transaction that consumed several cells of its id
+(did:ckb, `.bit Cell`, `.bit`: ids that can have several cells) is held since the
+earliest start among the consumed cells of its own holder, each by the same rule;
+another holder's consumed cells do not enter (the owner's ruling, 2026-12-06). For a DAO request, the row outpoint/lock is the current cell and
 `dao.txHash`/`dao.lockScriptHash` identify the original deposit/depositor.
 
 Both endpoints use O(owner live cells) reads with streaming aggregation and no
