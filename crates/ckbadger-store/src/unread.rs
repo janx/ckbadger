@@ -193,7 +193,7 @@ pub fn protocol_name(protocol: u8) -> Result<&'static str> {
         BIT_CELL => ".bit Cell",
         DOTBIT_ACCOUNT => ".bit AccountCell",
         DOTCELL_NAME => ".cell name",
-        other => bail!("unknown unreadable-protocol protocol code {other}"),
+        other => bail!("unknown protocol code {other} in an unreadable-protocol marker"),
     })
 }
 
@@ -255,7 +255,7 @@ pub fn reason_words(reason: u8, detail: u64) -> Result<String> {
         DOTCELL_RECORDS_UNREADABLE => {
             "records: the witness or its records payload does not decode".into()
         }
-        other => bail!("unknown unreadable-protocol reason code {other}"),
+        other => bail!("unknown reason code {other} in an unreadable-protocol marker"),
     })
 }
 
@@ -291,7 +291,10 @@ impl UnreadableProtocolMarker {
             .iter()
             .find(|(reason, _)| *reason == self.reason)
         else {
-            bail!("unknown unreadable-protocol reason code {}", self.reason);
+            bail!(
+                "unknown reason code {} in an unreadable-protocol marker",
+                self.reason
+            );
         };
         ensure!(
             owner == self.protocol,
