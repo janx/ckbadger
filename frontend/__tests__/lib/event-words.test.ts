@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   DOTCELL_ACTION_WORDS,
   EVENT_WORDS,
+  UNREAD_TRANSACTION_WORDS,
+  UNREAD_WORDS,
   dotcellActionWord,
+  dotcellTransactionWord,
   eventHeadword,
   eventWord,
   standardProtocol,
@@ -55,6 +58,15 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
     // never an action of the contract, and nothing said of the byte's high bit (the owner's ruling)
     expect(dotcellActionWord('first_byte_change')).toBe('First byte changed');
     expect(() => dotcellActionWord('fly')).toThrow(/unknown .cell action "fly"/);
+    // where the action names a transaction (the gate's D1): `unread` says what the transaction
+    // did, never that the transaction is unreadable; every other action keeps its word, and an
+    // unknown one is still an error
+    expect(dotcellTransactionWord('unread')).toBe(UNREAD_TRANSACTION_WORDS);
+    expect(UNREAD_TRANSACTION_WORDS).not.toBe(UNREAD_WORDS);
+    expect(UNREAD_TRANSACTION_WORDS).toBe('Created a cell this explorer could not read');
+    for (const action of Object.keys(DOTCELL_ACTION_WORDS).filter((a) => a !== 'unread'))
+      expect(dotcellTransactionWord(action)).toBe(dotcellActionWord(action));
+    expect(() => dotcellTransactionWord('fly')).toThrow(/unknown .cell action "fly"/);
     // the indexer's closed set (crates/indexer/src/db/writer/dotcell_detector.rs, action_name)
     expect(Object.keys(DOTCELL_ACTION_WORDS).sort()).toEqual(
       [

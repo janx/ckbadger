@@ -7,8 +7,7 @@ import { itemDeltaHref } from '@/lib/detail-routes';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { classifyActivity, type ActivityBody } from '@/lib/activity-classify';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
-import { dotcellActionLabel } from '@/lib/feed-headlines';
-import { dotbitActionWord } from '@/lib/event-words';
+import { dotbitActionWord, dotcellTransactionWord } from '@/lib/event-words';
 import type {
   ItemDelta,
   ActivityTypeCall,
@@ -73,11 +72,15 @@ function getFiberActionLabel(action: string): string {
   return FIBER_ACTION_LABELS[action] ?? formatProtocolAction(action);
 }
 
-/** The label of a protocol action (`DAO Deposit`, `Fiber · Channel Open`, `UTXOSwap · swap`). */
+/**
+ * The label of a protocol action (`DAO Deposit`, `Fiber · Channel Open`, `UTXOSwap · swap`): a
+ * transaction's, so a `.cell` name's `unread` says what the transaction did (the gate's D1), not
+ * that it is unreadable.
+ */
 export function protocolActionLabel(pa: ActivityProtocolAction): string {
   if (pa.protocol === 'dao') return daoActionLabel(pa.action);
   if (pa.protocol === 'dotcell')
-    return `${pa.protocolName} \u00B7 ${dotcellActionLabel(pa.action)}`;
+    return `${pa.protocolName} \u00B7 ${dotcellTransactionWord(pa.action)}`;
   // a .bit DAS action in the vocabulary's word, the one its item's feed says; an action it has no
   // word for is said verbatim, as the item feed says it (polish lane L's fix round, READ-L L2)
   if (pa.protocol === 'dotbit')
