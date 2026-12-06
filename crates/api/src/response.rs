@@ -573,6 +573,22 @@ pub struct ScriptVersionDetailResponse {
     pub deployed_under_other_families: Vec<ScriptDeploymentUnderOtherFamilyResponse>,
 }
 
+/// The family of a binary an answer states a `registered` flag of, where it
+/// is another family's than the reference's (protocol drift round, lane U,
+/// sixth dispatch; `utils::other_family`, lane X's rule): with it, an answer
+/// whose `registered` is `false` tells another family's binary from one the
+/// registry lists nowhere (`otherFamily: null`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherFamilyResponse {
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub family_id: String,
+    /// The family's name (its row's). Never null as built: a family with no
+    /// row is the store contradicting itself (a 500).
+    pub family_name: Option<String>,
+}
+
 /// One deployment of a family's version under another family's registered
 /// Type ID (lane X, `utils::deployments_across_families`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

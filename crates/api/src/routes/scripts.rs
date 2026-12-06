@@ -210,6 +210,12 @@ pub struct ScriptLookupInfo {
     /// version, not of the pair); `null` where the pair resolves to no one
     /// binary (`resolutionState` `ambiguous` or `unresolved`).
     pub registered: Option<bool>,
+    /// The resolved binary's family where it is another family's than the
+    /// pair's (a registered Type ID running another family's binary: lane
+    /// X's rule, `utils::other_family`), `null` otherwise (and where the pair
+    /// resolves to no one binary): with it `registered: false` tells another
+    /// family's binary from one the registry lists nowhere.
+    pub other_family: Option<crate::response::OtherFamilyResponse>,
     /// The pair's own usage (`script_reference_info`): cells ever and live
     /// whose lock or type script is exactly this pair, and the live ones'
     /// capacity and occupied capacity.
@@ -2403,6 +2409,7 @@ impl LookupPair {
             code_cell_tx_hash: None,
             code_cell_output_index: None,
             registered: None,
+            other_family: None,
             cells_count,
             live_cells_count,
             owned_capacity_sum: owned_capacity_sum.to_string(),
@@ -2436,6 +2443,7 @@ fn build_lookup_info(
     version_hash: &[u8],
     version_info: &ckbadger_store::types::ScriptVersionInfo,
     words: Option<&crate::utils::VersionWords>,
+    other_family: Option<crate::response::OtherFamilyResponse>,
     code_cells: Vec<VersionCodeCell>,
 ) -> Result<ScriptLookupInfo, ApiRouteError> {
     let reference_hash = pair.reference_hash.as_slice();
@@ -2491,6 +2499,7 @@ fn build_lookup_info(
             )
             .map_err(|error| ApiError::internal(format!("{error:#}")))?,
         ),
+        other_family,
         cells_count,
         live_cells_count,
         owned_capacity_sum: owned_capacity_sum.to_string(),
@@ -2614,11 +2623,20 @@ async fn lookup_scripts(
             let words = names
                 .version_words(version_hash, &version_info)
                 .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+            let other_family = names
+                .other_family(
+                    version_hash,
+                    &version_info,
+                    &pair.reference_hash,
+                    pair.hash_type,
+                )
+                .map_err(|e| ApiError::internal(format!("{e:#}")))?;
             let info = build_lookup_info(
                 &pair,
                 version_hash,
                 &version_info,
                 words.as_ref(),
+                other_family,
                 code_cells,
             )?;
             result.insert(key, info);
@@ -2635,11 +2653,20 @@ async fn lookup_scripts(
                 let words = names
                     .version_words(&version_hash, &version_info)
                     .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+                let other_family = names
+                    .other_family(
+                        &version_hash,
+                        &version_info,
+                        &pair.reference_hash,
+                        pair.hash_type,
+                    )
+                    .map_err(|e| ApiError::internal(format!("{e:#}")))?;
                 let info = build_lookup_info(
                     &pair,
                     &version_hash,
                     &version_info,
                     words.as_ref(),
+                    other_family,
                     code_cells,
                 )?;
                 result.insert(key, info);
