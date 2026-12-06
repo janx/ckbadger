@@ -1397,9 +1397,10 @@ export default function ScriptDetailPage({
     selectedVersion?.codeHash === versionRow.codeHash;
   // By code hash, the binary the pair resolves to is the lookup's `codeHash`, and the lookup says
   // whether the registry lists it (protocol drift round, lane W): `null` where it resolves none.
-  // A binary it lists under another family (lane X: also `registered: false`) is said by whose it
-  // is where the lookup names the family (`otherFamily`, lane U's third follow-up), never "not in
-  // the registry"; one it lists nowhere, by the tag.
+  // Another family's binary, by the family rule (the registry's family, or the first registered
+  // Type ID's to deploy it; lane X: also `registered: false`), is said by whose it is where the
+  // lookup names the family (`otherFamily`, lane U's third follow-up), never "not in the
+  // registry"; any other the registry does not list for the pair's family, by the tag.
   const resolvedHere = (codeHash: string) =>
     isCodeHashMode &&
     !!codeHashLookup &&
@@ -1412,7 +1413,7 @@ export default function ScriptDetailPage({
         <span
           className="block"
           data-testid="code-hash-other-family"
-          title={otherFamilyTitle(other)}
+          title={otherFamilyTitle(other, 'pair')}
         >
           <OtherFamilyBinary other={{ familyName: other.familyName, versionHash: codeHash }} />
         </span>

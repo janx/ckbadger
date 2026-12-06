@@ -1262,12 +1262,14 @@ interface Cell {
       /**
        * Whether the registry names this version for the Type ID's family (the API's one decision,
        * `is_registered_for_reference`); `false` for a binary the chain delivered under the Type ID
-       * that the registry does not list, and for a binary it lists under another family.
+       * that the registry does not list, and for another family's binary (by the family rule: the
+       * registry's family, or the first registered Type ID's to deploy it).
        */
       registered: boolean;
       /**
-       * The family whose binary this is when it is not the Type ID's (lane X's rule; the contract
-       * of `lane-u/BRIEF-7.md`, the Rust catch-up's sixth dispatch); null otherwise. Non-null only
+       * The family whose binary this is when it is another than the Type ID's, by the family rule
+       * (lane X: the registry's family, or the first registered Type ID's to deploy it); null
+       * otherwise. It says whose the binary is, not whether the registry lists it. Non-null only
        * with `registered: false`: the page then says whose binary it is, never "not in the
        * registry".
        */
@@ -4037,7 +4039,11 @@ interface ScriptFamilyDetailApi {
   binariesOfOtherFamilies?: ScriptBinaryOfOtherFamilyApi[];
 }
 
-/** The family a binary is a version of, where it is not the family in question (lane U, BRIEF-7). */
+/**
+ * The family a binary is, by the family rule (lane X: the registry's family, or the first registered
+ * Type ID's to deploy it), where it is not the family in question; it does not say whether the
+ * registry lists the binary.
+ */
 export interface OtherFamily {
   familyId: string;
   /** Null where the family has no name: the page writes the binary by its hash. */
@@ -4124,9 +4130,10 @@ interface ScriptLookupInfo {
    */
   registered?: boolean | null;
   /**
-   * The family whose binary the pair resolves to when it is not the pair's own (the contract of
-   * `lane-u/BRIEF-7.md`, where the Rust catch-up's sweep finds the lookup can say it); null or
-   * absent otherwise. Non-null: the page says whose binary it is, never "not in the registry".
+   * The family whose binary the pair resolves to when it is not the pair's own, by the family rule
+   * (lane X: the registry's family, or the first registered Type ID's to deploy it); null or absent
+   * otherwise. It says whose the binary is, not whether the registry lists it. Non-null: the page
+   * says whose binary it is, never "not in the registry".
    */
   otherFamily?: OtherFamily | null;
   /** `unresolved`: no binary resolves the pair; its name and usage stand. */

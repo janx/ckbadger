@@ -214,9 +214,10 @@ describe('CodeCellBoard', () => {
   // the registry lists under ANOTHER family that the Type ID ran (testnet's USDI Asset Type ID ran
   // the xUDT binary first, at block 15,069,956: its code cell page drew "not in the registry" of
   // it, measured by the lead). With `otherFamily` the row says whose binary it is, in lane X's
-  // words, and never "not in the registry"; with none, the tag as before. The lineage entry follows
-  // the contract of lane-u/BRIEF-7.md (`otherFamily: { familyId, familyName | null } | null`), to
-  // be replaced by the API's own answer.
+  // words, and never "not in the registry"; with none, the tag as before. The lineage entry is in
+  // the API's shape (`otherFamily: { familyId, familyName | null } | null`, the Rust catch-up's
+  // sixth dispatch); `otherFamily` is the binary's family by the family rule, so a binary the
+  // registry lists nowhere can carry it too (lane U's BRIEF-9).
   it('says of a lineage version that is another family’s binary whose it is, never "not in the registry"', () => {
     const [first, second, third] = cell.codeCell!.typeIdVersions;
     render(
@@ -246,15 +247,21 @@ describe('CodeCellBoard', () => {
     expect(others).toHaveLength(2);
     expect(others[0]).toHaveTextContent(/^xUDT's binary$/);
     expect(others[0].querySelector('a')).toHaveAttribute('href', '/mainnet/scripts/xUDT');
+    // re-pinned (lane U's BRIEF-9): the title says whose binary it is, another family's than the
+    // Type ID's, and nothing of the registry: `otherFamily` is the binary's family by the family
+    // rule (the registry's, or the first registered Type ID's to deploy it), so a binary the
+    // registry lists nowhere answers it too ("The registry lists this binary under another family,
+    // xUDT." stood here, false of that case)
     expect(others[0]).toHaveAttribute(
       'title',
-      'The registry lists this binary under another family, xUDT.'
+      "This is xUDT's binary, another family's than the Type ID's."
     );
+    for (const other of others) expect(other.getAttribute('title')).not.toMatch(/registry|list/i);
     // a family with no name: its binary by its hash, lane X's fallback; the title names its id
     expect(others[1]).toHaveTextContent(third.versionHash);
     expect(others[1]).toHaveAttribute(
       'title',
-      'The registry lists this binary under another family, no-name.'
+      "This is no-name's binary, another family's than the Type ID's."
     );
     // the one binary the registry lists nowhere keeps the tag
     expect(screen.getAllByTestId('type-id-version-unlisted')).toHaveLength(1);

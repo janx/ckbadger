@@ -111,9 +111,10 @@ API:
   question (the family's page, the Type ID's family, the pair's family): listed, and a version of
   that family; `false` is a binary the chain delivered under a registered Type ID after the
   registry was written, or another family's binary, and `otherFamily` beside it (on a code
-  cell's Type ID lineage entry, a lookup's pair and a `/protocol-reads` binary) tells the two
-  apart: `{familyId, familyName}`, the binary's family, where it is another family's than the
-  reference's, `null` otherwise. `/scripts/{name}` also answers
+  cell's Type ID lineage entry, a lookup's pair and a `/protocol-reads` binary) is
+  `{familyId, familyName}`, the binary's family by the family rule (the registry's, or the first
+  registered Type ID's to deploy it), where it is another family's than the reference's, `null`
+  otherwise: it says whose the binary is, not whether the registry lists that binary. `/scripts/{name}` also answers
   `binariesOfOtherFamilies`: the binaries the family's registered Type IDs ran that are another
   family's versions, each `{versionHash, familyId, familyName, typeScriptHash, blockNumber}` (the
   binary, its own family, the Type ID that ran it, the block its code cell held it from); such a

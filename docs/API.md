@@ -872,10 +872,11 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     registration's, an unregistered one's the version's own; listed AND a version of that family:
     `utils::is_registered_for_reference`, the one decision since the protocol drift round's lane
     X; `false` for a binary the chain delivered under the Type ID that the registry does not list,
-    and for one it lists only under another family), and `otherFamily`, which tells the two
-    apart: `{familyId, familyName}`, the binary's family, where the Type ID is a registered one
-    of another family than the binary's (lane X's rule, `utils::other_family`), `null` otherwise
-    (`familyName` is never null as built). So USDI Asset's testnet code cell (its Type ID ran the
+    and for another family's binary), and `otherFamily`: `{familyId, familyName}`, the binary's
+    family by the family rule (the registry's, or the first registered Type ID's to deploy it),
+    where the Type ID is a registered one of another family than the binary's (lane X's rule,
+    `utils::other_family`), `null` otherwise (`familyName` is never null as built). It says whose
+    the binary is; it does not say whether the registry lists that binary. So USDI Asset's testnet code cell (its Type ID ran the
     xUDT binary `0x50bd8d66…1b95` from block 15,069,956, then its own) has, for the xUDT binary,
     `"registered":false,"otherFamily":{"familyId":"xudt","familyName":"xUDT"}`, and for its own
     binary `"registered":true,"otherFamily":null`.
@@ -1915,11 +1916,11 @@ disabled or empty state. A point lookup still returns not found.
   that happens to share the same bytecode, nor the code hash by another hash type:
   `registered` is whether the registry lists the binary the pair resolves to (`codeHash`) for
   the pair's family (`familyId`, above), by the one decision of the family detail's versions,
-  below; `null` where the pair resolves to no one binary. `otherFamily` is that binary's family
-  where it is another family's than the pair's (a registered Type ID running another family's
-  binary: `{familyId, familyName}`), `null` otherwise and where the pair resolves to no one
-  binary: with it `registered: false` tells another family's binary from one the registry lists
-  nowhere.
+  below; `null` where the pair resolves to no one binary. `otherFamily` is that binary's family,
+  by the family rule (the registry's, or the first registered Type ID's to deploy it), where it
+  is another family's than the pair's (a registered Type ID running another family's binary:
+  `{familyId, familyName}`), `null` otherwise and where the pair resolves to no one binary. It
+  says whose the binary is; it does not say whether the registry lists that binary.
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose
   lock or type script is exactly the pair, as lock plus as type) and `scriptKind` come from the
   pair's own `script_reference_info` row (zero when the pair has no indexed usage), and `codeCellTxHash`/`codeCellOutputIndex`/`codeCellsLiveCount`/`codeCellsTotal`
@@ -2010,9 +2011,11 @@ Asset","blockNumber":15069956}]`), `[]` for a binary no other family's registere
     the one decision the family detail's versions read; `false` for a binary the registry lists
     nowhere and for another family's binary), its `familyId` (its version row's: the protocol's
     for a binary the registry lists nowhere, another family's for that family's binary), its
-    `otherFamily` (the same fact in the shape every answer stating a binary's `registered` gives
-    it: `{familyId, familyName}` of another family's binary, `null` otherwise and for a data-hash
-    reference) and its `codeCell`
+    `otherFamily` (the binary's family in the shape every answer stating a binary's `registered`
+    gives it: `{familyId, familyName}` of another family's binary, by the family rule, the
+    registry's or the first registered Type ID's to deploy it, `null` otherwise and for a
+    data-hash reference; it does not say whether the registry lists that binary) and its
+    `codeCell`
     (`txHash`, `outputIndex`: the live code cell under the Type ID that holds it; `blockNumber`: the
     block that created that cell, the version's last `type_id_deployments` entry under the
     reference). `binary` is `null` where the Type ID is bound to nothing (no live code cell under it

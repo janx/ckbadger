@@ -189,16 +189,17 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                           <Separator /> reactivated
                         </>
                       )}
-                      {/* a binary the registry lists under another family (lane X: also
-                          `registered: false`) says whose it is, in lane X's words (lane U's third
-                          follow-up); one it lists nowhere, that it is not in the registry
-                          (protocol drift round, lane W) */}
+                      {/* another family's binary, by the family rule (the registry's family, or
+                          the first registered Type ID's to deploy it; lane X: also `registered:
+                          false`), says whose it is, in lane X's words (lane U's third follow-up);
+                          any other the registry does not list for the Type ID's family, that it is
+                          not in the registry (protocol drift round, lane W) */}
                       {item.otherFamily ? (
                         <>
                           <Separator />{' '}
                           <span
                             data-testid="type-id-version-other-family"
-                            title={otherFamilyTitle(item.otherFamily)}
+                            title={otherFamilyTitle(item.otherFamily, 'Type ID')}
                           >
                             <OtherFamilyBinary
                               other={{
