@@ -28,7 +28,8 @@
       "typeCellType": "m-nft",
       "typeCodeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
       "typeHashType": "type",
-      "typeScriptHash": "0x30874b43dcfafe1d15e44ef44b20a3ba0a018bac431a3cb29fcbe5a46a9fc332"
+      "typeScriptHash": "0x30874b43dcfafe1d15e44ef44b20a3ba0a018bac431a3cb29fcbe5a46a9fc332",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -58,7 +59,8 @@
       "typeCellType": "m-nft",
       "typeCodeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
       "typeHashType": "data1",
-      "typeScriptHash": "0x28d7fe3225441b46c45c12f7aada15e314a02b2cce7e1a9abb55c39d68e82a2f"
+      "typeScriptHash": "0x28d7fe3225441b46c45c12f7aada15e314a02b2cce7e1a9abb55c39d68e82a2f",
+      "unreadable": null
     }
   ],
   "hasMore": false,

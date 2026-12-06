@@ -225,5 +225,6 @@
     "hashType": "type"
   },
   "typeCellType": "bit-cell",
-  "typeScriptHash": "0xe02b54bf9600b867496aafe6bde42db05852a80740c6514f1cf0fd06cfa23488"
+  "typeScriptHash": "0xe02b54bf9600b867496aafe6bde42db05852a80740c6514f1cf0fd06cfa23488",
+  "unreadable": null
 }

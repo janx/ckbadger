@@ -62,6 +62,10 @@ pub struct IdentityCollectionDetailResponse {
     pub activities_count: i64,
     pub owned_capacity: String,
     pub owned_knowledge: String,
+    /// The collection's items at their last readable state (its aggregate's
+    /// `unread_count`, store layout 15): counted in `live_count` as the read
+    /// left them.
+    pub unread_count: i64,
 }
 
 async fn get_identity_collection(
@@ -116,6 +120,7 @@ async fn get_identity_collection(
         activities_count,
         owned_capacity: owned_capacity.to_string(),
         owned_knowledge: owned_knowledge.to_string(),
+        unread_count: agg.unread_count,
     })
 }
 
@@ -560,27 +565,36 @@ async fn get_dotbit_item_detail(
         }
     };
 
-    let (tx_hash, output_index) = if entry.is_live {
-        let outpoint_map = state
-            .store
-            .get_live_dotbit_outpoints_by_account_ids(
-                std::slice::from_ref(&identity_id_bytes),
-                &state.append_only_store,
-            )
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-        let (tx_hash, output_index) = outpoint_map.get(&identity_id_bytes).ok_or_else(|| {
+    let unread =
+        crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref()).map_err(|e| {
             ApiError::internal(format!(
-                "live dotbit account missing outpoint index: identity_id=0x{}",
+                ".bit account 0x{}: {e:#}",
                 hex::encode(&identity_id_bytes)
             ))
         })?;
-        (
-            Some(format!("0x{}", hex::encode(tx_hash))),
-            Some(*output_index),
-        )
-    } else {
-        (None, None)
-    };
+    let (tx_hash, output_index) =
+        if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+            let outpoint_map = state
+                .store
+                .get_live_dotbit_outpoints_by_account_ids(
+                    std::slice::from_ref(&identity_id_bytes),
+                    &state.append_only_store,
+                )
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let (tx_hash, output_index) =
+                outpoint_map.get(&identity_id_bytes).ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "live dotbit account missing outpoint index: identity_id=0x{}",
+                        hex::encode(&identity_id_bytes)
+                    ))
+                })?;
+            (
+                Some(format!("0x{}", hex::encode(tx_hash))),
+                Some(*output_index),
+            )
+        } else {
+            (None, None)
+        };
 
     let (owner_lock_hash, owner_address) = super::assets::item_owner(
         state.store.as_ref(),
@@ -611,6 +625,7 @@ async fn get_dotbit_item_detail(
             tx_hash,
             output_index,
             token_index: None,
+            unread,
         },
     )?;
     ok(DotbitItemDetailResponse { item, bit_cells })
@@ -677,6 +692,8 @@ async fn get_did_ckb_item_detail(
                 .map(|(hash, _)| format!("0x{}", hex::encode(hash))),
             output_index: current.map(|(_, index)| index),
             token_index: None,
+            unread: crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+                .map_err(|e| ApiError::internal(format!("did:ckb item {identity_id}: {e:#}")))?,
         },
     )?)
 }
@@ -707,26 +724,29 @@ async fn get_bit_cell_item_detail(
             )))
         }
     };
-    let (tx_hash, output_index) = if entry.is_live {
-        let outpoints = get_live_item_outpoints_by_ids(
-            state.store.as_ref(),
-            state.append_only_store.as_ref(),
-            ckbadger_store::ItemById::BitCell,
-            std::slice::from_ref(&identity_id_bytes),
-        )?;
-        let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
-            ApiError::internal(format!(
-                "live .bit Cell identity missing outpoint index: identity_id=0x{}",
-                hex::encode(&identity_id_bytes)
-            ))
-        })?;
-        (
-            Some(format!("0x{}", hex::encode(tx_hash))),
-            Some(*output_index),
-        )
-    } else {
-        (None, None)
-    };
+    let unread = crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+        .map_err(|e| ApiError::internal(format!(".bit Cell {identity_id}: {e:#}")))?;
+    let (tx_hash, output_index) =
+        if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+            let outpoints = get_live_item_outpoints_by_ids(
+                state.store.as_ref(),
+                state.append_only_store.as_ref(),
+                ckbadger_store::ItemById::BitCell,
+                std::slice::from_ref(&identity_id_bytes),
+            )?;
+            let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
+                ApiError::internal(format!(
+                    "live .bit Cell identity missing outpoint index: identity_id=0x{}",
+                    hex::encode(&identity_id_bytes)
+                ))
+            })?;
+            (
+                Some(format!("0x{}", hex::encode(tx_hash))),
+                Some(*output_index),
+            )
+        } else {
+            (None, None)
+        };
 
     let (owner_lock_hash, owner_address) = super::assets::item_owner(
         state.store.as_ref(),
@@ -751,6 +771,7 @@ async fn get_bit_cell_item_detail(
             tx_hash,
             output_index,
             token_index: None,
+            unread,
         },
     )?)
 }
@@ -976,6 +997,11 @@ pub struct DotCellItemResponse {
     pub children_has_more: bool,
     pub children_next_cursor: Option<String>,
     pub live_out_point: Option<DotCellOutPointResponse>,
+    /// The name's unread mark (`utils::unread::mark_response`): a transaction
+    /// made its cell one the read refuses, and every field above is the last
+    /// state it read (`live_out_point` null: the cell it read is spent).
+    /// `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -985,6 +1011,10 @@ pub struct DotCellRingResponse {
     pub root_out_point: DotCellOutPointResponse,
     pub first_id: String,
     pub live_count: i64,
+    /// The ring root's unread mark: a transaction made the root's cell one
+    /// the read refuses, and the fields above are the last state it read
+    /// (`utils::unread::mark_response`). `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// Parse a `.cell` name as a user typed it: case-insensitive, with or without
@@ -1360,7 +1390,10 @@ async fn get_dotcell_item_detail(
     let children =
         dotcell_children_page(store, &identity_id, None, DOTCELL_CHILDREN_DEFAULT_LIMIT)?;
 
-    let live_out_point = if entry.is_live {
+    let unread = crate::utils::unread::detail_mark(store, entry.unread.as_ref()).map_err(|e| {
+        ApiError::internal(format!(".cell name 0x{}: {e:#}", hex::encode(identity_id)))
+    })?;
+    let live_out_point = if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
         let outpoints = get_live_item_outpoints_by_ids(
             store,
             state.append_only_store.as_ref(),
@@ -1414,6 +1447,7 @@ async fn get_dotcell_item_detail(
         children_has_more: children.next_cursor.is_some(),
         children_next_cursor: children.next_cursor,
         live_out_point,
+        unread,
     })
 }
 
@@ -1620,6 +1654,14 @@ async fn get_dotcell_ring(State(state): State<Arc<AppState>>) -> ApiResult<DotCe
         },
         first_id: format!("0x{}", hex::encode(root.first_id)),
         live_count,
+        unread: crate::utils::unread::detail_mark(&state.store, root.unread.as_ref()).map_err(
+            |e| {
+                ApiError::internal(format!(
+                    ".cell ring root 0x{}: {e:#}",
+                    hex::encode(namespace_args)
+                ))
+            },
+        )?,
     })
 }
 

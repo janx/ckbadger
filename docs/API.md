@@ -270,13 +270,13 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 
 Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
 
-Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version.
+Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version. The versions of an id that can have two live cells, an m-NFT token's and (since the protocol drift round's lane S) a did:ckb item's, a `.bit Cell`'s and a `.bit` account's, may hold two live versions, and the item's row is held to them as the token's always was (a live row's owner holds one of them; a row not live, or frozen, may stand beside one); every other item's versions hold at most one live version (a second is a 500 naming the item).
 
 Where `action` comes from differs by standard (second fix round of the object lane, READ-M2 M2-1). For `.bit`, `.bit Cell` and did:ckb it is the action the indexer recorded on the created out point; for `.cell` the indexer records the name's own `dotcell` actions (`protocolActions`) and the route reads them. For a Spore and an m-NFT the store records no action: the route classifies the transaction from the item's cells in it, a cell created and none consumed `mint`, one consumed and one created `transfer`, one consumed only `burn`; it never says `update` for them. A classified `transfer` therefore says only that the cell was spent and made again: whether anyone received it is `versionDiff.ownerChanged` (the lock compared), and the page calls it a transfer only where that is `true`.
 
 Two reads the versions route now makes (READ-M2 M2-7): each version's recorded action, so an identity out point with no action byte is a 500 naming the item and the transaction; and, for a did:ckb version whose data changed (`versionDiff.handleChanged`), both documents out of the local CKB store reader (the CKB node database the configuration names), so a version whose transactions that store does not hold, or an API running without the reader, is a 500 naming the store, where the route answered before the field was added. A version that no lifecycle transaction created is a 500 too; the versions and the lifecycle are read from the same out-point rows, so it guards the route's own invariant and no store the indexer writes reaches it.
 
-Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
+A cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) lists every Spore of the cluster that is live as the read last read it, a frozen one too (its row's `unread` mark): a row's `txHash`, `outputIndex`, `ownerAddress` and lock fields are those of the Spore's live cell, or, for a frozen Spore, of the last cell the read read, which the transaction its mark names spent (protocol drift round, lane U). Each row of a cluster's gallery carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
 
 A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/genetics`) is the `id` its content states beside its DNA, where the content is JSON and that `id` is a JSON integer of 64 bits (`u64` or `i64`), as an exact decimal string: the DOB protocols define no number, and the page titles the object "collection name #number" by it. An `id` that is a JSON string is no number: the genetics answer states it as it stands in `idText` (`null` otherwise; it was sent in `number`, so `"2730"` and `2730` read alike), and the page quotes it in the DNA heading, never after a "#". Any other `id` is neither: a float, an integer past 64 bits, `null`, a bool, an array, an object; so is a content that is not JSON or states no `id`, and every object that is not a DOB.
 
@@ -395,7 +395,9 @@ A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/geneti
   name's own `dotcell` actions' coarse action, by the precedence `mint` > `recycle` > `burn` >
   `transfer` > `renew` > `update`: `register`, `register_subname` and `takeover` are `mint`,
   `transfer` and `buy` `transfer`, `renew` `renew`, `recycle` `recycle`, `list`, `cancel_sale`,
-  `edit_records`, `edit_manager` and `touch` `update`; or `update` for a ring neighbour the
+  `edit_records`, `edit_manager`, `touch`, `unread` (a transaction made the name's cell one the
+  read refuses) and `expiry_decrease` (the expiry went down while the owner stayed) `update`; or
+  `update` for a ring neighbour the
   transaction rewrote, named by a registration or recycle or recorded as an unattributed
   `ring_relink`, which is a row of its own when it is the transaction's only `dotcell` action);
   each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the enum's).
@@ -674,21 +676,21 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
 
 ### cells (crates/api/src/routes/cells.rs)
 
-| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                         |
-| ------ | ------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                            |
-| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                         |
-| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                               |
-| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                               |
-| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                         |
-| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                           |
-| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                    |
-| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                |
-| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself |
-| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                     |
-| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                         |
-| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                   |
-| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor). A name's owner is the first 20 bytes of its owner's lock hash, so this is a prefix seek on the address's own lock hash       |
+| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                                                                                                                                                                             |
+| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                                                                                                                                                                                |
+| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                                                                                                                                                                                |
+| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                                                                                                                                                                            |
+| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                                                                                                                                                                     |
+| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                                                                                                                                                                 |
+| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself                                                                                                                                                  |
+| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                                                                                                                                                                      |
+| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                                                                                                                                                                    |
+| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor). A name's owner is the first 20 bytes of its owner's lock hash, so this is a prefix seek on the address's own lock hash. Each row carries `unread`, the name's unread mark in the row form every list row carries (`{blockNumber, txIndex}`), `null` for a name the read reads |
 
 **Params**
 
@@ -774,6 +776,25 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
   - `address: string` — always the owner's address: every lock has one, whatever the length of
     its args (RFC 0021 sets no length limit).
+  - `unreadable` — set when the cell is under an item protocol's type script and the protocol's
+    one read refused it (its `display` is then `null`: an ordinary cell): `protocolCode`,
+    `protocol`, `reasonCode`, `detail`, `reason` (the words of the stored codes,
+    `ckbadger_store::unread::reason_words`) and `infrastructure` (the DAS root AccountCell), from
+    the read the route runs and held to the store's record of it (a disagreement is a 500 naming
+    the cell); `null` otherwise. An address's cell rows (`/addresses/{addr}/cells`) answer the
+    same. An item whose successor is such a cell is frozen at its last readable state: its
+    answers carry `unread` (`blockNumber`, `txIndex`; on an item's detail also `txHash` and
+    `cells`, that transaction's outputs the read refused with their reasons), its collection's
+    detail `unreadCount`, and its feed reads that transaction as `unread`, never a burn or a
+    recycle (protocol drift round, lane U). A transaction that creates a readable cell of the
+    item while it is frozen reads as the indexer recorded it, by the indexer's way-back rule
+    (`protocol_cell::reads_back_with_consumed_side`) over the cells the read refused that the
+    transaction consumed (any under the created cell's type script, not only the freeze's): with
+    the frozen state as its consumed side (a transfer of a Spore or an m-NFT token, given up by
+    the frozen cell's holder) when it consumes such a cell and no readable cell of the item, else
+    as its own cells show. A second freeze of a frozen item reads `unread` too, the item's mark
+    staying the first freeze's. A pending transaction of the tx-pool mirror that reads a frozen
+    item back reads the same way, from the item's row.
   - `typeCellType: string` — always present: the cell's class by its type script
     (`transaction_structure::cell_type`),
     `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
@@ -1938,8 +1959,22 @@ null`).
   the registry was written: this explorer's reading of the protocol's cells was written against
   the registered binaries and has not been checked against it (`ckbadger verify` F11
   `protocol_binaries_registered`). Read only, from existing rows; the request's read view is
-  pinned as every store route's. The answer is per protocol so that what is added of each later
-  joins the same object.
+  pinned as every store route's.
+
+  Each protocol also answers (protocol drift round, lane U) `unreadableCells`, the cells under its
+  type scripts its read refused, from the unreadable-protocol markers (`object_outpoints` kind
+  0x05; the DAS root AccountCell is infrastructure, not one): `total` (ever), `live` (no
+  `consumed_cells` row), `first` and `last` by position (`blockNumber`, `txIndex`, `txHash`,
+  `outputIndex` and the reason), `byReason` (one entry per reason code and detail: the reason by
+  `protocolCode`, `protocol`, `reasonCode`, `detail` and its words `reason`
+  (`ckbadger_store::unread::reason_words`), `total`, `live`, `firstLive`); and `unreadItems`, its
+  items at their last readable state (a transaction made their cell one the read refuses: the
+  unread mark), the sum of the collection aggregates' `unread_count` that count its items (Spores:
+  every cluster aggregate, the clusterless Spores' included; m-NFT tokens: every class aggregate;
+  each identity standard its own), `null` for Cluster, m-NFT issuer and m-NFT class, which no
+  aggregate counts. The markers are walked in pages of 1,000 (one position read and one spend read
+  a page); the cost is linear in the markers (`ckbadger verify` F12 `protocol_cells_readable`,
+  `ckbadger status` and the TUI read this answer).
 
 ---
 

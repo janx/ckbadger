@@ -1196,6 +1196,7 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standa
                         "transferred": u32::from(change.0 == "transfer"),
                         "remadeSameLock": 0,
                         "updated": 0,
+                        "unread": 0,
                         "items": [{"id": id, "change": change.1}],
                     });
                     if row.map(|row| &row["collectionContext"]) != Some(&expected) {
@@ -2020,6 +2021,7 @@ async fn a_registration_that_re_creates_the_ring_root_touches_the_name_alone() {
                 "transferred": 0,
                 "remadeSameLock": 0,
                 "updated": 0,
+                "unread": 0,
                 "items": [{"id": alice, "change": change.1}],
             });
             // The activity feed names a row's transaction `txHash`, the

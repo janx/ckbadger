@@ -250,5 +250,6 @@
     "hashType": "type"
   },
   "typeCellType": "m-nft",
-  "typeScriptHash": "0x0d70308bdfefe0567a3e15a57cd0c0eb27049f5734de4f21e5cecd56217c23ce"
+  "typeScriptHash": "0x0d70308bdfefe0567a3e15a57cd0c0eb27049f5734de4f21e5cecd56217c23ce",
+  "unreadable": null
 }

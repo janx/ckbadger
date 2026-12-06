@@ -28,7 +28,8 @@
       "typeCellType": "spore-cluster",
       "typeCodeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
       "typeHashType": "data1",
-      "typeScriptHash": "0x0010b6d1f3cbf52751f22f7c9ef75f6f3b098a3b1becea69ea178a627dbb2511"
+      "typeScriptHash": "0x0010b6d1f3cbf52751f22f7c9ef75f6f3b098a3b1becea69ea178a627dbb2511",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -46,7 +47,15 @@
       "typeCellType": "spore-cluster",
       "typeCodeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
       "typeHashType": "data1",
-      "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5"
+      "typeScriptHash": "0xb11adc33a219258e781a34875e945231fcdc1f9350afed82149bd51503fe0dd5",
+      "unreadable": {
+        "detail": 10,
+        "infrastructure": false,
+        "protocol": "Cluster",
+        "protocolCode": 2,
+        "reason": "data (10 bytes) is not a ClusterData table",
+        "reasonCode": 5
+      }
     },
     {
       "capacity": "50000000000",
@@ -76,7 +85,8 @@
       "typeCellType": "spore",
       "typeCodeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
       "typeHashType": "data1",
-      "typeScriptHash": "0x4a9db136931272d3aa77e4b3bf36e8958f9254566196080bd294d90b3507146c"
+      "typeScriptHash": "0x4a9db136931272d3aa77e4b3bf36e8958f9254566196080bd294d90b3507146c",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -106,7 +116,8 @@
       "typeCellType": "spore",
       "typeCodeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
       "typeHashType": "data1",
-      "typeScriptHash": "0x75ba5b355d318da7838d404fd0f77d2c298d39bac100c56089827751884e0c5c"
+      "typeScriptHash": "0x75ba5b355d318da7838d404fd0f77d2c298d39bac100c56089827751884e0c5c",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -136,7 +147,8 @@
       "typeCellType": "m-nft-class",
       "typeCodeHash": "0xd51e6eaf48124c601f41abe173f1da550b4cbca9c6a166781906a287abbb3d9a",
       "typeHashType": "type",
-      "typeScriptHash": "0x9644587c2252ff456471759c5264d3b58ffe9720d9b2f0d63d5250e033938d1d"
+      "typeScriptHash": "0x9644587c2252ff456471759c5264d3b58ffe9720d9b2f0d63d5250e033938d1d",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -154,7 +166,15 @@
       "typeCellType": "m-nft-class",
       "typeCodeHash": "0xd51e6eaf48124c601f41abe173f1da550b4cbca9c6a166781906a287abbb3d9a",
       "typeHashType": "type",
-      "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3"
+      "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3",
+      "unreadable": {
+        "detail": 1,
+        "infrastructure": false,
+        "protocol": "m-NFT class",
+        "protocolCode": 4,
+        "reason": "data (1 bytes) is not m-NFT class data",
+        "reasonCode": 9
+      }
     },
     {
       "capacity": "50000000000",
@@ -184,7 +204,8 @@
       "typeCellType": "m-nft",
       "typeCodeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
       "typeHashType": "type",
-      "typeScriptHash": "0x0d70308bdfefe0567a3e15a57cd0c0eb27049f5734de4f21e5cecd56217c23ce"
+      "typeScriptHash": "0x0d70308bdfefe0567a3e15a57cd0c0eb27049f5734de4f21e5cecd56217c23ce",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -214,7 +235,8 @@
       "typeCellType": "did-ckb",
       "typeCodeHash": "0x4a06164dc34dccade5afe3e847a97b6db743e79f5477fa3295acf02849c5984a",
       "typeHashType": "type",
-      "typeScriptHash": "0xf268dcabc5b7421bec5db669d548e059115093a878cb7cd8a78c098f85fe1686"
+      "typeScriptHash": "0xf268dcabc5b7421bec5db669d548e059115093a878cb7cd8a78c098f85fe1686",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -244,7 +266,8 @@
       "typeCellType": "bit-cell",
       "typeCodeHash": "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33",
       "typeHashType": "type",
-      "typeScriptHash": "0xe02b54bf9600b867496aafe6bde42db05852a80740c6514f1cf0fd06cfa23488"
+      "typeScriptHash": "0xe02b54bf9600b867496aafe6bde42db05852a80740c6514f1cf0fd06cfa23488",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -262,7 +285,15 @@
       "typeCellType": "bit-cell",
       "typeCodeHash": "0xcfba73b58b6f30e70caed8a999748781b164ef9a1e218424a6fb55ebf641cb33",
       "typeHashType": "type",
-      "typeScriptHash": "0x22096b75de1437a6c689163e64386bac20f498bb0a7f40dc32d93354d617dbcb"
+      "typeScriptHash": "0x22096b75de1437a6c689163e64386bac20f498bb0a7f40dc32d93354d617dbcb",
+      "unreadable": {
+        "detail": 3,
+        "infrastructure": false,
+        "protocol": ".bit Cell",
+        "protocolCode": 7,
+        "reason": "data (3 bytes) names no .bit account",
+        "reasonCode": 14
+      }
     },
     {
       "capacity": "50000000000",
@@ -292,7 +323,8 @@
       "typeCellType": "bit-account",
       "typeCodeHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",
       "typeHashType": "type",
-      "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+      "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -310,7 +342,15 @@
       "typeCellType": "bit-account",
       "typeCodeHash": "0x4f170a048198408f4f4d36bdbcddcebe7a0ae85244d3ab08fd40a80cbfc70918",
       "typeHashType": "type",
-      "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+      "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451",
+      "unreadable": {
+        "detail": 0,
+        "infrastructure": true,
+        "protocol": ".bit AccountCell",
+        "protocolCode": 8,
+        "reason": "DAS root AccountCell, not an account",
+        "reasonCode": 16
+      }
     },
     {
       "capacity": "50000000000",
@@ -340,7 +380,8 @@
       "typeCellType": "spore-cluster",
       "typeCodeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
       "typeHashType": "data1",
-      "typeScriptHash": "0x976642c04fb89379731f151a9de1970d7d5e1438b543ae1d6290327ee4653f47"
+      "typeScriptHash": "0x976642c04fb89379731f151a9de1970d7d5e1438b543ae1d6290327ee4653f47",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -358,7 +399,15 @@
       "typeCellType": "spore-cluster",
       "typeCodeHash": "0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075",
       "typeHashType": "data1",
-      "typeScriptHash": "0xa78d5896915f9efcba4899955f64e6c6bdc287c03dec65900310b14288ef0823"
+      "typeScriptHash": "0xa78d5896915f9efcba4899955f64e6c6bdc287c03dec65900310b14288ef0823",
+      "unreadable": {
+        "detail": 10,
+        "infrastructure": false,
+        "protocol": "Cluster",
+        "protocolCode": 2,
+        "reason": "data (10 bytes) is not a ClusterData table",
+        "reasonCode": 5
+      }
     },
     {
       "capacity": "50000000000",
@@ -388,7 +437,8 @@
       "typeCellType": "spore",
       "typeCodeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
       "typeHashType": "data1",
-      "typeScriptHash": "0x860ed19aa07b6dd30fbc7920d8ff27549c0f9a7c4a8964b744439e3f4dd87d40"
+      "typeScriptHash": "0x860ed19aa07b6dd30fbc7920d8ff27549c0f9a7c4a8964b744439e3f4dd87d40",
+      "unreadable": null
     },
     {
       "capacity": "50000000000",
@@ -406,7 +456,15 @@
       "typeCellType": "spore",
       "typeCodeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
       "typeHashType": "data1",
-      "typeScriptHash": "0x267f9e149a82135e738750e6fd4c0c653d6a2af69600c85557b698e5750d9c58"
+      "typeScriptHash": "0x267f9e149a82135e738750e6fd4c0c653d6a2af69600c85557b698e5750d9c58",
+      "unreadable": {
+        "detail": 8,
+        "infrastructure": false,
+        "protocol": "Spore",
+        "protocolCode": 1,
+        "reason": "data (8 bytes) is not a SporeData table",
+        "reasonCode": 2
+      }
     },
     {
       "capacity": "50000000000",
@@ -436,7 +494,8 @@
       "typeCellType": "spore",
       "typeCodeHash": "0x4a4dce1df3dffff7f8b2cd7dff7303df3b6150c9788cb75dcf6747247132b9f5",
       "typeHashType": "data1",
-      "typeScriptHash": "0xf26cc7250e36503bc2fcc23f97f274b6f2baaf662b5ae6555c52119705c4fe41"
+      "typeScriptHash": "0xf26cc7250e36503bc2fcc23f97f274b6f2baaf662b5ae6555c52119705c4fe41",
+      "unreadable": null
     }
   ],
   "hasMore": false,

@@ -23,7 +23,7 @@ mod mempool;
 mod network;
 mod pipeline;
 mod proposal_window;
-pub(crate) mod protocol_reads;
+pub mod protocol_reads;
 pub(crate) mod scripts;
 mod search;
 mod spore;

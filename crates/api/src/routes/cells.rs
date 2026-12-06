@@ -2151,6 +2151,12 @@ pub struct CellDetailResponse {
     /// [`super::transaction_cells::from_parts`] as the transaction detail
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
+    /// Set when the cell is under an item protocol's type script and the
+    /// protocol's one read refused it (its `display` is then `null`: an
+    /// ordinary cell, ruling A): the protocol and why, by code and in words,
+    /// from the read the route runs, held to the store's record of it
+    /// (`utils::unread::unreadable_cell`). `null` otherwise.
+    pub unreadable: Option<crate::utils::unread::UnreadableCellResponse>,
     pub lock_script_hash: String,
     /// The cell's owner address: every lock has one.
     pub address: String,
@@ -4441,6 +4447,15 @@ async fn get_cell(
         true,
     )
     .map_err(|error| ApiError::internal(format!("cell {outpoint} display: {error:#}")))?;
+    let unreadable = match &protocol_read {
+        ProtocolCellRead::Unreadable(cell) => Some(
+            crate::utils::unread::unreadable_cell(&state.store, &hash_bytes, output_idx, cell)
+                .map_err(|error| {
+                    ApiError::internal(format!("cell {outpoint} unreadable: {error:#}"))
+                })?,
+        ),
+        ProtocolCellRead::NoItemProtocol | ProtocolCellRead::Item(_) => None,
+    };
 
     let current_spend_requirements = current_spend_requirements(&state, &info, &outpoint)?;
 
@@ -4454,6 +4469,7 @@ async fn get_cell(
         cell_type,
         type_cell_type,
         display,
+        unreadable,
         lock_script_hash: format!("0x{}", hex::encode(info.lock_script_hash())),
         address,
         type_script_hash: info
@@ -4672,6 +4688,11 @@ pub struct AddressDotCellNameResponse {
     pub label: String,
     pub name: String,
     pub expired_at: u64,
+    /// The name's unread mark as its row holds it (`utils::unread::row_mark`,
+    /// the row form every list row carries: `{blockNumber, txIndex}`): a
+    /// transaction made its cell one this explorer's read refuses, and the
+    /// row is the last state it read; `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// `GET /addresses/{addr}/dotcell-names` — the `.cell` names this address owns.
@@ -4749,6 +4770,7 @@ async fn get_address_dotcell_names(
             name: format!("{label}.cell"),
             label,
             expired_at,
+            unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
         });
     }
 

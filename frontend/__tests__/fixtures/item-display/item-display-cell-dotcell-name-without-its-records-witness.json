@@ -213,5 +213,13 @@
     "hashType": "type"
   },
   "typeCellType": "dotcell-account",
-  "typeScriptHash": "0x3da1e4a418767574d4d7528ae58761b72818385bfe5804b2edff75b937a9c267"
+  "typeScriptHash": "0x3da1e4a418767574d4d7528ae58761b72818385bfe5804b2edff75b937a9c267",
+  "unreadable": {
+    "detail": 0,
+    "infrastructure": false,
+    "protocol": ".cell name",
+    "protocolCode": 9,
+    "reason": "no witness at its output index",
+    "reasonCode": 24
+  }
 }

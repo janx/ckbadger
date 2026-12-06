@@ -188,6 +188,9 @@ pub struct App {
     force_compact_layout: bool,
     diagnostics_view_mode: DiagnosticsViewMode,
     network_summaries: Vec<NetworkSummaryRow>,
+    /// What the selected network's API says of the protocols it reads as
+    /// items (lane "protocol drift", U): empty when there is nothing to say.
+    protocol_read_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +256,7 @@ impl App {
             force_compact_layout: false,
             diagnostics_view_mode: DiagnosticsViewMode::Auto,
             network_summaries: Vec::new(),
+            protocol_read_lines: Vec::new(),
         }
     }
 
@@ -431,12 +435,14 @@ impl App {
 
         // Shared services/logs (one IPC call to the root socket) + selected-network
         // HTTP (chain stats + peers), all concurrently.
-        let (services, log_tails, (chain_info, api_service, api_bg_tasks), peers) = tokio::join!(
+        let (services, log_tails, (chain_info, api_service, api_bg_tasks), peers, protocol_reads) = tokio::join!(
             self.db.get_supervisor_services(),
             self.db.get_service_log_tails(),
             self.db.selected_chain_info_and_api(),
             self.db.selected_peers(),
+            self.db.selected_protocol_read_lines(),
         );
+        self.protocol_read_lines = protocol_reads;
 
         match sync_status_result {
             Ok(status) => self.sync_status = Some(status),
@@ -2468,6 +2474,28 @@ fn chart_height_warning(inner_height: u16) -> Option<&'static str> {
     }
 }
 
+/// The protocol read lines at the top of `area` (lane "protocol drift", U),
+/// one row each, and the rest of `area`; nothing drawn when there are none.
+fn draw_protocol_read_lines(f: &mut Frame, lines: &[String], area: Rect) -> Rect {
+    if lines.is_empty() {
+        return area;
+    }
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(lines.len() as u16), Constraint::Min(0)])
+        .split(area);
+    f.render_widget(
+        Paragraph::new(
+            lines
+                .iter()
+                .map(|line| Line::from(Span::styled(line.clone(), Style::default().fg(FOREGROUND))))
+                .collect::<Vec<_>>(),
+        ),
+        rows[0],
+    );
+    rows[1]
+}
+
 fn draw_sync_diagnostics(f: &mut Frame, app: &App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -2479,6 +2507,7 @@ fn draw_sync_diagnostics(f: &mut Frame, app: &App, area: Rect) {
 
     let inner = block.inner(area);
     f.render_widget(block, area);
+    let inner = draw_protocol_read_lines(f, &app.protocol_read_lines, inner);
 
     let Some(sync) = &app.sync_status else {
         f.render_widget(Paragraph::new("No diagnostics available"), inner);
@@ -6560,6 +6589,112 @@ mod tests {
         let reachable = vec![P { ts: 1, scalar: 3 }];
         let error = peers_trend_series(&verified, &reachable).unwrap_err();
         assert!(error.contains("missing reachablePeers point: ts=2"));
+    }
+
+    /// Lane "protocol drift", U, step 6: the diagnostics name the cells the
+    /// read refused by protocol and each Type ID running a binary the
+    /// registry does not list, one row each, from `/protocol-reads`; nothing
+    /// when there is neither.
+    #[test]
+    fn diagnostics_name_the_cells_the_read_refused_and_unlisted_binaries() {
+        use super::draw_protocol_read_lines;
+        use crate::db::{protocol_read_lines, ProtocolReadsSummary};
+        use ratatui::layout::Rect;
+        let answer: ProtocolReadsSummary = serde_json::from_value(serde_json::json!({
+            "network": "testnet",
+            "protocols": [
+                {
+                    "familyId": "dotcell-account",
+                    "references": [
+                        {
+                            "codeHash": "0xe070",
+                            "hashType": "type",
+                            "binary": {
+                                "versionHash": "0x4e4e",
+                                "registered": false,
+                                "familyId": "dotcell-account",
+                                "codeCell": {"txHash": "0xb1", "outputIndex": 0, "blockNumber": 23206642},
+                            },
+                        },
+                        {
+                            "codeHash": "0x99ea",
+                            "hashType": "data1",
+                            "binary": {"versionHash": "0x99ea", "registered": true, "familyId": null, "codeCell": null},
+                        },
+                    ],
+                    "unreadableCells": {
+                        "total": 219,
+                        "live": 170,
+                        "first": {"blockNumber": 23206788, "txIndex": 1, "txHash": "0x13", "outputIndex": 0, "protocol": ".cell name"},
+                        "last": null,
+                        "byReason": [],
+                    },
+                    "unreadItems": 18,
+                },
+                {
+                    "familyId": "spore",
+                    "references": [],
+                    "unreadableCells": {"total": 0, "live": 0, "first": null, "last": null, "byReason": []},
+                    "unreadItems": 0,
+                },
+            ],
+        }))
+        .unwrap();
+        let lines = protocol_read_lines(&answer);
+        assert_eq!(
+            lines,
+            vec![
+                "Unreadable protocol cells: .cell name 219 (170 live), the first at block 23206788"
+                    .to_string(),
+                "Binaries the registry does not list: dotcell-account Type ID 0xe070 runs 0x4e4e \
+                 (code cell created at block 23206642)"
+                    .to_string(),
+            ]
+        );
+        let mut terminal = Terminal::new(TestBackend::new(140, 4)).unwrap();
+        let mut rest = Rect::default();
+        terminal
+            .draw(|frame| rest = draw_protocol_read_lines(frame, &lines, frame.area()))
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(
+            rendered.contains("Unreadable protocol cells: .cell name 219"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Binaries the registry does not list"),
+            "{rendered}"
+        );
+        assert_eq!(
+            (rest.y, rest.height),
+            (2, 2),
+            "the rest of the area below the two rows"
+        );
+
+        let quiet: ProtocolReadsSummary = serde_json::from_value(serde_json::json!({
+            "protocols": [{
+                "familyId": "spore",
+                "references": [],
+                "unreadableCells": {"total": 0, "live": 0, "first": null},
+            }],
+        }))
+        .unwrap();
+        assert!(protocol_read_lines(&quiet).is_empty());
+        let mut terminal = Terminal::new(TestBackend::new(140, 4)).unwrap();
+        terminal
+            .draw(|frame| rest = draw_protocol_read_lines(frame, &[], frame.area()))
+            .unwrap();
+        assert_eq!(
+            (rest.y, rest.height),
+            (0, 4),
+            "nothing drawn, the whole area left"
+        );
     }
 
     #[test]

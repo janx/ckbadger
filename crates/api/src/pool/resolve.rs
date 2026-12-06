@@ -40,13 +40,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 
 use ckb_store_reader::RpcTransactionView;
-use ckbadger_indexer::db::{InputCellView, OutputCellView, TxView};
+use ckbadger_indexer::db::{InputCellView, OutputCellView, RereadView, TxView};
 use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
 use ckbadger_indexer::parser::protocol_cell::{
-    read_classified_cell, CellProtocolFacts, ProtocolCellBytes,
+    read_classified_cell, reads_back_with_consumed_side, CellProtocolFacts, ItemStandard,
+    ProtocolCellBytes, ProtocolCellRead,
 };
 use ckbadger_indexer::parser::udt::UdtParser;
-use ckbadger_store::types::DotCellNameData;
+use ckbadger_store::types::{
+    derive_dotcell_id, DotCellNameData, IdentityEntry, IdentityExtra, IdentityStandard,
+};
+use ckbadger_store::CkbadgerStore;
 use futures::StreamExt;
 
 use super::source::{
@@ -128,6 +132,12 @@ pub struct ResolvedCell {
     /// one is listed; one that spends one is refused
     /// ([`resolve_previous_outputs`]).
     pub dao_phase: Option<DaoPhase>,
+    /// Whether the cell is under an item protocol's type script and the one
+    /// read refused it (protocol infrastructure excluded): what the sync
+    /// paths record with the unreadable-protocol marker. The mirror passes
+    /// the outputs that are as the freeze rule's set, as both sync paths do
+    /// (`TxView::unread_item_type_scripts`; lane "protocol drift", U).
+    pub unread_item_protocol: bool,
 }
 
 impl ResolvedCell {
@@ -170,7 +180,7 @@ impl ResolvedCell {
                 // The one read: a cell under an item protocol's type script
                 // it cannot read is an ordinary cell here as on both sync
                 // paths, never an error.
-                let protocol_item = read_classified_cell(
+                let read = read_classified_cell(
                     ProtocolCellBytes {
                         type_code_hash: &code_hash,
                         type_hash_type: hash_type,
@@ -180,19 +190,21 @@ impl ResolvedCell {
                     },
                     network,
                     own_witness,
-                )
-                .into_item();
+                );
+                let unread =
+                    matches!(&read, ProtocolCellRead::Unreadable(cell) if !cell.infrastructure);
                 (
                     Some(code_hash),
                     Some(hash_type),
                     Some(args),
                     Some(script_hash),
                     udt_amount,
-                    protocol_item,
+                    (read.into_item(), unread),
                 )
             }
-            None => (None, None, None, None, None, None),
+            None => (None, None, None, None, None, (None, false)),
         };
+        let (protocol_item, unread_item_protocol) = protocol_item;
         let dotcell = match &protocol_item {
             Some(CellProtocolFacts::DotCell(facts)) => Some(facts.name.clone()),
             _ => None,
@@ -223,6 +235,7 @@ impl ResolvedCell {
             dotcell,
             dao_compensation: None,
             dao_phase,
+            unread_item_protocol,
         })
     }
 
@@ -300,10 +313,15 @@ impl ResolvedPoolTx {
     /// `tx_index = 0`); callers render from the record's pool status, never
     /// from these, and API rows built from pool records carry null chain
     /// positions.
+    ///
+    /// `rereads` are the frozen items the transaction reads back with their
+    /// consumed side ([`frozen_rereads`] over the store), as both sync paths
+    /// pass them.
     pub fn tx_view<'a>(
         &'a self,
         zero_block_hash: &'a [u8; 32],
         timestamp_ms: i64,
+        rereads: &'a [FrozenReread],
     ) -> Option<TxView<'a>> {
         let mut inputs = Vec::with_capacity(self.inputs.len());
         for input in &self.inputs {
@@ -367,9 +385,17 @@ impl ResolvedPoolTx {
             })
             .collect();
 
+        // The outputs the read refused, as both sync paths pass them: the set
+        // the freeze rule reads (`protocol_cell::freezes`).
+        let unread_item_type_scripts = self
+            .outputs
+            .iter()
+            .filter(|cell| cell.unread_item_protocol)
+            .filter_map(|cell| cell.type_script_hash.as_deref())
+            .collect();
         Some(TxView {
-            unread_item_type_scripts: Vec::new(),
-            rereads: Vec::new(),
+            unread_item_type_scripts,
+            rereads: rereads.iter().map(FrozenReread::view).collect(),
             tx_hash: &self.tx_hash,
             block_hash: zero_block_hash,
             tx_index: 0,
@@ -405,6 +431,195 @@ impl ResolvedPoolTx {
         }
         tags
     }
+}
+
+/// A frozen item a pending transaction reads back with its consumed side
+/// (lane "protocol drift", U, the tx-pool mirror): what the live path's way
+/// back (`sync::batch`'s `LiveReread`) passes the activity builder, from the
+/// same frozen row and the same rule, for `TxView::rereads`. Owned, so the
+/// view of the transaction can borrow it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrozenReread {
+    pub standard: ItemStandard,
+    pub id: Vec<u8>,
+    /// The frozen holder: the lock hash of the cell that was frozen, as the
+    /// row's unread mark keeps it (lane "protocol drift", S), never the row's
+    /// owner (a second live cell's creation rewrites that). The activity
+    /// builder reads it for an item its cell's lock holds, not for a `.cell`
+    /// name (whose holders are its frozen name's).
+    pub owner_lock_hash: [u8; 32],
+    /// A `.cell` name's frozen name: the classifier's consumed side.
+    pub dotcell: Option<DotCellNameData>,
+}
+
+impl FrozenReread {
+    pub fn view(&self) -> RereadView<'_> {
+        RereadView {
+            standard: self.standard,
+            id: &self.id,
+            dotcell: self.dotcell.as_ref(),
+            owner_lock_hash: &self.owner_lock_hash,
+        }
+    }
+}
+
+/// The frozen items `tx` reads back with their consumed side, as the live
+/// path finds them: each readable output that is an item (its facts' item
+/// key), under the type script of a consumed cell the read refused, when the
+/// transaction consumes no readable cell of the same item
+/// (`protocol_cell::reads_back_with_consumed_side`, the one rule), whose row
+/// in `store` carries the unread mark; one an item, the `.cell` ring root
+/// aside (its frozen row is the insert's alone). Nothing is read from the
+/// store for a transaction that consumes no cell the read refused, nor for
+/// one with an input not resolved (it gets no view: [`ResolvedPoolTx::tx_view`]).
+/// A row naming a `.cell` name whose label does not hash to its id is the
+/// store contradicting itself.
+pub fn frozen_rereads(
+    store: &CkbadgerStore,
+    tx: &ResolvedPoolTx,
+) -> anyhow::Result<Vec<FrozenReread>> {
+    let mut unread_inputs: Vec<&[u8]> = Vec::new();
+    let mut consumed_readable_items = Vec::new();
+    for input in &tx.inputs {
+        let Some(cell) = input.cell.as_ref() else {
+            return Ok(Vec::new());
+        };
+        if cell.unread_item_protocol {
+            unread_inputs.push(cell.type_script_hash.as_deref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "pool tx 0x{}: a consumed cell the read refused has no type script: 0x{}:{}",
+                    hex::encode(tx.tx_hash),
+                    hex::encode(input.previous_tx_hash),
+                    input.previous_output_index
+                )
+            })?);
+        }
+        if let Some(key) = cell
+            .protocol_item
+            .as_ref()
+            .and_then(CellProtocolFacts::item_key)
+        {
+            consumed_readable_items.push(key);
+        }
+    }
+    if unread_inputs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ring_root = derive_dotcell_id("");
+    let mut rereads: Vec<FrozenReread> = Vec::new();
+    for (index, cell) in tx.outputs.iter().enumerate() {
+        let Some((standard, id)) = cell
+            .protocol_item
+            .as_ref()
+            .and_then(CellProtocolFacts::item_key)
+        else {
+            continue;
+        };
+        let script = cell.type_script_hash.as_deref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "pool tx 0x{}: item output {index} has no type script",
+                hex::encode(tx.tx_hash)
+            )
+        })?;
+        if !reads_back_with_consumed_side(
+            &unread_inputs,
+            &script,
+            (standard, id),
+            consumed_readable_items.iter().copied(),
+        ) {
+            continue;
+        }
+        if rereads
+            .iter()
+            .any(|reread| reread.standard == standard && reread.id == id)
+        {
+            continue;
+        }
+        if standard == ItemStandard::DotCellName && id == ring_root.as_slice() {
+            continue;
+        }
+        let (mark, dotcell) = match standard {
+            ItemStandard::Spore | ItemStandard::Cluster => {
+                (store.get_spore(id)?.and_then(|row| row.unread), None)
+            }
+            ItemStandard::MnftIssuer | ItemStandard::MnftClass | ItemStandard::MnftToken => {
+                (store.get_mnft(id)?.and_then(|row| row.unread), None)
+            }
+            ItemStandard::DotbitAccount => (
+                store
+                    .get_identity(IdentityStandard::DotBit, id)?
+                    .and_then(|row| row.unread),
+                None,
+            ),
+            ItemStandard::BitCell => (
+                store
+                    .get_identity(IdentityStandard::BitCell, id)?
+                    .and_then(|row| row.unread),
+                None,
+            ),
+            ItemStandard::DidCkb => (
+                store
+                    .get_identity(IdentityStandard::DidCkb, id)?
+                    .and_then(|row| row.unread),
+                None,
+            ),
+            ItemStandard::DotCellName => match store.get_identity(IdentityStandard::DotCell, id)? {
+                Some(row) if row.unread.is_some() => (row.unread, Some(frozen_name(&row, id)?)),
+                _ => (None, None),
+            },
+        };
+        let Some(mark) = mark else {
+            continue;
+        };
+        rereads.push(FrozenReread {
+            standard,
+            id: id.to_vec(),
+            owner_lock_hash: mark.lock_hash,
+            dotcell,
+        });
+    }
+    Ok(rereads)
+}
+
+/// A frozen `.cell` name's frozen name, from its row: the fields the
+/// indexer's live path reads back into the classifier's consumed side
+/// (`db::writer::dotcell`'s `dotcell_name_from_extra`, not exported). A row
+/// of another kind, or a label that does not hash to the id, is the store
+/// contradicting itself.
+fn frozen_name(row: &IdentityEntry, id: &[u8]) -> anyhow::Result<DotCellNameData> {
+    let IdentityExtra::DotCell {
+        label,
+        layout_version,
+        expired_at,
+        owner_hash20,
+        manager_hash20,
+        next_id,
+        records_hash,
+        ..
+    } = &row.extra
+    else {
+        anyhow::bail!(
+            "frozen .cell name 0x{} carries no .cell extra",
+            hex::encode(id)
+        );
+    };
+    let derived = derive_dotcell_id(label);
+    anyhow::ensure!(
+        derived.as_slice() == id,
+        "frozen .cell name 0x{} stores label {label:?}, which hashes to 0x{}",
+        hex::encode(id),
+        hex::encode(derived)
+    );
+    Ok(DotCellNameData {
+        layout_version: *layout_version,
+        records_hash: *records_hash,
+        next_id: *next_id,
+        expired_at: *expired_at,
+        owner_hash20: *owner_hash20,
+        manager_hash20: *manager_hash20,
+        label: label.clone(),
+        id: derived,
+    })
 }
 
 /// The outpoints a transaction spends, in input order, skipping the cellbase
