@@ -232,5 +232,13 @@
     "hashType": "type"
   },
   "typeCellType": "bit-account",
-  "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451"
+  "typeScriptHash": "0xd55881fe43eadcc8cc373e2e66473000c7ba7e5c8b546d457e710f310e7bf451",
+  "unreadable": {
+    "detail": 0,
+    "infrastructure": true,
+    "protocol": ".bit AccountCell",
+    "protocolCode": 8,
+    "reason": "DAS root AccountCell, not an account",
+    "reasonCode": 16
+  }
 }

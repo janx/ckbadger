@@ -8,6 +8,7 @@ import { fullText } from '@/__tests__/utils/full-text';
 // A Bitcoin txid shaped like the Nervape 3x one (0bfb…5719); the middle digits are a fixture.
 const txid = '0bfb6dd6b0ac0fa8d8a9a0c8ad66d33c63cb34e08cf8ea76b8b6a1fbd2f15719';
 const object: SporeDetail = {
+  unread: null,
   sporeId: '0x' + '12'.repeat(32),
   txHash: '0x' + '23'.repeat(32),
   outputIndex: 0,

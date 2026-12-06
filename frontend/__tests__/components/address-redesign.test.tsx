@@ -21,13 +21,14 @@ import { expectBefore, expectOneRowSeal } from '@/__tests__/utils/seals';
 import { ROW_SEAL } from '@/components/ui/row-seal';
 import { fontPx, PHONE_LINE_PX, ROW_LINE_PX, textPx } from '@/lib/type-metrics';
 import { addressCellSealId } from '@/lib/address-cell-seal';
-import type { Activity, RowItemDelta } from '@/lib/api';
+import type { Activity, AddressCell, RowItemDelta } from '@/lib/api';
 import { formatUtc8Date } from '@/lib/utils';
 import { factsOf } from '@/__tests__/utils/facts';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
+import itemDisplayAddressCells from '@/__tests__/fixtures/item-display/item-display-address-cells.json';
 
 describe('Address v3 components', () => {
   it('keeps the balance hero once and preserves a single shannon in the partition', () => {
@@ -909,4 +910,36 @@ describe('the address balance on an older API', () => {
       log.mockRestore();
     }
   );
+});
+
+// Protocol drift round, lane U (BRIEF-2 step 4): an address's cell row of a cell the read of an
+// item protocol refused is an ordinary cell's row (its class and its type script) that says what it
+// was not read as and why, in the read's own words; the DAS root AccountCell, what it is. The rows
+// are the API's own answer (`fixtures/item-display`, written by `api_unreadable_protocol_cells`).
+describe('an address’s cell rows of cells the read refused (lane U)', () => {
+  const rows = (itemDisplayAddressCells as unknown as { data: AddressCell[] }).data;
+  it('says in each such row what it was not read as and why', () => {
+    // the refused cells' rows (the table's cell gate reads each row's words)
+    render(<AddressLiveCells rows={rows.filter((row) => row.unreadable !== null)} />);
+    const marks = [...document.querySelectorAll('[data-role="unreadable-mark"]')].map(
+      (mark) => mark.textContent
+    );
+    expect(marks).toEqual([
+      'not read as a Cluster: data (10 bytes) is not a ClusterData table',
+      'not read as an m-NFT class: data (1 bytes) is not m-NFT class data',
+      'not read as a .bit Cell: data (3 bytes) names no .bit account',
+      'the .bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account',
+      'not read as a Cluster: data (10 bytes) is not a ClusterData table',
+      'not read as a Spore: data (8 bytes) is not a SporeData table',
+    ]);
+  });
+  it('says it in the phone row too, and nothing in the rows of cells it read', () => {
+    atContainerWidth(358);
+    render(<AddressLiveCells rows={rows} />);
+    const marks = document.querySelectorAll('[data-role="unreadable-mark"]');
+    expect(marks).toHaveLength(rows.filter((row) => row.unreadable !== null).length);
+    expect(marks).toHaveLength(6);
+    // a line of its own under the cell's class and type script, wrapping between its words
+    for (const mark of marks) expect(mark).toHaveClass('block', 'text-meta');
+  });
 });

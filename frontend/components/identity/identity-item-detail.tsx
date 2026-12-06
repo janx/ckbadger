@@ -5,6 +5,7 @@ import type {
   CursorPaginatedResponse,
   MnftItemActivity,
   CollectionItem,
+  CollectionItemDetail,
   DotbitBitCellRef,
 } from '@/lib/api';
 import { isNotFoundApiError } from '@/lib/api';
@@ -22,7 +23,7 @@ export interface IdentityItemDetailConfig {
   /** `.bit` details also carry `bitCells` (contracts L3; null while not derived). */
   fetchDetail: (
     identityId: string
-  ) => Promise<CollectionItem & { bitCells?: DotbitBitCellRef[] | null }>;
+  ) => Promise<CollectionItemDetail & { bitCells?: DotbitBitCellRef[] | null }>;
   detailEndpoint: (identityId: string) => string;
   fetchActivities: (
     identityId: string,
@@ -130,6 +131,8 @@ function ScopedIdentity({ config, identityId }: Props) {
       }
       // a `.bit` account no witness has named: the head names it by its id
       namelessId={config.standard === 'dotbit' && item.name === null ? item.nftId : undefined}
+      // an identity this explorer has not read since a block (lane U)
+      unread={item.unread}
     />
   );
 }

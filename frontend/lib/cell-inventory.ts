@@ -195,6 +195,12 @@ export function cellInventoryItem(cell: Cell, size: ShortSize): CellInventoryIte
   const at = `Cell ${cell.txHash}:${cell.outputIndex}`;
   if (!cell.protocolScript) throw new Error(`${at}: the cell detail carries no protocolScript`);
   if (cell.display === undefined) throw new Error(`${at}: the cell detail carries no display`);
+  // a cell the read refused is an ordinary cell (ruling A; protocol drift round, lane U): the API
+  // gives it no display, and one that gives both contradicts itself
+  if (cell.display !== null && cell.unreadable)
+    throw new Error(
+      `${at}: the read of ${cell.unreadable.protocol} refused it, and the answer gives it a display`
+    );
   if (cell.display !== null) return itemOfDisplay(at, cell.display, size);
   if (cell.protocolScript.type !== 'nervos-dao') return null;
   const kind = cell.dataAnalysis?.deterministic?.kind;

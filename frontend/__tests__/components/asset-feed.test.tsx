@@ -618,6 +618,7 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
         transferred: 1,
         remadeSameLock: 0,
         updated: 0,
+        unread: 0,
         items: [{ id: `0x${n.toString(16).padStart(64, '0')}`, change: 'transferred' }],
       },
     }));

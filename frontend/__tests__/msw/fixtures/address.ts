@@ -162,6 +162,7 @@ export const addressObjectsFixture: AddressCell[] = collections.flatMap(
       heldSinceBlock: null,
       occupiedCapacity: collection === 6 ? '26400000000' : '26900000000',
       expiresAt: null,
+      unreadable: null,
       display: {
         kind: 'object' as const,
         standard: 'spore',
@@ -194,6 +195,7 @@ export const addressIdentitiesFixture: AddressCell[] = [
     heldSinceBlock: 13495427,
     occupiedCapacity: '22700000000',
     expiresAt: 1802995200,
+    unreadable: null,
     display: {
       kind: 'identity',
       standard: 'bit_cell',
@@ -278,6 +280,7 @@ export const addressDaoCellsFixture: AddressCell[] = addressDaoFixture.map((d) =
   dataSize: 8,
   createdAtBlock: d.depositBlockNumber,
   class: 'dao',
+  unreadable: null,
   display: null,
   expiresAt: null,
   heldSinceBlock: null,
@@ -316,6 +319,7 @@ const tokenCells: AddressCell[] = Array.from({ length: 15 }, (_, i) => {
     expiresAt: null,
     heldSinceBlock: null,
     dao: null,
+    unreadable: null,
     display: {
       kind: 'token',
       standard: token.standard,
@@ -352,6 +356,7 @@ const otherCells: AddressCell[] = (['script', 'plain'] as const).flatMap((kind) 
       expiresAt: null,
       heldSinceBlock: null,
       dao: null,
+      unreadable: null,
       display: null,
     };
   })

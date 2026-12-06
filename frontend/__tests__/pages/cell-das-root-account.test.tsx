@@ -62,12 +62,15 @@ describe('the cell page of the DAS root AccountCell, fed the API’s answer', ()
     ]);
   });
 
+  // Re-pinned on purpose (protocol drift round, lane U, BRIEF-2 step 2): the answer's `unreadable`
+  // says the cell is the `.bit AccountCell` protocol's own cell, and the page says so after the
+  // type script; it was the type script's sentence alone.
   it('says what the cell is by its type script, with no error in place', async () => {
     view();
     // the registry's name is read first ("This cell carries a type script" meanwhile)
     await screen.findByRole('link', { name: '.bit Account' });
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
-      /^This cell carries the type script \.bit Account$/
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
     );
     expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
     expect(screen.queryByTestId('cell-inventory')).toBeNull();

@@ -81,7 +81,18 @@ Machine-friendly endpoints:
   lists current matching cells, with cursor pagination, oldest block first; `&order=desc` (with
   `script_kind=lock|type`) lists them newest block first. A version's `registered` says whether
   the registry lists its binary; `/api/{network}/v1/protocol-reads` lists the protocols this
-  explorer reads as items and the binary each registered reference runs now, registered or not.
+  explorer reads as items and the binary each registered reference runs now, registered or not,
+  and per protocol `unreadableCells` (the cells under its type scripts its read refused: `total`,
+  `live`, `first`, `last`, `byReason` with each reason's words) and `unreadItems` (its items at
+  their last readable state; `null` where no aggregate counts them).
+- What the read could not read: a cell detail's `unreadable` (`protocol`, `reason`,
+  `infrastructure`; also on `/addresses/{addr}/cells` rows) says a cell under an item protocol's
+  type script that the protocol's read refused, an ordinary cell with `display: null`. An item
+  whose successor cell the read refused is frozen at its last readable state: its answers carry
+  `unread` (`blockNumber`, `txIndex`; an item detail adds `txHash` and `cells`, that transaction's
+  refused outputs with their reasons), it stays live as last read with no live out point, a
+  collection's detail counts such items in `unreadCount`, and its feeds read that transaction as
+  `unread` (`collectionContext.unread`; the `.cell` action `unread`), never a burn or a recycle.
 - DAO and chain topics: `/api/{network}/v1/dao/evidence` separates phase-0 deposits from phase-1
   withdrawal requests; `/forks/{fork_point_height}/{orphan_hash_prefix8}` (the fork point and the first 8 hex digits
   of the first block the switch dropped) distinguishes the branch adopted at a recorded switch from

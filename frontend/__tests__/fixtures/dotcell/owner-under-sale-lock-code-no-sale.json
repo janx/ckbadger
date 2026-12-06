@@ -36,5 +36,6 @@
   "records": [],
   "recordsHash": "0x7272727272727272727272727272727272727272727272727272727272727272",
   "sale": null,
-  "state": "active"
+  "state": "active",
+  "unread": null
 }

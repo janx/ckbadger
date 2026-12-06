@@ -53,6 +53,7 @@ import { Facts, NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { UnreadNote } from '@/components/asset/unread-note';
 import { transfersOf } from '@/lib/version-change';
 import { NoBreak } from '@/components/ui/no-break';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
@@ -379,7 +380,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         <div className="space-y-2.5 pt-1">
           {history && history.length > 0 && (
             <p data-role="object-state" className="text-text text-body max-w-measure">
-              <ItemLife versions={history} protocol="spore" lede />
+              <ItemLife versions={history} protocol="spore" lede unread={object.unread} />
             </p>
           )}
           {tier ? (
@@ -402,6 +403,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         )
       }
       metrics={<AssetMetrics items={metrics} beside />}
+      // an object this explorer has not read since a block says so over its facts (lane U)
+      unread={object.unread && <UnreadNote mark={object.unread} />}
       feed={
         <AssetFeed
           key={id}
@@ -538,7 +541,11 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               intro={
                 versions.data.data.length > 0 && (
                   // how the cell changed; what it holds now is the head's fact (D6-3)
-                  <CellLifeSentence versions={versions.data.data} noun="object" />
+                  <CellLifeSentence
+                    versions={versions.data.data}
+                    noun="object"
+                    unread={!!object.unread}
+                  />
                 )
               }
             />

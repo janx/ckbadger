@@ -47,6 +47,7 @@ import { versionFree } from '@/lib/held-point';
 import { pictureAt } from '@/lib/object-picture';
 import { OffChainPicture } from '@/components/asset/off-chain-picture';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { UnreadNote } from '@/components/asset/unread-note';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { transfersOf } from '@/lib/version-change';
@@ -266,8 +267,23 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   // "created last"); the detail gives the item-level facts. The detail and the versions are two
   // reads of two moments, so they are not tied together here (the API holds that the detail's cell
   // IS that version, `api_mnft_one_id_two_cells`). A row that is not live has no current cell.
+  // A token this explorer has not read since a block (protocol drift round, lane U) is live as last
+  // read and has no live cell the read reads: its cell-level facts are those of the last cell it
+  // read, the one the transaction its mark names consumed (the note over the facts says so).
+  const lastRead =
+    history && item.unread
+      ? history.data.find((cell) => cell.consumedByTx === item.unread!.txHash)
+      : undefined;
+  if (history && item.unread && !lastRead)
+    throw new Error(
+      `${objectId}: not read since block ${item.unread.blockNumber}, and no cell version is the one transaction ${item.unread.txHash} consumed`
+    );
   const current =
-    history && item.isLive ? history.data.filter((cell) => cell.isLive).at(-1) : undefined;
+    history && item.isLive
+      ? item.unread
+        ? lastRead
+        : history.data.filter((cell) => cell.isLive).at(-1)
+      : undefined;
   // ONE chain when every version but the first is created by the transaction that consumed the
   // version before it; else the token was issued more than once (round C, round 2, R1; round 7,
   // P3): a second cell of an id is created with no input of its script form, by a class cell
@@ -332,6 +348,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 protocol="m-nft"
                 by={item.issuer?.name ?? 'its issuer'}
                 lede
+                unread={item.unread}
               />
             </p>
           ) : (
@@ -416,6 +433,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           </dl>
         </div>
       }
+      // a token this explorer has not read since a block says so over its facts (lane U)
+      unread={item.unread && <UnreadNote mark={item.unread} />}
       // Consistency round C7: the rail's facts as the metrics row under the hero; a time of day
       // stays in the metric's title.
       metrics={
@@ -664,7 +683,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               history.data.length > 0 &&
               oneChain && (
                 // how the cell changed; what it holds now is the head's fact (D6-3)
-                <CellLifeSentence versions={history.data} noun="token" loose />
+                <CellLifeSentence
+                  versions={history.data}
+                  noun="token"
+                  loose
+                  unread={!!item.unread}
+                />
               )
             }
           />

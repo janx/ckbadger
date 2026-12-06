@@ -53,6 +53,7 @@ const id = mnftProtocolProducer.itemId;
 const protocol = mnftProtocolProducer.versions[0];
 const detail: MnftItemDetail = {
   nftId: id,
+  unread: null,
   standard: 'm-nft',
   isLive: true,
   ownerLockHash: protocol.cell.ownerLockHash,
@@ -117,6 +118,8 @@ const collection: ObjectCollection = {
   activitiesCount: 221,
   ownedCapacity: '32285294386739',
   ownedKnowledge: '32053400000000',
+  unreadCount: 0,
+  unread: null,
   composition: detail.composition,
 };
 
