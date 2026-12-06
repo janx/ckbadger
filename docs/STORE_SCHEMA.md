@@ -913,6 +913,14 @@ after the final imported anchor is revoked. Unobserved foreign-only labels are s
 Retaining a known binary's family does not grant an unregistered Type ID permanent membership.
 Active registrations and persisted observations are validated before import writes; contradictory
 family attribution fails with reference, binary and block context instead of being repaired.
+A registry edit that lists a binary under a family other than the one the store holds it under is
+a family move and is refused (`binary registered in conflicting families … correct metadata and
+rebuild`), also when the store's family is the one Type ID lineage gave the binary while the
+registry listed it nowhere (round 2, lane X2: label import yielded to that family with a WARN,
+keeping a family a rebuilt store would not hold). An edit that lists such a binary under the
+family lineage gave it is no move: label import writes the version row's registrations (and the
+registry's words and canonical reference, which lineage copied from the same family) as a store
+rebuilt with the edited registry holds them, and changes no other row.
 
 A version row's `name`, `description`, `website` and `category` are copies of its family's, and
 nothing reads them (lane I6B). The registry gives a version no words of its own (a version entry

@@ -976,42 +976,21 @@ fn registered_versions(
     Ok(versions)
 }
 
-/// Binaries already attributed by Type ID lineage to another family. Metadata
-/// that lists the same data hash under a different family must yield — lineage
-/// owns attribution — instead of failing startup or stealing the family_id.
-fn type_id_lineage_owns_binary(
-    store: &CkbadgerStore,
-    version: &ckbadger_store::ScriptVersionInfo,
-    owner_family: &str,
-) -> Result<bool> {
-    if version.type_id_deployments.is_empty() {
-        return Ok(false);
-    }
-    let mut registered_to_owner = std::collections::HashSet::new();
-    for (_, other) in store.list_script_versions()? {
-        if other.family_id.as_deref() != Some(owner_family) {
-            continue;
-        }
-        for (reference, kind) in &other.registered_references {
-            if *kind == 1 {
-                registered_to_owner.insert(reference.clone());
-            }
-        }
-    }
-    Ok(version
-        .type_id_deployments
-        .iter()
-        .any(|(reference, _)| registered_to_owner.contains(reference)))
-}
-
-/// Returns binaries that metadata wants to register but Type ID lineage already
-/// bound to a different family. Callers must skip importing those hashes.
+/// Refuses a binary the active registry lists under `family` that the store
+/// holds under another family: a family move, which the store's rows (its
+/// version row, its indexes, what each family counted) were not written for.
+/// The store's family may be one the registry gave or one Type ID lineage gave
+/// while the registry listed the binary nowhere (the first registered Type ID
+/// to deploy it); either way a store rebuilt with the edited registry holds the
+/// registry's family from the first block, so the refusal names the rebuild
+/// (protocol drift round 2, lane X2: label import yielded to a lineage family
+/// with a WARN, keeping a family a rebuild would not give). Listing a binary
+/// under the family the store holds it under is no move and passes.
 fn validate_existing_family(
     store: &CkbadgerStore,
     family: &str,
     registrations: &std::collections::BTreeMap<Vec<u8>, ImportedVersionRegistration>,
-) -> Result<std::collections::HashSet<Vec<u8>>> {
-    let mut lineage_owned = std::collections::HashSet::new();
+) -> Result<()> {
     for hash in registrations.keys() {
         let Some(version) = store.get_script_version(hash)? else {
             continue;
@@ -1022,16 +1001,6 @@ fn validate_existing_family(
         if existing == family {
             continue;
         }
-        if type_id_lineage_owns_binary(store, &version, existing)? {
-            warn!(
-                binary = %format!("0x{}", hex::encode(hash)),
-                existing_family = existing,
-                imported_family = family,
-                "Type ID lineage owns binary; skipping conflicting metadata family registration"
-            );
-            lineage_owned.insert(hash.clone());
-            continue;
-        }
         anyhow::bail!(
             "binary registered in conflicting families: binary=0x{} existing_family={} imported_family={}; correct metadata and rebuild",
             hex::encode(hash),
@@ -1039,7 +1008,7 @@ fn validate_existing_family(
             family
         );
     }
-    Ok(lineage_owned)
+    Ok(())
 }
 
 /// Active metadata is resolved once before any label writes. Excluded entries
@@ -1115,8 +1084,7 @@ fn validate_script_registrations(
         store.get_script_family(family).with_context(context)?;
         let (active, excluded) = selected_script_deployments(script, network);
         let registrations = registered_versions(&active).with_context(context)?;
-        let lineage_owned =
-            validate_existing_family(store, family, &registrations).with_context(context)?;
+        validate_existing_family(store, family, &registrations).with_context(context)?;
         // Every entry's reference is checked before any write, the file
         // (family) and the entry named.
         let entry_pair = |deployment: &ImportDeployment| {
@@ -1167,9 +1135,6 @@ fn validate_script_registrations(
             active_registrations.label_pairs.insert(pair);
         }
         for (hash, registration) in registrations {
-            if lineage_owned.contains(&hash) {
-                continue;
-            }
             if let Some(previous) = active_registrations
                 .binaries
                 .insert(hash.clone(), family.into())
@@ -1601,21 +1566,6 @@ fn import_single_deployment(
             ..Default::default()
         }
     });
-    // Type ID lineage priority: do not let a metadata-by-data-hash registration
-    // steal a binary already rebound to another family's Type ID template.
-    if let Some(existing_family) = version_info.family_id.as_deref() {
-        if existing_family != family_id
-            && type_id_lineage_owns_binary(store, &version_info, existing_family)?
-        {
-            warn!(
-                family = family_id,
-                existing_family,
-                binary = %format!("0x{}", hex::encode(&version_hash)),
-                "skipping metadata version write: Type ID lineage owns binary"
-            );
-            return Ok(());
-        }
-    }
     if let Some(existing_name) = version_info.name.as_deref() {
         if existing_name != script.name {
             store.delete_script_version_by_label(existing_name, &version_hash)?;
@@ -2603,6 +2553,257 @@ disabled = true
         assert_eq!(
             store.get_script_version(&[0x42; 32]).unwrap().unwrap(),
             observed
+        );
+    }
+
+    /// Round 2, lane X2: testnet's `.cell` Type ID (`dotcell-account.toml`) and the three
+    /// binaries of 2026-11 the first round's registry edit listed under it (`a8d30499`), in
+    /// the file's order. Their deployment blocks are stand-ins in that order (which binary
+    /// first ran at which block is not among the facts this test needs).
+    const DOTCELL_TESTNET_TYPE_ID: &str =
+        "e0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9";
+    const DOTCELL_TESTNET_LATER_BINARIES: [&str; 3] = [
+        "f863847fc56eb99cca5283e3737e18fe4029d2fa38b61ef2cbc5a558fbaa416c",
+        "1b70376423109a3ca3e7bd96f088e20bcb23cd56c5f65f7cc258b163880621fa",
+        "ae2f3f10432e7635774b5a2cd9f9496482db53d001fff2461f54358d245d94e5",
+    ];
+
+    /// The bundled testnet registry, without the three later `.cell` binaries: the registry
+    /// a store was built with before the first round's edit listed them.
+    fn testnet_registry_before_the_dotcell_listing() -> Vec<ScriptMetadata> {
+        let mut scripts = bundled::script_labels();
+        let dotcell = scripts
+            .iter_mut()
+            .find(|script| script_family_id(script).ok() == Some("dotcell-account"))
+            .expect("the bundled registry holds dotcell-account");
+        let testnet = dotcell
+            .testnet
+            .as_mut()
+            .expect("dotcell-account on testnet");
+        let listed = testnet.versions.len();
+        testnet.versions.retain(|entry| {
+            !DOTCELL_TESTNET_LATER_BINARIES
+                .iter()
+                .any(|binary| entry.version_hash.trim_start_matches("0x") == *binary)
+        });
+        assert_eq!(
+            testnet.versions.len(),
+            listed - 3,
+            "the three later binaries"
+        );
+        scripts
+    }
+
+    /// Every script row the import or the rollup writes, by column family and key.
+    fn script_rows(
+        store: &CkbadgerStore,
+    ) -> std::collections::BTreeMap<(String, Vec<u8>), Vec<u8>> {
+        [
+            ckbadger_store::CF_SCRIPT_INFO,
+            ckbadger_store::CF_SCRIPT_VERSIONS,
+            ckbadger_store::CF_SCRIPT_VERSIONS_BY_LABEL,
+            ckbadger_store::CF_SCRIPT_VERSIONS_BY_FAMILY,
+            ckbadger_store::CF_SCRIPT_FAMILIES,
+            ckbadger_store::CF_SCRIPT_FAMILY_BY_NAME,
+            ckbadger_store::CF_SCRIPT_REFERENCE_TO_VERSION,
+        ]
+        .into_iter()
+        .flat_map(|cf| {
+            store
+                .iterator_cf(store.cf(cf), rocksdb::IteratorMode::Start)
+                .map(move |row| {
+                    let (key, value) = row.unwrap();
+                    ((cf.to_string(), key.to_vec()), value.to_vec())
+                })
+        })
+        .collect()
+    }
+
+    /// What the indexer writes when `.cell`'s testnet Type ID deploys the three later binaries
+    /// (blocks 23,201,100 … 23,201,300): the rollup both sync paths share
+    /// (`build_script_reference_rollup_state_with_lineage`, bulk finalize's call), its version,
+    /// index, family and binding rows persisted as bulk finalize writes them on a fresh store.
+    fn sync_the_dotcell_upgrades(store: &CkbadgerStore) {
+        let reference = hex::decode(DOTCELL_TESTNET_TYPE_ID).unwrap();
+        let lineage: Vec<_> = DOTCELL_TESTNET_LATER_BINARIES
+            .iter()
+            .enumerate()
+            .map(|(i, binary)| crate::db::writer::TypeIdCodeChange {
+                reference_hash: reference.clone(),
+                version_hash: Some(hex::decode(binary).unwrap()),
+                block_number: 23_201_100 + 100 * i as i64,
+            })
+            .collect();
+        let current = hex::decode(DOTCELL_TESTNET_LATER_BINARIES[2]).unwrap();
+        let info = ckbadger_store::ScriptReferenceInfo {
+            reference_hash: reference.clone(),
+            hash_type: 1,
+            type_cells_count: 7,
+            type_live_cells_count: 5,
+            ..Default::default()
+        };
+        let rollup = crate::db::writer::build_script_reference_rollup_state_with_lineage(
+            store,
+            vec![((reference.clone(), 1), Some(current.clone()))],
+            &crate::db::writer::GenericTypeCodes::new(),
+            std::collections::HashMap::from([((reference.clone(), 1), info)]),
+            &lineage,
+            23_201_300,
+        )
+        .unwrap();
+        let mut batch = ckbadger_store::StoreBatch::new(store);
+        batch.put_script_reference_to_version(1, &reference, &current);
+        for (hash, version) in &rollup.versions {
+            batch.put_script_version(hash, version);
+            if let Some(family) = &version.family_id {
+                batch.put_script_version_by_family(family, hash);
+            }
+            if let Some(name) = &version.name {
+                batch.put_script_version_by_label(name, hash);
+            }
+        }
+        for (family, info) in &rollup.families {
+            batch.put_script_family(family, info);
+        }
+        batch.commit().unwrap();
+    }
+
+    /// Round 2, lane X2 (the owner's ruling on lane X's stop, its alternative (a)): a registry
+    /// edit that moves a binary to another family is refused like every other family move,
+    /// also when the store holds the binary under the family Type ID lineage gave it. A store
+    /// built while testnet's later `.cell` binaries were unlisted holds them under the `.cell`
+    /// family (its registered Type ID deployed them); the registry then lists one under
+    /// another family. Label import refused nothing and kept the store's family with a WARN
+    /// ("Type ID lineage owns binary"; a rebuild would give the other family). Now it refuses,
+    /// naming the binary, both families and the rebuild, and writes nothing.
+    #[test]
+    fn a_registry_edit_moving_a_lineage_named_binary_to_another_family_is_refused() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let before_listing = testnet_registry_before_the_dotcell_listing();
+        let first = import_all(&store, "testnet", &[], &before_listing).unwrap();
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        sync_the_dotcell_upgrades(&store);
+        let moved = hex::decode(DOTCELL_TESTNET_LATER_BINARIES[0]).unwrap();
+        assert_eq!(
+            store
+                .get_script_version(&moved)
+                .unwrap()
+                .unwrap()
+                .family_id
+                .as_deref(),
+            Some("dotcell-account"),
+            "the family its registered Type ID gave it"
+        );
+        let mut edited = before_listing;
+        edited.push(
+            serde_json::from_value(serde_json::json!({
+                "metadata_slug": "moved-to", "name": "Moved To", "category": "lock",
+                "testnet": {"versions": [{
+                    "version_hash": format!("0x{}", DOTCELL_TESTNET_LATER_BINARIES[0]),
+                    "canonical_ref_hash": format!("0x{}", DOTCELL_TESTNET_LATER_BINARIES[0]),
+                    "canonical_hash_type": "data1",
+                    "binary_pairs": "unread"
+                }]}
+            }))
+            .unwrap(),
+        );
+        let before = script_rows(&store);
+        let error = import_all(&store, "testnet", &[], &edited).unwrap_err();
+        let message = format!("{error:#}");
+        for context in [
+            "binary registered in conflicting families",
+            DOTCELL_TESTNET_LATER_BINARIES[0],
+            "existing_family=dotcell-account",
+            "imported_family=moved-to",
+            "rebuild",
+        ] {
+            assert!(message.contains(context), "missing {context}: {message}");
+        }
+        assert_eq!(
+            script_rows(&store),
+            before,
+            "a refused import writes nothing"
+        );
+    }
+
+    /// Round 2, lane X2: the registry edit that is NO family move keeps working. The first
+    /// round listed testnet's three later `.cell` binaries under the `.cell` family their
+    /// registered Type ID had given them (`a8d30499`). Label import on a store built before
+    /// that edit takes it and changes, of the store's rows, exactly the three version rows'
+    /// `registered_references` (empty → the Type ID by `type`); everything else it rewrites
+    /// is byte-equal. The store so updated equals one rebuilt with the edited registry (the
+    /// registry imported first, then the same deployments), row for row.
+    #[test]
+    fn a_registry_edit_listing_a_lineage_named_binary_under_its_own_family_equals_a_rebuild() {
+        let reference = hex::decode(DOTCELL_TESTNET_TYPE_ID).unwrap();
+        let after_listing = bundled::script_labels();
+
+        let updated_dir = TempDir::new().unwrap();
+        let updated = CkbadgerStore::open_domain(updated_dir.path()).unwrap();
+        let first = import_all(
+            &updated,
+            "testnet",
+            &[],
+            &testnet_registry_before_the_dotcell_listing(),
+        )
+        .unwrap();
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        sync_the_dotcell_upgrades(&updated);
+        let built = script_rows(&updated);
+        let restart = import_all(&updated, "testnet", &[], &after_listing).unwrap();
+        assert!(restart.errors.is_empty(), "{:?}", restart.errors);
+        let taken = script_rows(&updated);
+        let changed: Vec<_> = taken
+            .iter()
+            .filter(|(key, value)| built.get(*key) != Some(*value))
+            .map(|(key, _)| key.clone())
+            .collect();
+        assert_eq!(
+            changed,
+            DOTCELL_TESTNET_LATER_BINARIES
+                .iter()
+                .map(|binary| (
+                    ckbadger_store::CF_SCRIPT_VERSIONS.to_string(),
+                    hex::decode(binary).unwrap()
+                ))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "the three version rows, nothing else"
+        );
+        assert_eq!(taken.len(), built.len(), "no row added or removed");
+        for binary in DOTCELL_TESTNET_LATER_BINARIES {
+            let key = (
+                ckbadger_store::CF_SCRIPT_VERSIONS.to_string(),
+                hex::decode(binary).unwrap(),
+            );
+            let before: ScriptVersionInfo = bincode::deserialize(&built[&key]).unwrap();
+            let after: ScriptVersionInfo = bincode::deserialize(&taken[&key]).unwrap();
+            assert!(
+                before.registered_references.is_empty(),
+                "0x{binary} was unlisted"
+            );
+            assert_eq!(after.registered_references, vec![(reference.clone(), 1)]);
+            assert_eq!(
+                ScriptVersionInfo {
+                    registered_references: Vec::new(),
+                    ..after
+                },
+                before,
+                "0x{binary}: registered_references is the one field that changed"
+            );
+        }
+
+        let rebuilt_dir = TempDir::new().unwrap();
+        let rebuilt = CkbadgerStore::open_domain(rebuilt_dir.path()).unwrap();
+        let fresh = import_all(&rebuilt, "testnet", &[], &after_listing).unwrap();
+        assert!(fresh.errors.is_empty(), "{:?}", fresh.errors);
+        sync_the_dotcell_upgrades(&rebuilt);
+        assert_eq!(
+            taken,
+            script_rows(&rebuilt),
+            "the updated store equals the rebuilt one"
         );
     }
 
