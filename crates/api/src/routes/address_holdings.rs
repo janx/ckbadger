@@ -284,6 +284,22 @@ enum Item {
     Identity(IdentityEntry),
 }
 
+impl Item {
+    /// Whether this item's id can have several live cells: the one list,
+    /// `asset_history::several_live_cells_an_id` (the m-NFT token, did:ckb,
+    /// the `.bit Cell`, the `.bit` account; round 3 after the gate, A3).
+    fn several_cells_an_id(&self) -> bool {
+        let standard = match self {
+            Item::Object(entry) if entry.standard == ObjectStandard::MnftToken => {
+                NftLifecycleStandard::MnftToken
+            }
+            Item::Object(_) => NftLifecycleStandard::Spore,
+            Item::Identity(entry) => NftLifecycleStandard::of_identity(entry.standard),
+        };
+        several_live_cells_an_id(standard)
+    }
+}
+
 fn lock_hash(addr: &str) -> Result<Vec<u8>, ApiRouteError> {
     if is_ckb_address(addr) {
         address_to_lock_script_hash(addr).map_err(|e| ApiError::bad_request(e.to_string()))
@@ -684,7 +700,7 @@ fn classify(
         // after the gate, N1): a cell of the id whose holder the row does
         // not name, or beside a row a consume left not live, is the chain's.
         Item::Object(entry) => {
-            if entry.standard != ObjectStandard::MnftToken {
+            if !item.several_cells_an_id() {
                 ensure!(
                     entry.is_live && entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
                     "indexed object liveness/owner contradicts current cell"
@@ -693,7 +709,7 @@ fn classify(
             result.class = Class::Object;
         }
         Item::Identity(entry) => {
-            if !several_live_cells_an_id(NftLifecycleStandard::of_identity(entry.standard)) {
+            if !item.several_cells_an_id() {
                 ensure!(entry.is_live, "indexed identity is not live");
                 if entry.standard != IdentityStandard::DotCell {
                     ensure!(
@@ -814,15 +830,14 @@ fn summary(state: &AppState, owner: &[u8]) -> Result<Summary> {
             tokens.insert(evidence.type_hash.context("token lacks type hash")?);
         }
         if let Some((id, item)) = evidence.item {
-            // Rule M (re-sync round E, round 4, J1): an m-NFT token id can
-            // have several cells (round C, round 2, R1), so an address can
-            // hold one item in two cells: the cell counts count every cell,
-            // the collection's item count the id once. Every other item has
-            // one cell an id: a second is the store contradicting itself.
-            let several = matches!(
-                &item,
-                Item::Object(entry) if entry.standard == ObjectStandard::MnftToken
-            );
+            // Rule M (re-sync round E, round 4, J1): an id that can have
+            // several cells (the m-NFT token, round C, round 2, R1; did:ckb,
+            // the `.bit Cell`, the `.bit` account since the protocol drift
+            // round: `Item::several_cells_an_id`), so an address can hold
+            // one item in two cells: the cell counts count every cell, the
+            // collection's item count the id once. Every other item has one
+            // cell an id: a second is the store contradicting itself.
+            let several = item.several_cells_an_id();
             let first_cell = items.insert((evidence.class, id.clone()));
             ensure!(
                 first_cell || several,
@@ -1450,9 +1465,20 @@ fn identities_held_since(
                 return Ok(None);
             };
             let consumers: Vec<[u8; 32]> = consumers.by_ref().take(consumed.len()).collect();
-            identity_held_since(hash, info, &evidence.lock_hash, consumed, consumers)
-                .with_context(|| format!("identity cell 0x{}:{index}", hex::encode(hash)))
-                .map(Some)
+            let several = evidence
+                .item
+                .as_ref()
+                .is_some_and(|(_, item)| item.several_cells_an_id());
+            identity_held_since(
+                hash,
+                info,
+                &evidence.lock_hash,
+                consumed,
+                consumers,
+                several,
+            )
+            .with_context(|| format!("identity cell 0x{}:{index}", hex::encode(hash)))
+            .map(Some)
         })
         .collect()
 }
@@ -1513,17 +1539,33 @@ fn identity_predecessors(
     Ok(consumed)
 }
 
+/// A consumed cell of an identity's history: its out point and what was
+/// consumed.
+type Predecessor = (Vec<u8>, i16, ckbadger_store::ConsumedCellInfo);
+
 /// Follow exact canonical consume→recreate links from the identity's current
 /// outpoint `hash` (`consumed`: its predecessors, `consumers`: the hash of
 /// the transaction that consumed each), stopping on ownership change or a
 /// disconnected mint. An earlier same-owner incarnation after a burn is not
 /// continuous ownership.
+///
+/// An id that can have several cells (`several`: the one list,
+/// `asset_history::several_live_cells_an_id`; round 3 after the gate, A3)
+/// can have two consumed by the transaction that made a cell: the link
+/// follows the consumed cell of the cell's own holder, and with none of
+/// them the holder changed (the cell is held since its creation). Two
+/// consumed cells of the holder in one transaction leave which history is
+/// the cell's to a rule no reader states (the m-NFT token, whose rule the
+/// others follow, has no held-since history): refused, naming them, as a
+/// question. Any other id has one cell a transaction: a second predecessor
+/// in one transaction is the store contradicting itself.
 fn identity_held_since(
     hash: &[u8],
     info: &PositionedCellInfo,
     lock_hash: &[u8; 32],
     consumed: Vec<(Vec<u8>, i16, ckbadger_store::ConsumedCellInfo)>,
     consumers: Vec<[u8; 32]>,
+    several: bool,
 ) -> Result<i64> {
     ensure!(
         consumers.len() == consumed.len(),
@@ -1531,29 +1573,44 @@ fn identity_held_since(
         consumed.len(),
         consumers.len()
     );
-    let mut predecessors = HashMap::new();
-    for (consumer, (h, i, previous)) in consumers.into_iter().zip(consumed) {
+    let mut predecessors: HashMap<Vec<u8>, Vec<Predecessor>> = HashMap::new();
+    for (consumer, predecessor) in consumers.into_iter().zip(consumed) {
+        let in_one = predecessors.entry(consumer.to_vec()).or_default();
+        in_one.push(predecessor);
         ensure!(
-            predecessors
-                .insert(consumer.to_vec(), (h, i, previous))
-                .is_none(),
+            several || in_one.len() == 1,
             "identity history has multiple predecessors in one transaction"
         );
     }
     let mut tx = hash.to_vec();
     let mut since = info.created_at_block;
     let mut seen = HashSet::new();
-    while let Some((h, _, previous)) = predecessors.remove(&tx) {
+    while let Some(in_one) = predecessors.remove(&tx) {
         ensure!(
-            seen.insert(tx),
+            seen.insert(tx.clone()),
             "identity ownership history contains a cycle"
         );
-        ensure!(
-            previous.consumed_at_block == since && previous.created_at_block <= since,
-            "identity predecessor heights contradict consume→recreate link"
-        );
-        if previous.cell.lock_script_hash() != *lock_hash {
+        for (_, _, previous) in &in_one {
+            ensure!(
+                previous.consumed_at_block == since && previous.created_at_block <= since,
+                "identity predecessor heights contradict consume→recreate link"
+            );
+        }
+        let mut owned = in_one
+            .into_iter()
+            .filter(|(_, _, previous)| previous.cell.lock_script_hash() == *lock_hash);
+        let Some((h, i, previous)) = owned.next() else {
             break;
+        };
+        if let Some((other, other_index, _)) = owned.next() {
+            anyhow::bail!(
+                "identity history has multiple predecessors in one transaction, 0x{}, both \
+                 held by its holder (0x{}:{i}, 0x{}:{other_index}): which one's history is the \
+                 new cell's is a question no rule answers",
+                hex::encode(&tx),
+                hex::encode(&h),
+                hex::encode(&other)
+            );
         }
         since = previous.created_at_block;
         tx = h;

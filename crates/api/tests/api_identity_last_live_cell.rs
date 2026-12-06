@@ -929,3 +929,66 @@ async fn the_neighbour_shapes_answer_as_the_token_does() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Round 3 after the gate, A3, item 2's STOP: a transaction that consumes two
+/// cells of one id, both its new cell's holder's. The m-NFT token's routes
+/// all answer, and the token has no held-since history: no rule of the
+/// token's says which of the two histories is the new identity cell's
+/// (the earlier one's start, the later one's?). That one reading, the
+/// holder's cells' `heldSinceBlock`, stays refused, naming the transaction
+/// and both cells: a question for the owner. Every other route answers.
+#[tokio::test]
+async fn a_cell_from_two_cells_of_its_own_holder_is_a_question() {
+    let steps: &[Step] = &[
+        Step {
+            spends: &[],
+            creates: &[FIRST],
+        },
+        Step {
+            spends: &[],
+            creates: &[FIRST],
+        },
+        Step {
+            spends: &[(1, 0), (2, 0)],
+            creates: &[FIRST],
+        },
+    ];
+    let shape = Shape {
+        name: "A and B of one holder spent into C of that holder",
+        steps,
+    };
+    let mut wrong = Vec::new();
+    for standard in [
+        Standard::MnftToken,
+        Standard::DidCkb,
+        Standard::BitCell,
+        Standard::DotBit,
+    ] {
+        let name = format!("{standard:?}, {}", shape.name);
+        let (chain, blocks) = chain_of(standard, shape.steps, 0);
+        let synced = synced_at_the_end(&blocks, &name).await;
+        for (path, app, _dirs) in &synced.apps {
+            let what = format!("{name}, {path}");
+            let cells = format!("/addresses/{}/cells?limit=100", lock_hash(FIRST));
+            for wrongly in neighbour_answers(app, standard, &shape, &chain, &what).await {
+                // The question, and nothing else, for an identity.
+                let refused = standard != Standard::MnftToken
+                    && (wrongly.contains("/cells: 500") || wrongly.contains("is held since None"));
+                if !refused {
+                    wrong.push(wrongly);
+                }
+            }
+            if standard != Standard::MnftToken {
+                let (status, json) = get_json(app, &cells).await;
+                if status != StatusCode::INTERNAL_SERVER_ERROR
+                    || !json["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("question no rule answers"))
+                {
+                    wrong.push(format!("{what}: {cells}: {status} {json}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
