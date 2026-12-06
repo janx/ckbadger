@@ -2,6 +2,7 @@ mod repository;
 pub(crate) mod writer;
 
 pub use repository::{DeepForkInfo, Repository};
+pub use writer::activities::RereadView;
 pub use writer::activities::{
     build_tx_actions_for_block, build_tx_actions_with_production_detectors,
     build_tx_actions_with_production_detectors_with_io, production_detectors, BuiltTxActions,

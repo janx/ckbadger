@@ -1335,7 +1335,7 @@ async fn test_interpretation_parity_between_live_sync_and_pool_resolution() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],
@@ -1501,7 +1501,7 @@ fn test_pool_resolves_a_stablepp_asset_cells_amount_exactly_when_its_data_holds_
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     assert_eq!(
         view.inputs
@@ -1581,7 +1581,7 @@ fn test_pool_hands_a_consumed_udt_cell_over_as_the_amount_rule_reads_it() {
             )
             .unwrap();
             let view = resolved
-                .tx_view(&zero_block_hash, 1_700_000_000_000)
+                .tx_view(&zero_block_hash, 1_700_000_000_000, &[])
                 .expect("all inputs resolved");
             let handed_over = (view.inputs[0].udt_amount, view.inputs[0].data_size);
             (
@@ -1670,7 +1670,7 @@ fn test_pool_records_the_builders_refusal_of_a_lost_amount_as_a_failed_interpret
     )
     .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(&[0u8; 32], 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     let error = build_tx_actions_with_production_detectors(
         &[view],
@@ -1745,7 +1745,7 @@ fn test_pool_interprets_a_pending_transaction_whose_consumed_token_cells_sum_abo
     )
     .unwrap();
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(&[0u8; 32], 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     let actions = build_tx_actions_with_production_detectors(
         &[view],
@@ -2046,7 +2046,7 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
     .unwrap();
     let zero_block_hash = [0u8; 32];
     let pool_view = resolved
-        .tx_view(&zero_block_hash, 1_700_000_000_000)
+        .tx_view(&zero_block_hash, 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     let pool_actions = build_tx_actions_with_production_detectors(
         &[pool_view],
@@ -2256,7 +2256,7 @@ async fn a_pending_rewrite_into_a_layout_the_read_refuses_is_unread_not_recycle(
         "the layout-4 output is one the read refuses"
     );
     let view = resolved
-        .tx_view(&[0u8; 32], 1_700_000_000_000)
+        .tx_view(&[0u8; 32], 1_700_000_000_000, &[])
         .expect("all inputs resolved");
     let passed = view.unread_item_type_scripts.clone();
     let actions = build_tx_actions_with_production_detectors(
