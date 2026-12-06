@@ -1,4 +1,9 @@
-import { api, isServiceUnavailableError, type DaoCalculatorResult } from '@/lib/api';
+import {
+  api,
+  isServiceUnavailableError,
+  type DaoCalculatorResult,
+  type ProtocolReadsResponse,
+} from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import { expectTypeOf } from 'vitest';
 const DOTBIT_COLLECTION_ID = '0x646f746269745f636f6c6c656374696f6e5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f';
@@ -322,9 +327,12 @@ describe('api', () => {
                 },
               },
             ],
+            // lane U: what the read could not read of the protocol, nothing here
+            unreadableCells: { total: 0, live: 0, first: null, last: null, byReason: [] },
+            unreadItems: 0,
           },
         ],
-      };
+      } satisfies ProtocolReadsResponse;
       const seen: string[] = [];
       server.use(
         http.get('/api/:network/v1/protocol-reads', ({ request }) => {

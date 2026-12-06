@@ -84,6 +84,41 @@ describe('ProtocolReadNote', () => {
     expect(note).toHaveTextContent('(none live now)');
     expect(note).not.toHaveTextContent('items');
   });
+  // BRIEF-5 item 3: at 390 px "… (expected 3) (" ended a line and "97 cells)." began the next. A
+  // reason's count is one unbreakable unit with its parentheses, so no line ends on "(" (the line
+  // may still break before it).
+  it('holds a reason’s count to its parentheses, one unit no line breaks', () => {
+    const one = DOTCELL_READ_WITH_UNREADABLE_CELLS.unreadableCells.byReason[0];
+    render(
+      <ProtocolReadNote
+        read={{
+          ...DOTCELL_READ_WITH_UNREADABLE_CELLS,
+          unreadableCells: {
+            ...DOTCELL_READ_WITH_UNREADABLE_CELLS.unreadableCells,
+            byReason: [
+              { ...one, total: 79, live: 79 },
+              {
+                ...one,
+                reasonCode: 21,
+                detail: 97,
+                reason: 'dotcell name data too short: len=97 need>=98',
+                total: 97,
+                live: 97,
+              },
+            ],
+          },
+        }}
+      />
+    );
+    const note = screen.getByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      'Why: dotcell layout version 4 unsupported (expected 3) (79 cells); dotcell name data too short: len=97 need>=98 (97 cells).'
+    );
+    const units = [...note.querySelectorAll('[data-nobreak]')].map((unit) => unit.textContent);
+    expect(units).toEqual(expect.arrayContaining(['(79 cells)', '(97 cells)']));
+    for (const unit of note.querySelectorAll('[data-nobreak]'))
+      expect(unit).toHaveClass('whitespace-nowrap');
+  });
   it('refuses counts that do not add up', () => {
     expect(() =>
       render(

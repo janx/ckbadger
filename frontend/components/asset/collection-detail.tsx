@@ -61,6 +61,7 @@ import { collectionFeedHeadline } from '@/lib/feed-headlines';
 import { UnreadNote } from '@/components/asset/unread-note';
 import {
   DOTCELL_FAMILY_ID,
+  ITEM_PROTOCOL_FAMILY,
   ProtocolReadNote,
   protocolReadsQuery,
 } from '@/components/asset/protocol-read-note';
@@ -435,6 +436,13 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           kind: kind === 'identity' ? 'identity' : kind === 'spore' ? 'cluster' : 'class',
           identifier: id,
           checkedEndpoint: `/assets/${path}/${encodeURIComponent(id)}`,
+          // a cluster or a class is an item of its protocol; an identity collection is none
+          itemProtocols:
+            kind === 'spore'
+              ? [ITEM_PROTOCOL_FAMILY.cluster]
+              : kind === 'object'
+                ? [ITEM_PROTOCOL_FAMILY.mnftClass]
+                : undefined,
         }}
       />
     );

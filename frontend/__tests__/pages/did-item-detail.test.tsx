@@ -330,3 +330,35 @@ it('keeps the way to the newest page on a feed opened at a URL cursor on its old
     })
   );
 });
+
+// Protocol drift round, lane U (BRIEF-5 item 2): a did:ckb identity not read since a block: its
+// lede says what it was when last read and what happened, never "A live Web5 identity: its DID
+// document lives in this CKB cell, …". The mark is the API's detail form (its shape:
+// `utils::unread::mark_response`; the reason a did:ckb refusal's words, `reason_words`).
+it('says in its lede that a did:ckb identity not read since a block was live when last read', async () => {
+  const freeze = '0x' + 'd1'.repeat(32);
+  vi.mocked(api.getDidCkbItemDetail).mockResolvedValue({
+    ...identityItem('did'),
+    unread: {
+      blockNumber: 101,
+      txIndex: 1,
+      txHash: freeze,
+      cells: [
+        {
+          txHash: freeze,
+          outputIndex: 0,
+          protocolCode: 6,
+          protocol: 'did:ckb',
+          reasonCode: 13,
+          detail: 3,
+          reason: 'type args are 3 bytes, a did:ckb item id is 20 to 32',
+        },
+      ],
+    },
+  });
+  render(<Page identityId={identityItem('did').nftId} />);
+  expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
+    'A Web5 identity, live when this explorer last read it; then a transaction made its cell one this explorer could not read.'
+  );
+  expect(screen.getByTestId('unread-note')).toBeInTheDocument();
+});

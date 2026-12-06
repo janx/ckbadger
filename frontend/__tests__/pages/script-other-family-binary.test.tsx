@@ -50,7 +50,15 @@ const codeCell = (txHash: string, outputIndex: number): Cell => {
 
 const NOT_AN_ITEM_PROTOCOL: ProtocolReadsResponse = {
   network: 'mainnet',
-  protocols: [{ familyId: 'spore', references: [] }],
+  protocols: [
+    {
+      familyId: 'spore',
+      references: [],
+      // the answer's two fields for a protocol none of whose cells the read refused (lane U)
+      unreadableCells: { total: 0, live: 0, first: null, last: null, byReason: [] },
+      unreadItems: 0,
+    },
+  ],
 };
 
 /** The fixture's family whose type id runs FOREIGN, the API naming it or not (an older API). */

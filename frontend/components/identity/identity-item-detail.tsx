@@ -18,6 +18,7 @@ import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { NotFoundPage } from '@/components/not-found-page';
 import { ReadFailure } from '@/components/read-failure';
 import { retryTransientOnly } from '@/lib/query-client';
+import { ITEM_PROTOCOL_FAMILY } from '@/components/asset/protocol-read-note';
 export interface IdentityItemDetailConfig {
   standard: 'dotbit' | 'did_ckb' | 'bit_cell';
   /** `.bit` details also carry `bitCells` (contracts L3; null while not derived). */
@@ -67,6 +68,13 @@ const itemDetailQuery = (config: IdentityItemDetailConfig, identityId: string) =
     retry: retryTransientOnly,
   });
 
+/** The identity's item protocol, as `/protocol-reads` names it (lane U). */
+const STANDARD_FAMILY: Record<IdentityItemDetailConfig['standard'], string> = {
+  dotbit: ITEM_PROTOCOL_FAMILY.dotbit,
+  bit_cell: ITEM_PROTOCOL_FAMILY.bitCell,
+  did_ckb: ITEM_PROTOCOL_FAMILY.didCkb,
+};
+
 /** The identity's kind, as its standard names it. */
 const identityKindOf = (standard: IdentityItemDetailConfig['standard']) =>
   standard === 'did_ckb' ? 'did' : standard === 'bit_cell' ? 'bit-cell' : 'dotbit';
@@ -93,6 +101,7 @@ function ScopedIdentity({ config, identityId }: Props) {
           kind: 'identity',
           identifier: identityId,
           checkedEndpoint: config.detailEndpoint(identityId),
+          itemProtocols: [STANDARD_FAMILY[config.standard]],
         }}
       />
     );

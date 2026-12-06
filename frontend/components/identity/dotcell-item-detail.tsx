@@ -21,6 +21,7 @@ import { Facts, Separator, unitText } from '@/components/ui/units';
 import { UnreadNote } from '@/components/asset/unread-note';
 import {
   DOTCELL_FAMILY_ID,
+  ITEM_PROTOCOL_FAMILY,
   ProtocolReadNote,
   protocolReadsQuery,
 } from '@/components/asset/protocol-read-note';
@@ -137,6 +138,7 @@ function ScopedName({ itemRef }: { itemRef: string }) {
           kind: 'identity',
           identifier: itemRef,
           checkedEndpoint: `/assets/identities/dotcell/items/${encodeURIComponent(itemRef)}`,
+          itemProtocols: [ITEM_PROTOCOL_FAMILY.dotcell],
         }}
       />
     );

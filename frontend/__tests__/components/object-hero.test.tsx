@@ -691,3 +691,31 @@ it('holds the semicolon to the count before it in the cell’s sentence', () => 
     [...same.container.querySelectorAll('[data-nobreak]')].some((u) => /CKB;$/.test(u.textContent!))
   ).toBe(true);
 });
+
+// Protocol drift round, lane U (the lead's follow-up item 5): a frozen item's history sentence
+// says "the last cell this explorer read", never "its last cell" (it is not gone), in every branch:
+// the one for a part whose size changed with no move ("in its last cell its data was …") did not
+// switch. An m-NFT token remade under its lock with a longer characteristic reaches it.
+describe('the history sentence of an item not read since a block (lane U)', () => {
+  const kept = madeBy('transfer', { versionDiff: { ownerChanged: false, dataChanged: true } });
+  const at = (dataBytes: number, over: Partial<ItemCellVersionRow> = {}) =>
+    v({
+      capacity: '20000000000',
+      occupiedCapacity: '20000000000',
+      anatomy: { capacityBytes: 8, lockBytes: 53, typeBytes: 65, dataBytes },
+      isLive: false,
+      ...over,
+    });
+  it('says the last cell this explorer read where a part changed with no move', () => {
+    const versions = [at(11), at(20, { createdBy: kept })];
+    const { container, unmount } = render(
+      <CellLifeSentence versions={versions} noun="token" unread />
+    );
+    const text = container.textContent ?? '';
+    unmount();
+    expect(text).toMatch(/; in the last cell this explorer read its data was 20 bytes\.$/);
+    expect(text).not.toMatch(/its last cell/);
+    // read, the same versions keep the item's own words
+    expect(said(versions, 'token')).toMatch(/; in its last cell its data was 20 bytes\.$/);
+  });
+});

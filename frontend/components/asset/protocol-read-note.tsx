@@ -5,6 +5,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { StatusNote } from '@/components/ui/status-note';
 import { formatCount } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
+import { NoBreak } from '@/components/ui/no-break';
 import { retryTransientOnly } from '@/lib/query-client';
 
 /** `/protocol-reads`: the protocols this explorer reads as items here, and what each could not read. */
@@ -17,6 +18,22 @@ export const protocolReadsQuery = () =>
 
 /** The family id of the `.cell` name protocol (`docs/metadata/scripts/dotcell-account.toml`). */
 export const DOTCELL_FAMILY_ID = 'dotcell-account';
+
+/**
+ * The item protocols' script families (registry file stems, `/protocol-reads`' `familyId`), by the
+ * item a page shows: what an item page names when it asks what the read could not read of its
+ * protocol (a not-found item may be in a cell the read refused).
+ */
+export const ITEM_PROTOCOL_FAMILY = {
+  spore: 'spore',
+  cluster: 'spore-cluster',
+  mnftToken: 'm-nft',
+  mnftClass: 'm-nft-class',
+  dotbit: 'bit-account',
+  bitCell: 'bit-cell',
+  didCkb: 'did-ckb',
+  dotcell: DOTCELL_FAMILY_ID,
+} as const;
 
 /**
  * Protocol drift round, lane U (BRIEF-2 step 6): a protocol whose cells this explorer could not
@@ -62,7 +79,13 @@ export function ProtocolReadNote({
         <Fragment key={`${reason.reasonCode}:${reason.detail}`}>
           {i > 0 && '; '}
           {reason.reason}
-          {several && <> ({unitText(formatCount(reason.total, 'cell'))})</>}
+          {/* the count in its parentheses, one unbreakable unit: a line never ends on "(" */}
+          {several && (
+            <>
+              {' '}
+              <NoBreak>({unitText(formatCount(reason.total, 'cell'))})</NoBreak>
+            </>
+          )}
         </Fragment>
       ))}
       .
