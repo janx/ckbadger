@@ -649,6 +649,22 @@ async fn get_did_ckb_item_detail(
     .map_err(|e| ApiError::internal(e.to_string()))?
     .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
 
+    // The item's canonical versions held to its row, live or not
+    // (`checked_versions`): every out point of its history agrees with the
+    // forward index, and a live row's owner holds one of its live cells. A
+    // store contradicting itself is refused as itself, before anything is
+    // answered from it.
+    let history_state = state.clone();
+    let history_id = identity_id_bytes.clone();
+    tokio::task::spawn_blocking(move || {
+        super::asset_history::checked_versions(
+            &history_state,
+            &history_id,
+            NftLifecycleStandard::DidCkb,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))??;
     // The live cell a live row names: the one created last (round 2 after
     // the gate, N1; a did:ckb id can have two live cells). A row not live
     // states no cell, whatever cell of the id still lives: the row is its
