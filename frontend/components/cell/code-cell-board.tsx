@@ -6,7 +6,12 @@ import { BlockLink } from '@/components/ui/block-link';
 import { CELL_COLORS } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { PromptHeading } from '@/components/ui/prompt-heading';
-import { NOT_IN_REGISTRY, NOT_IN_REGISTRY_TITLE } from '@/components/scripts/script-code-evidence';
+import {
+  NOT_IN_REGISTRY,
+  NOT_IN_REGISTRY_TITLE,
+  OtherFamilyBinary,
+  otherFamilyTitle,
+} from '@/components/scripts/script-code-evidence';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { Facts, ProseFact, Separator } from '@/components/ui/units';
 
@@ -184,18 +189,37 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                           <Separator /> reactivated
                         </>
                       )}
-                      {/* a binary the chain delivered that the registry does not list (protocol
-                          drift round, lane W) */}
-                      {item.registered === false && (
+                      {/* a binary the registry lists under another family (lane X: also
+                          `registered: false`) says whose it is, in lane X's words (lane U's third
+                          follow-up); one it lists nowhere, that it is not in the registry
+                          (protocol drift round, lane W) */}
+                      {item.otherFamily ? (
                         <>
                           <Separator />{' '}
                           <span
-                            data-testid="type-id-version-unlisted"
-                            title={NOT_IN_REGISTRY_TITLE}
+                            data-testid="type-id-version-other-family"
+                            title={otherFamilyTitle(item.otherFamily)}
                           >
-                            {NOT_IN_REGISTRY}
+                            <OtherFamilyBinary
+                              other={{
+                                familyName: item.otherFamily.familyName,
+                                versionHash: item.versionHash,
+                              }}
+                            />
                           </span>
                         </>
+                      ) : (
+                        item.registered === false && (
+                          <>
+                            <Separator />{' '}
+                            <span
+                              data-testid="type-id-version-unlisted"
+                              title={NOT_IN_REGISTRY_TITLE}
+                            >
+                              {NOT_IN_REGISTRY}
+                            </span>
+                          </>
+                        )
                       )}
                     </Facts>
                   </span>{' '}

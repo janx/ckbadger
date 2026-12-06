@@ -26,6 +26,8 @@ import {
 import {
   NOT_IN_REGISTRY,
   NOT_IN_REGISTRY_TITLE,
+  OtherFamilyBinary,
+  otherFamilyTitle,
   ScriptCustodyEvidence,
   ScriptCapacityEvidenceChart,
 } from '@/components/scripts/script-code-evidence';
@@ -1395,10 +1397,33 @@ export default function ScriptDetailPage({
     selectedVersion?.codeHash === versionRow.codeHash;
   // By code hash, the binary the pair resolves to is the lookup's `codeHash`, and the lookup says
   // whether the registry lists it (protocol drift round, lane W): `null` where it resolves none.
-  const unlisted = (codeHash: string) =>
+  // A binary it lists under another family (lane X: also `registered: false`) is said by whose it
+  // is where the lookup names the family (`otherFamily`, lane U's third follow-up), never "not in
+  // the registry"; one it lists nowhere, by the tag.
+  const resolvedHere = (codeHash: string) =>
     isCodeHashMode &&
-    codeHashLookup?.registered === false &&
+    !!codeHashLookup &&
     normalizeHash(codeHashLookup.codeHash) === normalizeHash(codeHash);
+  const binaryTag = (codeHash: string) => {
+    if (!resolvedHere(codeHash)) return null;
+    const other = codeHashLookup!.otherFamily;
+    if (other)
+      return (
+        <span
+          className="block"
+          data-testid="code-hash-other-family"
+          title={otherFamilyTitle(other)}
+        >
+          <OtherFamilyBinary other={{ familyName: other.familyName, versionHash: codeHash }} />
+        </span>
+      );
+    if (codeHashLookup!.registered !== false) return null;
+    return (
+      <span className="block">
+        <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>
+      </span>
+    );
+  };
   const renderDeploymentStatus = (
     codeCell: (typeof selectedVersionDeploymentRows)[number]['codeCell']
   ) =>
@@ -1559,11 +1584,7 @@ export default function ScriptDetailPage({
                             >
                               {row.codeHash}
                             </button>
-                            {unlisted(row.codeHash) && (
-                              <span className="block">
-                                <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>
-                              </span>
-                            )}
+                            {binaryTag(row.codeHash)}
                           </>
                         ),
                       },
@@ -1632,11 +1653,7 @@ export default function ScriptDetailPage({
                         className="text-small w-full space-y-2 text-left"
                       >
                         <span className="text-emphasis break-all">{row.codeHash}</span>
-                        {unlisted(row.codeHash) && (
-                          <span className="block">
-                            <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>
-                          </span>
-                        )}
+                        {binaryTag(row.codeHash)}
                         <span className="text-text-dim block">
                           <Facts>
                             {row.deploymentsCount} code cells

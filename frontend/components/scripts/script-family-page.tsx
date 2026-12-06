@@ -19,6 +19,7 @@ import {
   DEPRECATED_TITLE,
   NOT_IN_REGISTRY,
   NOT_IN_REGISTRY_TITLE,
+  OtherFamilyBinary,
   isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
@@ -44,7 +45,6 @@ import {
 import type {
   Cell,
   ProtocolReadsResponse,
-  ScriptBinaryOfOtherFamilyApi,
   ScriptFamilyDetail,
   StackedAreaChartResponse,
 } from '@/lib/api';
@@ -291,19 +291,6 @@ function liveDeployments(family: ScriptFamilyDetail, reference: ReferenceRow) {
           binary.typeScriptHash === reference.referenceHash
       );
   return { version, other, live: version?.deployments.filter((d) => d.status === 'live') ?? [] };
-}
-
-/** "xUDT's binary", the family linked: the current code of a Type ID that is another family's. */
-function OtherFamilyBinary({ other }: { other: ScriptBinaryOfOtherFamilyApi }) {
-  if (!other.familyName) return <>{other.versionHash}</>;
-  return (
-    <>
-      <Link href={`/scripts/${encodeURIComponent(other.familyName)}`} look="inline">
-        {other.familyName}
-      </Link>
-      {"'s binary"}
-    </>
-  );
 }
 
 /** One registered reference in full: the former tier-2 definition list (table-rows L1-5). */
