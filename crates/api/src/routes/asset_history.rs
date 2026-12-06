@@ -369,18 +369,19 @@ pub(crate) fn canonical_versions(
             v.response.output_index,
         )
     });
-    // One live cell an item, but for an m-NFT token: one token id can have
-    // two live cells (re-sync round C, round 2, R1: the token binary under
-    // its registered data-hash pair beside the `type` pair in one
-    // transaction; two class cells of one class id each issuing it), each a
-    // live version of the token. A Spore's and an identity's id is unique
-    // where its contract runs (`db/writer/mnft.rs` names the routes): the
-    // `.bit Cell` and `.bit` AccountCell binaries' data-hash pairs are no
-    // item pairs (re-sync round E, rule 2), and the `.cell` binary's are
-    // validated by its ring where its source is read (the builds whose
-    // source is not public register no pairs: round 5, K1).
+    // One live cell an item, but where an id can have two
+    // ([`several_live_cells_an_id`]): an m-NFT token's (re-sync round C,
+    // round 2, R1: the token binary under its registered data-hash pair
+    // beside the `type` pair in one transaction; two class cells of one class
+    // id each issuing it), and since lane "protocol drift", S, a did:ckb
+    // item's, a `.bit Cell`'s and a `.bit` account's, whose one live cell an
+    // id is a rule of a contract its Type ID can replace; each such cell is a
+    // live version of the item. A Spore's id is unique where its data-hash
+    // binary runs; what both sync paths write for a `.cell` name's second
+    // live cell is lane S's STOP, not settled, and this answer pins nothing
+    // about it.
     ensure!(
-        standard == NftLifecycleStandard::MnftToken
+        several_live_cells_an_id(standard)
             || versions.iter().filter(|v| v.response.is_live).count() <= 1,
         "multiple live item cells: item=0x{}",
         hex::encode(id)
@@ -400,11 +401,33 @@ pub(crate) fn parse_item_id(
         _ => parse_asset_id_max32(raw, "item ID"),
     }
 }
+/// Whether an id of `standard` can have two live readable cells on a valid
+/// chain while the index keeps ONE row for it: the m-NFT token's (re-sync
+/// round C, round 2, R1), and since lane "protocol drift", S, did:ckb's, the
+/// `.bit Cell`'s and the `.bit` AccountCell's, whose "one live cell an id"
+/// is a rule of a contract a Type ID references and its holder can replace
+/// (both sync paths write the second cell, and each consume of one). A Spore
+/// (a data-hash binary whose source refuses it: the store contradicting
+/// itself) and a `.cell` name (lane S's STOP: what both paths write for its
+/// second live cell is not settled) are one live cell an id here.
+fn several_live_cells_an_id(standard: NftLifecycleStandard) -> bool {
+    match standard {
+        NftLifecycleStandard::MnftToken
+        | NftLifecycleStandard::BitCell
+        | NftLifecycleStandard::DidCkb
+        | NftLifecycleStandard::DotBit => true,
+        NftLifecycleStandard::Spore | NftLifecycleStandard::DotCell => false,
+    }
+}
+
 /// An item's canonical cell versions, held to its row: a live item has a
 /// live cell its owner holds, a gone one none. A frozen item (its row
 /// carries the unread mark: the last state the read read, live) has no live
 /// cell the read reads (`utils::unread::reads_live`): its last readable cell
-/// is spent and the chain's is one the read refused.
+/// is spent and the chain's is one the read refused. An id of a standard
+/// whose ids can have two live cells ([`several_live_cells_an_id`]) is held
+/// to its row as the m-NFT token always was: a live row's owner holds one of
+/// its live cells, and a row not live (or frozen) may stand beside one.
 pub(crate) fn checked_versions(
     state: &AppState,
     id: &[u8],
@@ -462,13 +485,13 @@ pub(crate) fn checked_versions(
             hex::encode(id)
         )));
     }
-    if standard == NftLifecycleStandard::MnftToken {
-        // ONE row a token id, though the id can have two live cells (re-sync
-        // round C, round 2, R1): the row is its last event's. A creation over
-        // a live row rewrites it with the new cell's owner; a consumption
-        // makes it not live while the other cell of the id may still live.
-        // So a live row's owner is a live version's, and a row not live may
-        // stand beside a live version.
+    if several_live_cells_an_id(standard) {
+        // ONE row an id, though the id can have two live cells: the row is
+        // its last event's. A creation over a live row rewrites it with the
+        // new cell's owner; a consumption makes it not live while the other
+        // cell of the id may still live; a freeze marks it while the other
+        // may still live. So a live row's owner is a live version's, and a
+        // row not live, or frozen, may stand beside a live version.
         if expected_live
             && !data.iter().any(|v| {
                 v.response.is_live
