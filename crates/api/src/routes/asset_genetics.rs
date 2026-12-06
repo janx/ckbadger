@@ -634,10 +634,44 @@ fn gallery_read(
         let DnaId { dna, number, .. } = item_dna_id(&parsed.content_type, &parsed.content);
         let versions =
             asset_history::checked_versions(&state, &item_id, NftLifecycleStandard::Spore)?;
-        let current = versions
-            .iter()
-            .find(|v| v.response.is_live)
-            .ok_or_else(|| ApiError::internal("live gallery item has no live cell"))?;
+        // The cell the row describes: a Spore's live cell, or, for a Spore
+        // the read has not read since a transaction made its cell one it
+        // refuses (live as last read: `utils::unread::reads_live`), the last
+        // cell it read, which that transaction spent (the Spore detail's
+        // rule, `utils::unread::last_cell_agrees`). Never a live cell it
+        // does not have, and the Spore stays in the gallery, its row marked.
+        let current = if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+            versions
+                .iter()
+                .find(|v| v.response.is_live)
+                .ok_or_else(|| ApiError::internal("live gallery item has no live cell"))?
+        } else {
+            let mark = crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+                .map_err(|e| {
+                    ApiError::internal(format!("gallery item 0x{}: {e:#}", hex::encode(&item_id)))
+                })?;
+            let last = versions.last().ok_or_else(|| {
+                ApiError::internal(format!(
+                    "gallery item 0x{} has no canonical cell",
+                    hex::encode(&item_id)
+                ))
+            })?;
+            if !crate::utils::unread::last_cell_agrees(
+                entry.is_live,
+                mark.as_ref(),
+                last.response.is_live,
+                last.response.consumed_by_tx.as_deref(),
+            ) {
+                return Err(ApiError::internal(format!(
+                    "gallery item 0x{} is frozen but its last canonical cell {}:{} was not spent \
+                     by the transaction its unread mark names",
+                    hex::encode(&item_id),
+                    last.response.tx_hash,
+                    last.response.output_index
+                )));
+            }
+            last
+        };
         let mut item = serde_json::to_value(super::spore::spore_to_response(&item_id, &entry)?)
             .map_err(|e| ApiError::internal(e.to_string()))?;
         let object = item.as_object_mut().expect("Spore response object");
@@ -646,8 +680,8 @@ fn gallery_read(
         object.insert("traits".into(), traits["traits"].clone());
         object.insert("decodeStatus".into(), traits["status"].clone());
         object.insert("ownerAddress".into(), json!(current.response.owner_address));
-        // OB-C3: the live cell's lock, named by the scripts registry only, by
-        // its pair (code hash, hash type).
+        // OB-C3: the lock of the cell the row describes (above), named by the
+        // scripts registry only, by its pair (code hash, hash type).
         object.insert(
             "lockCodeHash".into(),
             json!(format!("0x{}", hex::encode(current.cell.lock_code_hash))),
