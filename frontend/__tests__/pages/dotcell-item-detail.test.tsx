@@ -642,6 +642,11 @@ describe('a .cell name this explorer has not read since a block (lane U)', () =>
     // at the top of the facts: the note stands right before the metrics row
     const facts = screen.getByRole('region', { name: 'Metrics' });
     expect(note.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // BRIEF-5 item 2: its lede is no live name's (it said "A live .cell name: it lives in a CKB
+    // cell, its records in the witness beside it.")
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(
+      'A .cell name, live when this explorer last read it; then a transaction made its cell one this explorer could not read.'
+    );
   });
 
   it('says nothing of the kind for a name it reads', async () => {

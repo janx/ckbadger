@@ -307,7 +307,7 @@ export function CanonicalIdentityDetail({
     p?.kind === 'bit_cell' &&
     p.versions.at(-1)!.decoded.linkedAccount?.isLive === false;
   // what the lede says, which the head's facts do not say again (polish lane Y, Y2)
-  const lede = state ? ledeStates(standard, state, accountGone) : null;
+  const lede = state ? ledeStates(standard, state, accountGone, !!unread) : null;
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;
   const collectionHref = getIdentityCollectionHref(standard, kind);
@@ -395,7 +395,14 @@ export function CanonicalIdentityDetail({
       // sentence of "in words" that says so (it was the standard's sentence, which a recycled name
       // contradicted); the facts are the metrics row (C7), the rest of "in words" tier 2's
       lede={
-        state && <IdentityPositioning standard={standard} state={state} accountGone={accountGone} />
+        state && (
+          <IdentityPositioning
+            standard={standard}
+            state={state}
+            accountGone={accountGone}
+            frozen={!!unread}
+          />
+        )
       }
       // an identity this explorer has not read since a block says so over its facts (lane U)
       unread={
