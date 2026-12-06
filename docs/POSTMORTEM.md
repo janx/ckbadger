@@ -3086,12 +3086,18 @@ the live path wrote the Spore over the Cluster): their binaries are referenced b
 source makes each id the Type ID of its own creation, so only a store contradicting itself reaches
 them. A `.cell` expiry that goes down is the action `dotcell:expiry_decrease`, no stop
 (`a_dotcell_expiry_that_goes_down_is_recorded_as_what_changed_on_both_sync_paths`). Still open, as
-lane S's STOPs: a `.cell` name with two live cells ("dotcell identity already consumed", "consumed
-twice", "created twice": the live path's consumed name is the row's state, the bulk sync's the
-cell's own, so the two paths part before any second consume), and an identity re-created by the
-transaction that spends its second live cell after the first was consumed ("identity action
-missing prior owner" on the bulk sync and the live path a block a batch; one batch of the live path
-does not consume the `.bit` account at all there, `should_consume_dotbit_account`).)
+lane S's STOP the owner kept: a `.cell` name with two live cells ("dotcell identity already
+consumed", "consumed twice", "created twice": the live path's consumed name is the row's state, the
+bulk sync's the cell's own, so the two paths part before any second consume). An identity
+re-created by the transaction that spends its second live cell after the first was consumed
+stopped every way ("identity action missing prior owner"); since round 2 (R7) it is a Mint by the
+row view on all of them, a consume of a row already consumed recording no consumed state
+(`an_identity_re_created_by_the_spend_of_its_second_live_cell_is_a_mint_on_both_sync_paths`). The
+live path's one-batch skip of a `.bit` consume (`should_consume_dotbit_account`, "if a later
+output re-creates the same account within the same batch") never skipped: its map was filled as
+each transaction's outputs were inserted, after that transaction's consumes, so a consume never saw
+a later creation (`the_live_dotbit_consume_is_never_skipped_whatever_the_order_in_a_batch`); round 3
+removed it.)
 The two `.cell` regressions above are re-pinned as
 `dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
 `a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its
