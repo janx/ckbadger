@@ -913,6 +913,14 @@ after the final imported anchor is revoked. Unobserved foreign-only labels are s
 Retaining a known binary's family does not grant an unregistered Type ID permanent membership.
 Active registrations and persisted observations are validated before import writes; contradictory
 family attribution fails with reference, binary and block context instead of being repaired.
+A registry edit that lists a binary under a family other than the one the store holds it under is
+a family move and is refused (`binary registered in conflicting families … correct metadata and
+rebuild`), also when the store's family is the one Type ID lineage gave the binary while the
+registry listed it nowhere (round 2, lane X2: label import yielded to that family with a WARN,
+keeping a family a rebuilt store would not hold). An edit that lists such a binary under the
+family lineage gave it is no move: label import writes the version row's registrations (and the
+registry's words and canonical reference, which lineage copied from the same family) as a store
+rebuilt with the edited registry holds them, and changes no other row.
 
 A version row's `name`, `description`, `website` and `category` are copies of its family's, and
 nothing reads them (lane I6B). The registry gives a version no words of its own (a version entry
@@ -1787,10 +1795,18 @@ a primary, which every multi-CF read path already assumes:
   two views.
 - Deliberately **not** pinned: handlers that wait for the indexer to write new data (the cycles
   long-poll releases its pin before waiting — its contract is to observe the _next_ view;
-  `/pipeline` releases it before waiting, at most 3 s, for the store to reach the node's pool tip,
-  pins a fresh view for each attempt, and builds the snapshot under the attempt that ended the
-  wait), plus background full-store scans (cache warmup), which interleave external
-  I/O with minutes-long scans and accept drift rather than freeze catch-up.
+  `/pipeline` releases it before waiting, at most 3 s, for the store to reach the node's pool tip;
+  each attempt reads the sync tip under a short pin, asks the node with none, then pins the view
+  it would build the snapshot in and reads the tip again, and the snapshot's store and node-DB
+  reads happen under the view of the attempt that ended the wait, released before the node is
+  asked for the shown blocks' rewards: no view is pinned while the node answers), plus
+  background full-store scans (cache warmup), which interleave external I/O with minutes-long
+  scans and accept drift rather than freeze catch-up.
+- No handler should hold its pin while the node answers: catch-up is exclusive with pinned scopes,
+  so a node that accepts a call and does not answer holds back every secondary's catch-up for as
+  long as the client waits (2026-12-06: a test binary hung 46 minutes on `/pipeline`'s). Today
+  `/pipeline` and `/blocks/{id}/proposal-fees` release it first; the other handlers that ask the
+  node still hold it (listed in round 2 after the gate, lane A2's hand-back).
 - WebSocket block broadcasts pin only the bounded synchronous local payload build
   after the RPC tip request. The pin keeps block headers and canonical tx-index
   hashes in one catch-up view and is released before the next ticker/RPC await.

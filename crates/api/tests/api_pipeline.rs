@@ -2715,3 +2715,122 @@ fn a_routers_pool_read_outlives_another_routers_runtime() {
     assert_eq!(status, StatusCode::OK, "router B: {body}");
     assert_eq!(body["status"], "ok", "{body}");
 }
+
+// ---------------------------------------------------------------------------
+// Round 2 after the gate, lane A2, N3: no read view pinned while the node is
+// asked
+// ---------------------------------------------------------------------------
+
+/// How long the node holds each answer in the tests below: long enough for
+/// the test to count the pinned views while the request waits for it.
+const NODE_HOLDS: Duration = Duration::from_millis(1_500);
+
+/// Wait (bounded) until the process shows no pinned read view, while
+/// `request` still waits for the node's held answer.
+async fn assert_no_view_pinned_while_the_node_answers(
+    request: &tokio::task::JoinHandle<(StatusCode, serde_json::Value)>,
+    asked: &str,
+) {
+    let started = std::time::Instant::now();
+    while ckbadger_store::read_view::pinned_read_scopes() != 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "/pipeline keeps a read view pinned while the node answers {asked} ({} pinned)",
+            ckbadger_store::read_view::pinned_read_scopes()
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(
+        !request.is_finished(),
+        "the node has not answered {asked} yet"
+    );
+}
+
+/// `/pipeline` asks the node for its pool (`tx_pool_info`, then the verbose
+/// pool, then `tx_pool_info` again) with no read view pinned: catch-up is
+/// exclusive with pinned scopes, so a node that accepts the call and does not
+/// answer held the whole API's view (2026-12-06: the `api_pipeline` binary
+/// hung 46 minutes on that, a test's runtime drop waiting for a catch-up that
+/// waited for this view). The node holds each `tx_pool_info` answer.
+#[tokio::test]
+async fn pipeline_holds_no_read_view_while_the_node_reads_its_pool() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let pool = pool_at_tip(&chain, vec![], vec![]);
+    let fixture = pipeline_app_with(
+        &chain,
+        StoreSeed::default(),
+        &chain.blocks,
+        true,
+        Some(pool.clone()),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            serde_json::json!({ "method": "tx_pool_info" }),
+        ))
+        .respond_with(tx_pool_info_answer(&pool).set_delay(NODE_HOLDS))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+
+    // No other test's request runs while this one counts pinned views.
+    let exclusive = REQUESTS.write().await;
+    let app = fixture.ungated_app.clone();
+    let request = tokio::spawn(async move { get_json(&app, "/pipeline").await });
+    first_pool_tip_read(&fixture.server).await;
+    assert_no_view_pinned_while_the_node_answers(&request, "tx_pool_info").await;
+    drop(exclusive);
+
+    let (status, json) = request.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert_eq!(json["status"], "ok", "{json}");
+    assert_eq!(json["tip"]["number"], 13, "{json}");
+}
+
+/// `/pipeline` asks the node for each shown block's reward target
+/// (`get_block_economic_state`) with no read view pinned. The node holds each
+/// answer; the pool is answered at once.
+#[tokio::test]
+async fn pipeline_holds_no_read_view_while_the_node_is_asked_a_reward() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let fixture = pipeline_app_with(
+        &chain,
+        StoreSeed::default(),
+        &chain.blocks,
+        false,
+        Some(pool_at_tip(&chain, vec![], vec![])),
+    )
+    .await;
+    let pairs: Vec<(String, String)> = (FINALIZATION_DELAY + 1..=chain.tip())
+        .map(|x| (chain.hash_hex(x - FINALIZATION_DELAY), chain.hash_hex(x)))
+        .collect();
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(target, finalized_at)| (target.as_str(), finalized_at.as_str()))
+        .collect();
+    mount_block_economic_state_rpc_delayed(&fixture.server, &pairs, NODE_HOLDS).await;
+
+    // No other test's request runs while this one counts pinned views.
+    let exclusive = REQUESTS.write().await;
+    let app = fixture.ungated_app.clone();
+    let request = tokio::spawn(async move { get_json(&app, "/pipeline").await });
+    let started = std::time::Instant::now();
+    while economic_state_calls(&fixture.server).await == 0 {
+        assert!(
+            started.elapsed() < FIRST_POOL_READ_BOUND,
+            "the node was never asked a reward"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_no_view_pinned_while_the_node_answers(&request, "get_block_economic_state").await;
+    drop(exclusive);
+
+    let (status, json) = request.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert_eq!(json["status"], "ok", "{json}");
+    assert_eq!(
+        block_json(&json, 13)["cellbase"]["pays"]["number"],
+        2,
+        "{json}"
+    );
+}

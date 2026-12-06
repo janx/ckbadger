@@ -1087,10 +1087,12 @@ impl BatchWriter {
     /// be replaced, so its rule is no invariant of ours (the protocol-drift
     /// plan, section 0, rule 3). As the m-NFT class and token's consume
     /// (`super::mnft`), consuming it changes nothing of the row or of what
-    /// the row's state counts; it records what the bulk sync records for
-    /// every consumed AccountCell (`ObjectOwner::apply_tx`): the row's state
-    /// for the action of the account's re-creation by this transaction, and
-    /// the cell's own lock.
+    /// the row's state counts, and it records no consumed state (lane
+    /// "protocol drift", S, round 2, R7: the owner's ruling, the row view):
+    /// the account's re-creation by this transaction finds the row not live
+    /// and no input of it, a Mint with no hourly transfer, as the bulk sync's
+    /// `ObjectOwner::apply_tx` records none for such a row. The collection's
+    /// activity still records the consume (the cell's fact).
     pub(crate) fn consume_dotbit_account_with_state(
         &self,
         account_id: &[u8],
@@ -1102,19 +1104,6 @@ impl BatchWriter {
     ) -> Result<Option<Vec<u8>>> {
         if let Some(mut entry) = state.get_account(self.store.as_ref(), account_id)? {
             if !entry.is_live {
-                state.consumed_for_actions.insert(
-                    (account_id.to_vec(), tx_hash.to_vec()),
-                    ConsumedDotbitAccount {
-                        action: IdentityActionState::from_entry(&entry).with_context(|| {
-                            format!(
-                                ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
-                                hex::encode(account_id),
-                                hex::encode(tx_hash)
-                            )
-                        })?,
-                        input_owner: *input_owner,
-                    },
-                );
                 return Ok(Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
             }
             let old_owner = entry.owner_lock_hash.clone();

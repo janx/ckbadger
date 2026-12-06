@@ -276,6 +276,8 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 
 Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
 
+An identity item's live cell, as its detail and its collection's item row state it (`txHash`, `outputIndex`, for a row that reads live), is of the id's live cells the one created last (block, then transaction, then output; round 2 after the gate, N1, the rule the m-NFT token's detail already follows): a did:ckb item, a `.bit Cell` and a `.bit` account can have two live cells and keep one row, its last event's, whose `ownerLockHash` is that cell's holder; a row not live states no cell, whatever cell of the id still lives; a `.cell` name has one live cell an id, and a second is a 500 naming both.
+
 Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version. The versions of an id that can have two live cells, an m-NFT token's and (since the protocol drift round's lane S) a did:ckb item's, a `.bit Cell`'s and a `.bit` account's, may hold two live versions, and the item's row is held to them as the token's always was (a live row's owner holds one of them; a row not live, or frozen, may stand beside one); every other item's versions hold at most one live version (a second is a 500 naming the item).
 
 Where `action` comes from differs by standard (second fix round of the object lane, READ-M2 M2-1). For `.bit`, `.bit Cell` and did:ckb it is the action the indexer recorded on the created out point; for `.cell` the indexer records the name's own `dotcell` actions (`protocolActions`) and the route reads them. For a Spore and an m-NFT the store records no action: the route classifies the transaction from the item's cells in it, a cell created and none consumed `mint`, one consumed and one created `transfer`, one consumed only `burn`; it never says `update` for them. A classified `transfer` therefore says only that the cell was spent and made again: whether anyone received it is `versionDiff.ownerChanged` (the lock compared), and the page calls it a transfer only where that is `true`.
@@ -1738,6 +1740,31 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
 - `MempoolTransactionsResponse` — `transactions: Vec<MempoolTransaction>`, `total`
 - `MempoolBlocksResponse` — `pending_blocks: Vec<MempoolBlock>` + totals (with `fee_rate_range: FeeRateRange`)
 - `ckbadger_common::PendingProposalsResponse` — `proposals: Vec<PendingProposal>`, `tip_block_number`, `total_count`
+
+---
+
+### pipeline (crates/api/src/routes/pipeline.rs)
+
+| Method | Path               | Handler        | Purpose                                                                                             |
+| ------ | ------------------ | -------------- | --------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/pipeline` | `get_pipeline` | One snapshot of the transaction pipeline: the last 24 blocks as CKB structures them, the pool, NEXT |
+
+**Responses**
+
+- `PipelineSnapshot` — `{status, consensus, tip, poolTip, blocks, pool, next}`: `tip` is the
+  store's sync tip, `poolTip` the node's tip as `tx_pool_info` reports it. The node has a block a
+  moment before the indexer writes it, so the request waits, at most 3 s (polling every 250 ms),
+  for the two tips to agree (number and hash): `status` `ok` is a pool read at the snapshot's own
+  tip (its stages derived from the chain the snapshot shows; `pool` and `next` set), and
+  `poolTipMismatch` a pool at another tip once the wait ran out (`pool` and `next` `null`). A pool
+  read the store moved past while the node answered is never served as one at the snapshot's tip.
+- Read consistency (round 2 after the gate, N3): the chain section (store and node DB) is read
+  under one pinned view, the one whose tip ended the wait, and no view is pinned while the node
+  answers (`tx_pool_info`, the verbose pool, each shown block's reward target
+  `get_block_economic_state`): catch-up is exclusive with pinned views, so a node that accepts a
+  call and does not answer would hold back every secondary's catch-up for as long as the client
+  waits. The node's answers are checked only against what that view read (a reward's
+  `finalized_at` against the paying block's hash, C4).
 
 ---
 
