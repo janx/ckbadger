@@ -553,10 +553,10 @@ mod tests {
             extra: IdentityExtra::DotCell {
                 label: "alice.bit".to_string(),
                 namespace_args: [0x0e; 20],
-                layout_version: 3,
+                first_byte: 3,
                 expired_at: 1_900_000_000,
-                owner_hash20: [0x44; 20],
-                manager_hash20: [0x44; 20],
+                owner: crate::types::ParticipantId::LockPrefix([0x44; 20]),
+                manager: crate::types::ParticipantId::LockPrefix([0x44; 20]),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: Vec::new(),

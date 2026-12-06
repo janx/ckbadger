@@ -9,6 +9,8 @@ pub(crate) mod diagnostics;
 pub(crate) use diagnostics::ParserCellLookupSnapshot;
 mod dob_decode_error;
 pub mod dob_decode_worker;
+#[cfg(test)]
+mod dotcell_real_shapes;
 mod helpers;
 mod indexer;
 mod live_cell_summary;

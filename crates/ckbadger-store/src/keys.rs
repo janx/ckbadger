@@ -1895,9 +1895,13 @@ pub fn decode_identity_owner20(owner_segment: &[u8]) -> [u8; 20] {
 
 // ---- `.cell` (DotCell) name-by-owner index ----
 
-/// A `.cell` name id, and the owner prefix the chain stores: both 20 bytes.
+/// A `.cell` name id, and the owner prefix the owner index keys a name by (the
+/// whole owner under data layout 3, its first 20 bytes under layout 4): both 20
+/// bytes.
 pub const DOTCELL_ID_LEN: usize = 20;
-/// `dotcell_name_by_owner` key: owner_hash20(20B) + name_id(20B).
+/// `dotcell_name_by_owner` key: owner prefix (the owner's first 20 bytes, whatever
+/// the width its name's layout stores: [`crate::types::ParticipantId::prefix20`])
+/// + name_id(20B).
 pub const DOTCELL_NAME_BY_OWNER_KEY_SIZE: usize = 40;
 
 pub fn encode_dotcell_name_by_owner_key(

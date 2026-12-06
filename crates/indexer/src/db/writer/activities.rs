@@ -284,6 +284,113 @@ pub trait ProtocolDetector: Send + Sync {
     }
 }
 
+/// A party named by a 20-byte prefix and a party named by a whole lock hash
+/// whose first 20 bytes the prefix is are one party
+/// ([`ParticipantId::is_same_party`]), named by the whole hash (store layout
+/// 15, lane "protocol drift", V): a `.cell` name of data layout 3 names its
+/// owner and manager by a prefix, one of layout 4 by the whole lock hash, and
+/// a frozen holder is named by the whole hash, so one holder can be named
+/// both ways in one transaction. Their item deltas are summed per item and a
+/// name that nets to zero is dropped (Layer 2 records position changes only:
+/// a holder who gave a name up under one width and received it under the
+/// other holds what they held), their roles joined. A prefix that begins two
+/// named whole hashes would name two parties at once; that is an error
+/// naming both (a 2^-160 event, as for two cell holders; guessing which one
+/// is meant would be inventing data).
+fn merge_prefix_parties_into_whole_hashes(
+    named_by_id: &mut BTreeMap<ParticipantId, NamedParticipant>,
+    tx_hash: &[u8],
+) -> Result<()> {
+    let prefixes: Vec<[u8; 20]> = named_by_id
+        .keys()
+        .filter_map(|id| match id {
+            ParticipantId::LockPrefix(prefix) => Some(*prefix),
+            ParticipantId::Lock(_) => None,
+        })
+        .collect();
+    for prefix in prefixes {
+        let prefix_id = ParticipantId::LockPrefix(prefix);
+        let wholes: Vec<ParticipantId> = named_by_id
+            .keys()
+            .filter(|id| matches!(id, ParticipantId::Lock(_)) && id.is_same_party(&prefix_id))
+            .copied()
+            .collect();
+        let whole = match wholes.as_slice() {
+            [] => continue,
+            [whole] => *whole,
+            [first, second, ..] => bail!(
+                "ambiguous participant prefix in tx 0x{}: the named prefix 0x{} begins {} named lock hashes (0x{}, 0x{})",
+                hex::encode(tx_hash),
+                hex::encode(prefix),
+                wholes.len(),
+                hex::encode(first.as_bytes()),
+                hex::encode(second.as_bytes())
+            ),
+        };
+        let Some(by_prefix) = named_by_id.remove(&prefix_id) else {
+            continue;
+        };
+        let merged = named_by_id
+            .get_mut(&whole)
+            .expect("the whole hash was found among the named parties");
+        merged.item_deltas.extend(by_prefix.item_deltas);
+        merged.roles |= by_prefix.roles;
+        net_named_item_deltas(merged);
+    }
+    Ok(())
+}
+
+/// One named party's item deltas summed per (kind, item): an item it gave up
+/// and received in equal measure is no change and is dropped; otherwise the
+/// net is kept in its own sign.
+fn net_named_item_deltas(named: &mut NamedParticipant) {
+    let mut net: Vec<(ItemKind, Vec<u8>, [ckbadger_common::TokenBalance; 2])> = Vec::new();
+    for delta in named.item_deltas.drain(..) {
+        let side = usize::from(delta.negative);
+        match net
+            .iter_mut()
+            .find(|(kind, item, _)| *kind == delta.kind && *item == delta.item_id)
+        {
+            Some((_, _, sums)) => {
+                sums[side] = sums[side]
+                    .checked_add(&delta.magnitude)
+                    .expect("a sum of item counts of one transaction fits 256 bits");
+            }
+            None => {
+                let mut sums: [ckbadger_common::TokenBalance; 2] = Default::default();
+                sums[side] = delta.magnitude;
+                net.push((delta.kind, delta.item_id, sums));
+            }
+        }
+    }
+    for (kind, item_id, [received, given]) in net {
+        if received == given {
+            continue;
+        }
+        let (magnitude, negative) = if received > given {
+            (
+                received
+                    .checked_sub(&given)
+                    .expect("received exceeds given"),
+                false,
+            )
+        } else {
+            (
+                given
+                    .checked_sub(&received)
+                    .expect("given exceeds received"),
+                true,
+            )
+        };
+        named.item_deltas.push(ItemDelta {
+            item_id,
+            kind,
+            magnitude,
+            negative,
+        });
+    }
+}
+
 /// A party a protocol names in transaction data, with what it did to their items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedParticipant {
@@ -1134,6 +1241,7 @@ fn build_tx_actions<'a>(
     for n in reread_holders {
         name(n);
     }
+    merge_prefix_parties_into_whole_hashes(&mut named_by_id, tx.tx_hash)?;
     let mut attached: HashMap<&'a [u8], NamedParticipant> = HashMap::new();
     let mut standalone: Vec<NamedParticipant> = Vec::new();
     for (id, n) in named_by_id {

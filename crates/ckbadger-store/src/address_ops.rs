@@ -434,9 +434,10 @@ impl CkbadgerStore {
     /// How many transactions an address took part in.
     ///
     /// Cell participations are counted by `addr_balance.txs_count`; participations
-    /// a protocol named without the address holding a cell are counted by
-    /// `addr_prefix_stats`. This is the ONE place the two are added — every
-    /// consumer calls it rather than re-deriving the sum.
+    /// a protocol named without the address holding a cell, by a 20-byte prefix
+    /// or by the whole lock hash, are counted by `addr_prefix_stats` under the
+    /// first 20 bytes (store layout 15). This is the ONE place the two are added
+    /// — every consumer calls it rather than re-deriving the sum.
     ///
     /// `unwrap_or(0)` here means "no row yet", the honest zero for an address the
     /// index has never seen; a row that exists but is malformed fails in

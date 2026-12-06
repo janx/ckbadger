@@ -2747,12 +2747,14 @@ mod tests {
     /// The unindexed-AccountCell marker is journaled in its block: a rollback
     /// past its block removes it, and a marker written at or below the fork
     /// point survives.
-    /// The read's verdict on a `.cell` name of layout 4.
-    fn layout_4() -> crate::parser::protocol_cell::UnreadableProtocolCell {
+    /// The read's verdict on a `.cell` name whose first byte is no layout the
+    /// read knows (0x05; it was layout 4's 0x04 before the read knew layout
+    /// 4, lane "protocol drift", V).
+    fn unknown_layout() -> crate::parser::protocol_cell::UnreadableProtocolCell {
         crate::parser::protocol_cell::UnreadableProtocolCell {
             protocol: crate::parser::protocol_cell::DOTCELL_NAME,
             reason: crate::parser::protocol_cell::UnreadableReason::DotCellName(
-                crate::parser::dotcell::DotCellNameError::UnsupportedLayout { version: 4 },
+                crate::parser::dotcell::DotCellNameError::UnsupportedLayout { first_byte: 0x05 },
             ),
             infrastructure: false,
         }
@@ -2770,13 +2772,13 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_unread_protocol_outpoint(&survivor_tx, 0, &layout_4(), batch)
+                .insert_unread_protocol_outpoint(&survivor_tx, 0, &unknown_layout(), batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_unread_protocol_outpoint(&rolled_back_tx, 1, &layout_4(), batch)
+                .insert_unread_protocol_outpoint(&rolled_back_tx, 1, &unknown_layout(), batch)
                 .unwrap();
         })
         .unwrap();

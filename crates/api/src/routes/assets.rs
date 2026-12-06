@@ -3831,12 +3831,13 @@ pub(crate) fn list_identity_items_inner(
         )?;
 
         for (identity_id, entry) in &page_items {
-            let (expired_at, owner_hash20) = match &entry.extra {
+            // The owner at the width the name's data stores it (store layout
+            // 15, lane "protocol drift", V): a prefix under layout 3, the
+            // whole lock hash under layout 4.
+            let (expired_at, owner_party) = match &entry.extra {
                 ckbadger_store::types::IdentityExtra::DotCell {
-                    expired_at,
-                    owner_hash20,
-                    ..
-                } => (Some(*expired_at), *owner_hash20),
+                    expired_at, owner, ..
+                } => (Some(*expired_at), *owner),
                 _ => {
                     return Err(ApiError::internal(format!(
                         ".cell identity has wrong extra variant: identity_id=0x{}",
@@ -3860,9 +3861,9 @@ pub(crate) fn list_identity_items_inner(
                 } else {
                     (None, None)
                 };
-            // The owner is the 20-byte prefix in the name's data, resolved
-            // exactly as the holders view resolves it.
-            let owner = resolver.resolve(&owner_hash20)?;
+            // The owner as the name's data stores it, resolved by the one
+            // resolution of a name's party.
+            let owner = resolver.resolve_party(&owner_party)?;
             rows.push(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(identity_id)),
                 name: entry.name.clone(),

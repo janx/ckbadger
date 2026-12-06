@@ -166,6 +166,9 @@ pub(crate) enum Written {
 pub(crate) struct App {
     pub(crate) app: axum::Router,
     pub(crate) chain: Chain,
+    /// The domain store the API reads (lane "protocol drift", V: the tx-pool
+    /// mirror of `api_dotcell_layouts` runs over it).
+    pub(crate) domain: Arc<CkbadgerStore>,
     _rpc: MockServer,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     _node: TestCkbChain,
@@ -229,6 +232,7 @@ pub(crate) async fn app_on_seeded(
         }
     }
     seed(&domain);
+    let api_domain = domain.clone();
     let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
     let rpc = MockServer::start().await;
     mount_block_economic_state_not_finalized(&rpc).await;
@@ -246,6 +250,7 @@ pub(crate) async fn app_on_seeded(
     App {
         app,
         chain,
+        domain: api_domain,
         _rpc: rpc,
         _dirs: (domain_dir, append_dir),
         _node: node,

@@ -159,7 +159,11 @@ pub enum CellProtocolFacts {
     MnftToken(MnftTokenProtocolFacts),
     Dotbit(DotbitProtocolFacts),
     BitCell(BitCellProtocolFacts),
-    DotCell(DotCellProtocolFacts),
+    /// Boxed: a name's data is the largest of the facts (its owner and manager
+    /// up to 32 bytes each under data layout 4), and the enum is held inline
+    /// in every cell's facts of the bulk sync, so an unboxed name would widen
+    /// every cell's for the few that are names (lane "protocol drift", V).
+    DotCell(Box<DotCellProtocolFacts>),
     /// An xUDT output's extension-script args (flags 0x1: from its args;
     /// flags 0x2: from the witness its args hash), resolved at facts time
     /// where the witnesses are at hand. Only the output's own transaction reads
@@ -337,9 +341,9 @@ impl UnreadableReason {
         }
     }
 
-    /// The number the reason names (a width in bytes; the layout version
-    /// byte; the length of a label's valid UTF-8 prefix), 0 for a reason
-    /// that names none.
+    /// The number the reason names (a width in bytes; a `.cell` name's
+    /// first byte, as the chain has it; the length of a label's valid UTF-8
+    /// prefix), 0 for a reason that names none.
     pub fn detail(&self) -> u64 {
         use UnreadableReason::*;
         // A width is a `usize` of a byte string the chain carried: it fits
@@ -363,8 +367,10 @@ impl UnreadableReason {
             | DotbitAccountData { len }
             | DotbitAccountIdWidth { len }
             | DotCellNamespaceWidth { len }
-            | DotCellName(DotCellNameError::TooShort { len }) => width(len),
-            DotCellName(DotCellNameError::UnsupportedLayout { version }) => u64::from(*version),
+            | DotCellName(DotCellNameError::TooShort { len, .. }) => width(len),
+            DotCellName(DotCellNameError::UnsupportedLayout { first_byte }) => {
+                u64::from(*first_byte)
+            }
             DotCellName(DotCellNameError::LabelNotUtf8(error)) => width(&error.valid_up_to()),
             MnftNotADeployment { .. }
             | DasRootAccountCell
@@ -695,7 +701,7 @@ pub(crate) fn read_protocol_cell(
             data,
             own_witness,
         )
-        .map(CellProtocolFacts::DotCell),
+        .map(|facts| CellProtocolFacts::DotCell(Box::new(facts))),
         // One tag for three type scripts: the pair names which one.
         CellSemanticTag::Mnft => {
             match PROTOCOL_REGISTRY.protocol_on(network, cell.type_code_hash, cell.type_hash_type) {
@@ -1163,6 +1169,13 @@ mod tests {
                 r::DOTCELL_FOREIGN_NAMESPACE,
                 "type args are not this network's .cell namespace",
             ),
+            // The header length a too-short name needed is its first byte's
+            // layout's (98 or 122, or 1 for no data: lane "protocol drift",
+            // V), which the store does not keep.
+            (
+                r::DOTCELL_DATA_TOO_SHORT,
+                "dotcell name data too short: len=10",
+            ),
             (
                 r::DOTCELL_LABEL_NOT_UTF8,
                 "dotcell label is not UTF-8 from index 2",
@@ -1227,8 +1240,12 @@ mod tests {
             (UnreadableReason::DotbitAccountIdWidth { len: 19 }, p::DOTBIT_ACCOUNT, r::DOTBIT_ACCOUNT_ID_WIDTH, 19, "account id is 19 bytes, expected 20".into()),
             (UnreadableReason::DotCellNamespaceWidth { len: 19 }, p::DOTCELL_NAME, r::DOTCELL_NAMESPACE_WIDTH, 19, "type args are 19 bytes, a .cell namespace is 20".into()),
             (UnreadableReason::DotCellForeignNamespace { args: [0x86; 20], namespace: [0x25; 20] }, p::DOTCELL_NAME, r::DOTCELL_FOREIGN_NAMESPACE, 0, format!("type args 0x{} are not this network's .cell namespace 0x{}", "86".repeat(20), "25".repeat(20))),
-            (UnreadableReason::DotCellName(DotCellNameError::TooShort { len: 10 }), p::DOTCELL_NAME, r::DOTCELL_DATA_TOO_SHORT, 10, "dotcell name data too short: len=10 need>=98".into()),
-            (UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout { version: 4 }), p::DOTCELL_NAME, r::DOTCELL_UNSUPPORTED_LAYOUT, 4, "dotcell layout version 4 unsupported (expected 3)".into()),
+            (UnreadableReason::DotCellName(DotCellNameError::TooShort { len: 10, need: 98 }), p::DOTCELL_NAME, r::DOTCELL_DATA_TOO_SHORT, 10, "dotcell name data too short: len=10 need>=98".into()),
+            // Re-pinned (lane "protocol drift", V): the read knows layouts 3
+            // and 4 with and without the first byte's high bit, so a first
+            // byte it does not know is pinned here (0x85: layout 5 with the
+            // high bit), its detail the raw byte.
+            (UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout { first_byte: 0x85 }), p::DOTCELL_NAME, r::DOTCELL_UNSUPPORTED_LAYOUT, 0x85, "dotcell first byte 0x85 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)".into()),
             (UnreadableReason::DotCellName(DotCellNameError::LabelNotUtf8(utf8)), p::DOTCELL_NAME, r::DOTCELL_LABEL_NOT_UTF8, 2, format!("dotcell label is not UTF-8: {utf8}")),
             (UnreadableReason::DotCellNoOwnWitness, p::DOTCELL_NAME, r::DOTCELL_NO_OWN_WITNESS, 0, "no witness at its output index".into()),
             (UnreadableReason::DotCellRecords(DotCellRecordsError::Mismatch { cell: [1; 32], payload: [2; 32] }), p::DOTCELL_NAME, r::DOTCELL_RECORDS_MISMATCH, 0, format!("records: dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}", "01".repeat(32), "02".repeat(32))),

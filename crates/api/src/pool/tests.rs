@@ -2196,8 +2196,9 @@ async fn test_dotcell_transfer_reads_the_same_in_the_pool_as_committed() {
 }
 
 /// Lane "protocol drift", U, step 3: a pending transaction that consumes a
-/// readable `.cell` name and rewrites it into a data layout the read refuses
-/// (the testnet case of 2026-11-29, layout byte 4) reads in the pool as it
+/// readable `.cell` name and rewrites it into a first byte the read refuses
+/// (0x05; re-pointed by lane "protocol drift", V, from layout 4's 0x04, the
+/// testnet case of 2026-11-29, which the read reads now) reads in the pool as it
 /// will once committed: the name is not read since (`dotcell:unread`), never
 /// recycled. The mirror passes the outputs the read refused as the freeze
 /// rule's set, as both sync paths do (before: none, and the classifier read
@@ -2233,12 +2234,12 @@ async fn a_pending_rewrite_into_a_layout_the_read_refuses_is_unread_not_recycle(
         None,
     )
     .unwrap();
-    // The same name, its layout byte 4: a layout the read does not know.
-    let layout_4 = format!("0x04{}", &DOTCELL_ABUSE_BEFORE[4..]);
+    // The same name, its first byte 0x05: a layout the read does not know.
+    let unknown_first_byte = format!("0x05{}", &DOTCELL_ABUSE_BEFORE[4..]);
     let tx = TxBuilder::new(0x02)
         .input(&hex32(0xF0), 0)
         .input(&hex32(0xF1), 0)
-        .dotcell_output(24_000_000_000, &layout_4)
+        .dotcell_output(24_000_000_000, &unknown_first_byte)
         .output(8_774_700_000_000, 0xAA)
         .witnesses(vec![records_witness, "0x".to_string()])
         .build();

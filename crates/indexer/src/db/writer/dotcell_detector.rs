@@ -6,10 +6,13 @@
 //! collection `AssetAction` and the per-item feed all come out of the same
 //! `Vec<DotCellTransition>`, so the two sync paths cannot disagree.
 //!
-//! Ownership is a 20-byte lock-hash prefix in the cell's data, never the
-//! cell's lock: every name cell carries the same Account Lock. A name's
-//! Layer-2 item follows `owner20` uniformly — including while it is listed,
-//! when the chain says a Sale Lock script instance owns it.
+//! Ownership is the owner field in the cell's data, never the cell's lock:
+//! every name cell carries the same Account Lock. The field is a 20-byte
+//! lock-hash prefix under data layout 3 and a whole lock hash under layout 4,
+//! and each party is named at the width the chain stores it
+//! (`ParticipantId::{LockPrefix, Lock}`). A name's Layer-2 item follows its
+//! owner uniformly — including while it is listed, when the chain says a Sale
+//! Lock script instance owns it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,12 +34,14 @@ use ckbadger_store::types::{LockCallEntry, TypeCallEntry};
 
 use super::activities::{NamedParticipant, OwnerAccum, ProtocolDetector, TxView};
 
-/// What happened to one `.cell` name in one transaction.
+/// What happened to one `.cell` name in one transaction. Every party is at
+/// the width the name's data stores it (a 20-byte prefix under layout 3, a
+/// whole lock hash under layout 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DotCellTransitionKind {
     Register {
-        owner20: [u8; 20],
-        manager20: [u8; 20],
+        owner: ParticipantId,
+        manager: ParticipantId,
         expired_at: u64,
         parent_id: Option<[u8; 20]>,
         /// The ring predecessor this registration rewrote to point at the new
@@ -47,33 +52,36 @@ pub(crate) enum DotCellTransitionKind {
     /// The empty-label root of a namespace's uniqueness ring: protocol
     /// infrastructure, not an identity.
     RingRoot,
+    /// `sale`: the Sale Lock instance the name's owner field names (its
+    /// script hash's first 20 bytes under layout 3, the whole hash under
+    /// layout 4).
     List {
-        from_owner20: [u8; 20],
-        sale_hash20: [u8; 20],
+        from_owner: ParticipantId,
+        sale: ParticipantId,
         seller32: [u8; 32],
         price: u64,
     },
     CancelSale {
-        sale_hash20: [u8; 20],
+        sale: ParticipantId,
         seller32: [u8; 32],
         price: u64,
-        to_owner20: [u8; 20],
+        to_owner: ParticipantId,
     },
     Buy {
-        sale_hash20: [u8; 20],
+        sale: ParticipantId,
         seller32: [u8; 32],
         price: u64,
-        buyer20: [u8; 20],
+        buyer: ParticipantId,
     },
     Transfer {
-        from20: [u8; 20],
-        to20: [u8; 20],
+        from: ParticipantId,
+        to: ParticipantId,
     },
     /// A new owner took a name whose expiry plus the 30-day grace had passed:
     /// a new holding (collection Mint), not a transfer from the lapsed owner.
     Takeover {
-        from20: [u8; 20],
-        to20: [u8; 20],
+        from: ParticipantId,
+        to: ParticipantId,
     },
     Renew {
         from: u64,
@@ -95,11 +103,11 @@ pub(crate) enum DotCellTransitionKind {
     },
     EditRecords,
     EditManager {
-        from20: [u8; 20],
-        to20: [u8; 20],
+        from: ParticipantId,
+        to: ParticipantId,
     },
     Recycle {
-        owner20: [u8; 20],
+        owner: ParticipantId,
         /// The ring predecessor this removal rewrote past the recycled name
         /// (its `next` left this id). `None` when it is the ring root.
         relinked: Option<[u8; 20]>,
@@ -113,6 +121,16 @@ pub(crate) enum DotCellTransitionKind {
     Unread,
     /// Re-created byte-identical.
     Touch,
+    /// Re-created with only the data's first byte changed: its layout, its
+    /// high bit or both, every other field (owner and manager by
+    /// [`ParticipantId::is_same_party`]) as it was (lane "protocol drift",
+    /// V; not observed on either network). No action of the contract is
+    /// known to do only this, and what the first byte's high bit means is
+    /// not known, so it is recorded as its own
+    /// [`DOTCELL_FIRST_BYTE_CHANGE_ACTION`] saying only that: it moves no
+    /// identity, and its change is an Update, as an unattributed ring
+    /// relink's.
+    FirstByteChange,
     /// A ring neighbour whose only change is its `next` pointer, named as
     /// `relinked` by the registration or recycle that moved it. It emits no
     /// action of its own; the name's change in the transaction is an Update
@@ -139,6 +157,19 @@ pub const DOTCELL_UNREAD_ACTION: &str = "unread";
 /// what changed (the expiry went down), not an action of the contract.
 pub const DOTCELL_EXPIRY_DECREASE_ACTION: &str = "expiry_decrease";
 
+/// The `dotcell` action recorded for a
+/// [`DotCellTransitionKind::FirstByteChange`]: what changed (only the data's
+/// first byte), not an action of the contract.
+pub const DOTCELL_FIRST_BYTE_CHANGE_ACTION: &str = "first_byte_change";
+
+/// The words a transition's list of changes names the data's first byte by,
+/// after the fields' (`owner`, `manager`, `expiry`, `records`, `next`): its
+/// layout ([`DotCellNameData::layout`]) and its high bit
+/// ([`DotCellNameData::first_byte_high_bit`]). Recorded whenever they change;
+/// they never decide the transition's kind when a field changed too.
+pub const DOTCELL_CHANGE_LAYOUT: &str = "layout";
+pub const DOTCELL_CHANGE_HIGH_BIT: &str = "high_bit";
+
 /// The `dotcell` action recorded for an [`DotCellTransitionKind::UnattributedRingLink`].
 /// It names the relinked neighbour in `metadata.id`, but it is not that name's
 /// own action: readers classify it as an unattributed ring relink.
@@ -153,17 +184,33 @@ pub(crate) struct DotCellTransition {
     /// primary fact; this is the whole truth.
     pub(crate) changes: Vec<&'static str>,
     /// The manager this transaction handed the name to, if it set one.
-    pub(crate) manager_changed_to: Option<[u8; 20]>,
+    pub(crate) manager_changed_to: Option<ParticipantId>,
 }
 
 fn hex0x(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
-/// Every Sale Lock script instance this transaction touches, by the first 20
-/// bytes of its own script hash — which is exactly what a listed name stores
-/// as its owner. Offer cells appear as outputs when listing and as inputs when
-/// buying or cancelling, so both sides are scanned.
+/// One Sale Lock script instance a transaction touches: its own script hash
+/// (what a listed name stores as its owner: the first 20 bytes under data
+/// layout 3, the whole hash under layout 4, `V4-FACTS.md` section 5) and its
+/// args, `seller32 ‖ price u64 LE` under both.
+struct SaleInstance {
+    script_hash: [u8; 32],
+    seller32: [u8; 32],
+    price: u64,
+}
+
+/// The sale instance a name's owner field names, if any: the one whose
+/// script hash the owner is ([`ParticipantId::matches`]: whole under layout 4,
+/// by its first 20 bytes under layout 3).
+fn sale_named_by<'a>(sales: &'a [SaleInstance], owner: &ParticipantId) -> Option<&'a SaleInstance> {
+    sales.iter().find(|sale| owner.matches(&sale.script_hash))
+}
+
+/// Every Sale Lock script instance this transaction touches. Offer cells
+/// appear as outputs when listing and as inputs when buying or cancelling, so
+/// both sides are scanned.
 ///
 /// A cell under the Sale Lock CODE hash is a sale instance only when its args
 /// have a sale's shape (`seller32 ‖ price u64`). CKB never runs a lock script
@@ -174,8 +221,8 @@ fn hex0x(bytes: &[u8]) -> String {
 fn sale_instances(
     network: crate::parser::registry::Network,
     tx: &TxView<'_>,
-) -> Result<HashMap<[u8; 20], ([u8; 32], u64)>> {
-    let mut instances = HashMap::new();
+) -> Result<Vec<SaleInstance>> {
+    let mut instances = Vec::new();
     let cells = tx
         .inputs
         .iter()
@@ -211,16 +258,18 @@ fn sale_instances(
                 continue;
             }
         };
-        if script_hash.len() < 20 {
-            bail!(
+        let script_hash: [u8; 32] = script_hash.try_into().map_err(|_| {
+            anyhow!(
                 "tx 0x{}: sale lock script hash is {} bytes",
                 hex::encode(tx.tx_hash),
                 script_hash.len()
-            );
-        }
-        let mut hash20 = [0u8; 20];
-        hash20.copy_from_slice(&script_hash[..20]);
-        instances.insert(hash20, (seller, price));
+            )
+        })?;
+        instances.push(SaleInstance {
+            script_hash,
+            seller32: seller,
+            price,
+        });
     }
     Ok(instances)
 }
@@ -231,11 +280,11 @@ fn sale_instances(
 /// writers (which restart `created_at` on a takeover).
 pub(crate) fn is_expired_takeover(
     previous_expired_at: u64,
-    previous_owner20: &[u8; 20],
-    next_owner20: &[u8; 20],
+    previous_owner: &ParticipantId,
+    next_owner: &ParticipantId,
     block_timestamp_ms: i64,
 ) -> Result<bool> {
-    if previous_owner20 == next_owner20 {
+    if previous_owner.is_same_party(next_owner) {
         return Ok(false);
     }
     let block_seconds = u64::try_from(block_timestamp_ms)
@@ -449,8 +498,8 @@ pub(crate) fn classify_dotcell_transitions(
                 id,
                 label: name.label.clone(),
                 kind: DotCellTransitionKind::Register {
-                    owner20: name.owner_hash20,
-                    manager20: name.manager_hash20,
+                    owner: name.owner,
+                    manager: name.manager,
                     expired_at: name.expired_at,
                     parent_id: name.parent_id(),
                     relinked: relinks.into_new_next.get(&id).copied(),
@@ -458,7 +507,7 @@ pub(crate) fn classify_dotcell_transitions(
                 changes: vec!["created"],
                 // A registration assigns the manager, so the manager gained a
                 // right here even when it is the owner themselves.
-                manager_changed_to: Some(name.manager_hash20),
+                manager_changed_to: Some(name.manager),
             },
             // Consumed with no readable cell of the name: frozen (the one
             // rule both sync paths applied to the name's row) when the
@@ -495,7 +544,7 @@ pub(crate) fn classify_dotcell_transitions(
                 id,
                 label: previous.label.clone(),
                 kind: DotCellTransitionKind::Recycle {
-                    owner20: previous.owner_hash20,
+                    owner: previous.owner,
                     relinked: relinks.away_from_old_next.get(&id).copied(),
                 },
                 changes: vec!["removed"],
@@ -511,11 +560,18 @@ pub(crate) fn classify_dotcell_transitions(
                         hex::encode(tx.tx_hash)
                     );
                 }
+                // Whether the owner or the manager changed is the one answer
+                // (`ParticipantId::is_same_party`): a layout 3 owner and a
+                // layout 4 owner whose first 20 bytes it is are the same
+                // owner, so a rewrite from layout 3 into layout 4 by its
+                // owner moves nobody.
+                let owner_changed = !previous.owner.is_same_party(&name.owner);
+                let manager_changed = !previous.manager.is_same_party(&name.manager);
                 let mut changes: Vec<&'static str> = Vec::new();
-                if previous.owner_hash20 != name.owner_hash20 {
+                if owner_changed {
                     changes.push("owner");
                 }
-                if previous.manager_hash20 != name.manager_hash20 {
+                if manager_changed {
                     changes.push("manager");
                 }
                 if previous.expired_at != name.expired_at {
@@ -527,10 +583,27 @@ pub(crate) fn classify_dotcell_transitions(
                 if previous.next_id != name.next_id {
                     changes.push("next");
                 }
+                // The fields decide the kind; the first byte's changes are
+                // recorded after them and decide it only when nothing else
+                // changed.
+                let field_changes = changes.len();
+                if previous.layout() != name.layout() {
+                    changes.push(DOTCELL_CHANGE_LAYOUT);
+                }
+                if previous.first_byte_high_bit() != name.first_byte_high_bit() {
+                    changes.push(DOTCELL_CHANGE_HIGH_BIT);
+                }
+                let fields = &changes[..field_changes];
 
-                let kinds = if !changes.is_empty() && changes.iter().all(|c| *c == "next") {
+                let kinds = if fields.is_empty() {
+                    vec![if changes.is_empty() {
+                        DotCellTransitionKind::Touch
+                    } else {
+                        DotCellTransitionKind::FirstByteChange
+                    }]
+                } else if fields.iter().all(|c| *c == "next") {
                     vec![DotCellTransitionKind::RingLink]
-                } else if previous.owner_hash20 != name.owner_hash20 {
+                } else if owner_changed {
                     owner_change_kinds(previous, name, &sales, tx.timestamp)?
                 } else if name.expired_at > previous.expired_at {
                     vec![DotCellTransitionKind::Renew {
@@ -544,21 +617,20 @@ pub(crate) fn classify_dotcell_transitions(
                     }]
                 } else if previous.records_hash != name.records_hash {
                     vec![DotCellTransitionKind::EditRecords]
-                } else if previous.manager_hash20 != name.manager_hash20 {
-                    vec![DotCellTransitionKind::EditManager {
-                        from20: previous.manager_hash20,
-                        to20: name.manager_hash20,
-                    }]
                 } else {
-                    vec![DotCellTransitionKind::Touch]
+                    // A field other than `next` changed, and neither the
+                    // owner, the expiry nor the records: the manager.
+                    vec![DotCellTransitionKind::EditManager {
+                        from: previous.manager,
+                        to: name.manager,
+                    }]
                 };
 
                 // One transaction can move a name through two owners (buy and
                 // re-list). Every step carries the tx's whole list of changes;
                 // the manager the tx hands the name to is named once, on the
                 // step that leaves it there.
-                let manager_changed_to =
-                    (previous.manager_hash20 != name.manager_hash20).then_some(name.manager_hash20);
+                let manager_changed_to = manager_changed.then_some(name.manager);
                 let last = kinds.len() - 1;
                 for (i, kind) in kinds.into_iter().enumerate() {
                     out.push(DotCellTransition {
@@ -604,62 +676,73 @@ pub(crate) fn classify_dotcell_transitions(
 fn owner_change_kinds(
     previous: &DotCellNameData,
     name: &DotCellNameData,
-    sales: &HashMap<[u8; 20], ([u8; 32], u64)>,
+    sales: &[SaleInstance],
     block_timestamp_ms: i64,
 ) -> Result<Vec<DotCellTransitionKind>> {
     if is_expired_takeover(
         previous.expired_at,
-        &previous.owner_hash20,
-        &name.owner_hash20,
+        &previous.owner,
+        &name.owner,
         block_timestamp_ms,
     )? {
         return Ok(vec![DotCellTransitionKind::Takeover {
-            from20: previous.owner_hash20,
-            to20: name.owner_hash20,
+            from: previous.owner,
+            to: name.owner,
         }]);
     }
-    let from_sale = sales.get(&previous.owner_hash20);
-    let to_sale = sales.get(&name.owner_hash20);
-    let leave_sale = |sale_hash20: [u8; 20], (seller32, price): ([u8; 32], u64), to20: [u8; 20]| {
-        if to20[..] == seller32[..20] {
+    let from_sale = sale_named_by(sales, &previous.owner);
+    let to_sale = sale_named_by(sales, &name.owner);
+    // Leaving sale `sale` to the owner `to` cancels it when `to` is its seller
+    // (`ParticipantId::matches`: a whole hash whole, a prefix by the seller's
+    // first 20 bytes), and buys it otherwise.
+    let leave_sale = |sale: ParticipantId, from: &SaleInstance, to: ParticipantId| {
+        if to.matches(&from.seller32) {
             DotCellTransitionKind::CancelSale {
-                sale_hash20,
-                seller32,
-                price,
-                to_owner20: to20,
+                sale,
+                seller32: from.seller32,
+                price: from.price,
+                to_owner: to,
             }
         } else {
             DotCellTransitionKind::Buy {
-                sale_hash20,
-                seller32,
-                price,
-                buyer20: to20,
+                sale,
+                seller32: from.seller32,
+                price: from.price,
+                buyer: to,
             }
         }
     };
     Ok(match (from_sale, to_sale) {
-        (Some(&from), Some(&(seller32, price))) => {
-            let intermediate: [u8; 20] = seller32[..20].try_into().expect("20 bytes");
+        (Some(from), Some(to)) => {
+            // The owner between the two sales is the new sale's seller, named
+            // at the width the name's data now stores its owner (not
+            // observed under layout 4: the read's structure decides).
+            let intermediate = match name.owner {
+                ParticipantId::Lock(_) => ParticipantId::Lock(to.seller32),
+                ParticipantId::LockPrefix(_) => {
+                    ParticipantId::LockPrefix(to.seller32[..20].try_into().expect("20 of 32 bytes"))
+                }
+            };
             vec![
-                leave_sale(previous.owner_hash20, from, intermediate),
+                leave_sale(previous.owner, from, intermediate),
                 DotCellTransitionKind::List {
-                    from_owner20: intermediate,
-                    sale_hash20: name.owner_hash20,
-                    seller32,
-                    price,
+                    from_owner: intermediate,
+                    sale: name.owner,
+                    seller32: to.seller32,
+                    price: to.price,
                 },
             ]
         }
-        (None, Some(&(seller32, price))) => vec![DotCellTransitionKind::List {
-            from_owner20: previous.owner_hash20,
-            sale_hash20: name.owner_hash20,
-            seller32,
-            price,
+        (None, Some(to)) => vec![DotCellTransitionKind::List {
+            from_owner: previous.owner,
+            sale: name.owner,
+            seller32: to.seller32,
+            price: to.price,
         }],
-        (Some(&from), None) => vec![leave_sale(previous.owner_hash20, from, name.owner_hash20)],
+        (Some(from), None) => vec![leave_sale(previous.owner, from, name.owner)],
         (None, None) => vec![DotCellTransitionKind::Transfer {
-            from20: previous.owner_hash20,
-            to20: name.owner_hash20,
+            from: previous.owner,
+            to: name.owner,
         }],
     })
 }
@@ -686,6 +769,7 @@ pub(crate) fn action_name(kind: &DotCellTransitionKind) -> Option<&'static str> 
         Recycle { .. } => "recycle",
         Unread => DOTCELL_UNREAD_ACTION,
         Touch => "touch",
+        FirstByteChange => DOTCELL_FIRST_BYTE_CHANGE_ACTION,
     })
 }
 
@@ -712,7 +796,8 @@ pub fn dotcell_asset_action(action: &str) -> Result<AssetAction> {
         | "edit_manager"
         | "touch"
         | DOTCELL_UNREAD_ACTION
-        | DOTCELL_EXPIRY_DECREASE_ACTION => AssetAction::Update,
+        | DOTCELL_EXPIRY_DECREASE_ACTION
+        | DOTCELL_FIRST_BYTE_CHANGE_ACTION => AssetAction::Update,
         "recycle" => AssetAction::Recycle,
         other => bail!("unknown dotcell action {other:?}: no collection AssetAction maps to it"),
     })
@@ -733,14 +818,14 @@ pub(crate) fn protocol_actions_for(transitions: &[DotCellTransition]) -> Vec<Pro
             let fields = meta.as_object_mut().expect("json object");
             match &t.kind {
                 Register {
-                    owner20,
-                    manager20,
+                    owner,
+                    manager,
                     expired_at,
                     parent_id,
                     relinked,
                 } => {
-                    fields.insert("to".into(), hex0x(owner20).into());
-                    fields.insert("manager".into(), hex0x(manager20).into());
+                    fields.insert("to".into(), hex0x(owner.as_bytes()).into());
+                    fields.insert("manager".into(), hex0x(manager.as_bytes()).into());
                     fields.insert("expiry".into(), (*expired_at).into());
                     if let Some(parent) = parent_id {
                         fields.insert("parentId".into(), hex0x(parent).into());
@@ -750,58 +835,58 @@ pub(crate) fn protocol_actions_for(transitions: &[DotCellTransition]) -> Vec<Pro
                     }
                 }
                 List {
-                    from_owner20,
-                    sale_hash20,
+                    from_owner,
+                    sale,
                     seller32,
                     price,
                 } => {
-                    fields.insert("from".into(), hex0x(from_owner20).into());
-                    fields.insert("to".into(), hex0x(sale_hash20).into());
+                    fields.insert("from".into(), hex0x(from_owner.as_bytes()).into());
+                    fields.insert("to".into(), hex0x(sale.as_bytes()).into());
                     fields.insert("seller".into(), hex0x(seller32).into());
                     fields.insert("price".into(), price.to_string().into());
                 }
                 CancelSale {
-                    sale_hash20,
+                    sale,
                     seller32,
                     price,
-                    to_owner20,
+                    to_owner,
                 } => {
-                    fields.insert("from".into(), hex0x(sale_hash20).into());
-                    fields.insert("to".into(), hex0x(to_owner20).into());
+                    fields.insert("from".into(), hex0x(sale.as_bytes()).into());
+                    fields.insert("to".into(), hex0x(to_owner.as_bytes()).into());
                     fields.insert("seller".into(), hex0x(seller32).into());
                     fields.insert("price".into(), price.to_string().into());
                 }
                 Buy {
-                    sale_hash20,
+                    sale,
                     seller32,
                     price,
-                    buyer20,
+                    buyer,
                 } => {
-                    fields.insert("from".into(), hex0x(sale_hash20).into());
-                    fields.insert("to".into(), hex0x(buyer20).into());
-                    fields.insert("buyer".into(), hex0x(buyer20).into());
+                    fields.insert("from".into(), hex0x(sale.as_bytes()).into());
+                    fields.insert("to".into(), hex0x(buyer.as_bytes()).into());
+                    fields.insert("buyer".into(), hex0x(buyer.as_bytes()).into());
                     fields.insert("seller".into(), hex0x(seller32).into());
                     fields.insert("price".into(), price.to_string().into());
                 }
-                Transfer { from20, to20 } | Takeover { from20, to20 } => {
-                    fields.insert("from".into(), hex0x(from20).into());
-                    fields.insert("to".into(), hex0x(to20).into());
+                Transfer { from, to } | Takeover { from, to } => {
+                    fields.insert("from".into(), hex0x(from.as_bytes()).into());
+                    fields.insert("to".into(), hex0x(to.as_bytes()).into());
                 }
                 Renew { from, to } | ExpiryDecrease { from, to } => {
                     fields.insert("expiryFrom".into(), (*from).into());
                     fields.insert("expiryTo".into(), (*to).into());
                 }
-                EditManager { from20, to20 } => {
-                    fields.insert("managerFrom".into(), hex0x(from20).into());
-                    fields.insert("managerTo".into(), hex0x(to20).into());
+                EditManager { from, to } => {
+                    fields.insert("managerFrom".into(), hex0x(from.as_bytes()).into());
+                    fields.insert("managerTo".into(), hex0x(to.as_bytes()).into());
                 }
-                Recycle { owner20, relinked } => {
-                    fields.insert("from".into(), hex0x(owner20).into());
+                Recycle { owner, relinked } => {
+                    fields.insert("from".into(), hex0x(owner.as_bytes()).into());
                     if let Some(neighbour) = relinked {
                         fields.insert("relinked".into(), hex0x(neighbour).into());
                     }
                 }
-                EditRecords | Touch | Unread => {}
+                EditRecords | Touch | Unread | FirstByteChange => {}
                 UnattributedRingLink => {}
                 RingRoot | RingLink => unreachable!("filtered out by action_name"),
             }
@@ -811,8 +896,12 @@ pub(crate) fn protocol_actions_for(transitions: &[DotCellTransition]) -> Vec<Pro
 }
 
 /// The parties this transaction affects, as the protocol names them in cell
-/// data. The builder merges these by id, so one party named twice (owner and
-/// manager of the same name) ends up with both roles.
+/// data, each at the width its name's data stores it (a 20-byte prefix under
+/// layout 3, a whole lock hash under layout 4). The builder merges these by
+/// party (`ParticipantId::is_same_party`), so one party named twice (owner
+/// and manager of the same name, or a holder named by a layout 3 name's
+/// prefix and a layout 4 name's whole hash) ends up one party with both
+/// roles.
 pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<NamedParticipant> {
     use DotCellTransitionKind::*;
 
@@ -827,45 +916,37 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
 
     let mut out: Vec<NamedParticipant> = Vec::new();
     for t in transitions {
-        let mut push = |prefix: [u8; 20], item_deltas: Vec<ItemDelta>, roles: u8| {
+        let mut push = |id: ParticipantId, item_deltas: Vec<ItemDelta>, roles: u8| {
             out.push(NamedParticipant {
-                id: ParticipantId::LockPrefix(prefix),
+                id,
                 item_deltas,
                 roles,
             })
         };
         match &t.kind {
-            Register { owner20, .. } => push(*owner20, vec![delta(&t.id, false)], OWNER_TO),
-            Transfer { from20, to20 } | Takeover { from20, to20 } => {
-                push(*from20, vec![delta(&t.id, true)], OWNER_FROM);
-                push(*to20, vec![delta(&t.id, false)], OWNER_TO);
+            Register { owner, .. } => push(*owner, vec![delta(&t.id, false)], OWNER_TO),
+            Transfer { from, to } | Takeover { from, to } => {
+                push(*from, vec![delta(&t.id, true)], OWNER_FROM);
+                push(*to, vec![delta(&t.id, false)], OWNER_TO);
             }
             List {
-                from_owner20,
-                sale_hash20,
-                ..
+                from_owner, sale, ..
             } => {
-                push(*from_owner20, vec![delta(&t.id, true)], OWNER_FROM);
-                push(*sale_hash20, vec![delta(&t.id, false)], OWNER_TO);
+                push(*from_owner, vec![delta(&t.id, true)], OWNER_FROM);
+                push(*sale, vec![delta(&t.id, false)], OWNER_TO);
             }
-            CancelSale {
-                sale_hash20,
-                to_owner20,
-                ..
-            } => {
-                push(*sale_hash20, vec![delta(&t.id, true)], OWNER_FROM);
-                push(*to_owner20, vec![delta(&t.id, false)], OWNER_TO);
+            CancelSale { sale, to_owner, .. } => {
+                push(*sale, vec![delta(&t.id, true)], OWNER_FROM);
+                push(*to_owner, vec![delta(&t.id, false)], OWNER_TO);
             }
-            Buy {
-                sale_hash20,
-                buyer20,
-                ..
-            } => {
-                push(*sale_hash20, vec![delta(&t.id, true)], OWNER_FROM);
-                push(*buyer20, vec![delta(&t.id, false)], OWNER_TO);
+            Buy { sale, buyer, .. } => {
+                push(*sale, vec![delta(&t.id, true)], OWNER_FROM);
+                push(*buyer, vec![delta(&t.id, false)], OWNER_TO);
             }
-            Recycle { owner20, .. } => push(*owner20, vec![delta(&t.id, true)], OWNER_FROM),
-            // The name passed out of the read: no party gained or lost it.
+            Recycle { owner, .. } => push(*owner, vec![delta(&t.id, true)], OWNER_FROM),
+            // The name passed out of the read, or only its first byte, a
+            // ring pointer, its expiry, records or manager changed: no party
+            // gained or lost it.
             RingRoot
             | RingLink
             | UnattributedRingLink
@@ -874,6 +955,7 @@ pub(crate) fn named_participants_for(transitions: &[DotCellTransition]) -> Vec<N
             | EditRecords
             | EditManager { .. }
             | Touch
+            | FirstByteChange
             | Unread => {}
         }
         if let Some(manager) = t.manager_changed_to {
@@ -1332,13 +1414,13 @@ mod tests {
                     let namespace_args: [u8; 20] = self.type_args.as_deref()?.try_into().ok()?;
                     let name = DotCellParser::parse_name_data(&self.data).ok()?;
                     is_name_cell.then(|| {
-                        CellProtocolFacts::DotCell(
+                        CellProtocolFacts::DotCell(Box::new(
                             crate::parser::protocol_cell::DotCellProtocolFacts {
                                 name,
                                 namespace_args,
                                 records: Vec::new(),
                             },
-                        )
+                        ))
                     })
                 })
                 .as_ref()
@@ -1431,14 +1513,17 @@ mod tests {
     }
 
     /// Lane "protocol drift", T, step 6: the real edit of `up1127consent`
-    /// into layout 4 (T10). With the transaction's unreadable output under
-    /// the name's type script in the set (`TxView::unread_item_type_scripts`),
-    /// the consumed name passed out of the read: one `unread` action, no
-    /// party gains or loses it, and its collection action is an update.
-    /// Without the set (the base, and the tx-pool mirror) the same view
-    /// reads as a recycle.
+    /// (T10). With the transaction's unreadable output under the name's type
+    /// script in the set (`TxView::unread_item_type_scripts`), the consumed
+    /// name passed out of the read: one `unread` action, no party gains or
+    /// loses it, and its collection action is an update. Without the set (the
+    /// base, and the tx-pool mirror) the same view reads as a recycle.
+    /// Re-pointed (lane "protocol drift", V; it was
+    /// `the_real_edit_into_layout_4_is_unread_not_a_recycle`): the read knows
+    /// layout 4 now, so output 0's first byte is changed from 0x04 to 0x05, a
+    /// first byte it does not know; every other byte is T10's.
     #[test]
-    fn the_real_edit_into_layout_4_is_unread_not_a_recycle() {
+    fn an_edit_into_a_first_byte_the_read_does_not_know_is_unread_not_a_recycle() {
         let network = crate::parser::registry::Network::Testnet;
         let tx = &crate::parser::test_helpers::real_dotcell::T10_EDIT_INTO_LAYOUT_4;
         // The bridge decodes a fixture's name cells; output 0 is the one the
@@ -1452,6 +1537,11 @@ mod tests {
             },
         );
         unreadable.data = parse_hex_to_bytes(tx.outputs[0].data);
+        assert_eq!(
+            unreadable.data[0], 0x04,
+            "T10's output 0 is the name in layout 4"
+        );
+        unreadable.data[0] = 0x05;
         let owned = OwnedTx {
             tx_hash: parse_hex_to_bytes(tx.tx_hash),
             block_hash: parse_hex_to_bytes(tx.block_hash),
@@ -1463,7 +1553,10 @@ mod tests {
             outputs: vec![unreadable, OwnedCell::from_fixture(network, &tx.outputs[1])],
         };
         let mut view = owned.view();
-        assert!(view.outputs[0].item.is_none(), "layout 4 is not read");
+        assert!(
+            view.outputs[0].item.is_none(),
+            "a first byte the read does not know is not read"
+        );
         let unread = view.outputs[0].type_script_hash.expect("a typed output");
         view.unread_item_type_scripts = vec![unread];
         let transitions = classify_dotcell_transitions(network, &view).unwrap();
@@ -1644,8 +1737,8 @@ mod tests {
         assert_eq!(
             kind_of(&ts, "abuse"),
             &DotCellTransitionKind::Transfer {
-                from20: from,
-                to20: to
+                from: ParticipantId::LockPrefix(from),
+                to: ParticipantId::LockPrefix(to)
             }
         );
         let abuse_id = hex20("0xa8d5f7507b9f3d30090253a741c1c80cb0cb121c");
@@ -1785,8 +1878,8 @@ mod tests {
         assert_eq!(
             kind_of(&ts, "satoshi"),
             &DotCellTransitionKind::List {
-                from_owner20: seller20,
-                sale_hash20: sale20,
+                from_owner: ParticipantId::LockPrefix(seller20),
+                sale: ParticipantId::LockPrefix(sale20),
                 seller32: parse_hex_to_bytes(
                     "0xac55d7dab2e9a4b85775a811bb4063e94cc98182835681d1b7706a491abf6bcf"
                 )
@@ -1826,14 +1919,14 @@ mod tests {
         assert_eq!(
             kind_of(&ts, "cartaoprova3695"),
             &DotCellTransitionKind::Buy {
-                sale_hash20: sale20,
+                sale: ParticipantId::LockPrefix(sale20),
                 seller32: parse_hex_to_bytes(
                     "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1"
                 )
                 .try_into()
                 .unwrap(),
                 price: 10_000_000_000,
-                buyer20,
+                buyer: ParticipantId::LockPrefix(buyer20),
             }
         );
         assert_eq!(actions_for(&fixture::T7_BUY_CARTAOPROVA)[0].action, "buy");
@@ -1873,14 +1966,14 @@ mod tests {
         assert_eq!(
             kind_of(&ts, "cartaoprova3695"),
             &DotCellTransitionKind::CancelSale {
-                sale_hash20: sale20,
+                sale: ParticipantId::LockPrefix(sale20),
                 seller32: parse_hex_to_bytes(
                     "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42"
                 )
                 .try_into()
                 .unwrap(),
                 price: 10_000_000_000,
-                to_owner20: seller20,
+                to_owner: ParticipantId::LockPrefix(seller20),
             }
         );
         assert_eq!(
@@ -1915,8 +2008,8 @@ mod tests {
         assert_eq!(
             kind_of(&ts, "v3-first-name"),
             &DotCellTransitionKind::EditManager {
-                from20: from,
-                to20: to
+                from: ParticipantId::LockPrefix(from),
+                to: ParticipantId::LockPrefix(to)
             }
         );
         assert_eq!(
@@ -2111,7 +2204,7 @@ mod tests {
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Recycle {
-                owner20: owner,
+                owner: ParticipantId::LockPrefix(owner),
                 relinked: None
             }
         );
@@ -2489,8 +2582,8 @@ mod tests {
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Transfer {
-                from20: old_owner,
-                to20: new_owner
+                from: ParticipantId::LockPrefix(old_owner),
+                to: ParticipantId::LockPrefix(new_owner)
             },
             "ownership is the primary fact when several change at once"
         );
@@ -2638,8 +2731,8 @@ mod tests {
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Transfer {
-                from20: owner,
-                to20: junk_sale20
+                from: ParticipantId::LockPrefix(owner),
+                to: ParticipantId::LockPrefix(junk_sale20)
             }
         );
     }
@@ -2702,14 +2795,14 @@ mod tests {
             ts.iter().map(|t| t.kind.clone()).collect::<Vec<_>>(),
             vec![
                 DotCellTransitionKind::Buy {
-                    sale_hash20: sale_a,
+                    sale: ParticipantId::LockPrefix(sale_a),
                     seller32: seller_a,
                     price: 10_000,
-                    buyer20,
+                    buyer: ParticipantId::LockPrefix(buyer20),
                 },
                 DotCellTransitionKind::List {
-                    from_owner20: buyer20,
-                    sale_hash20: sale_b,
+                    from_owner: ParticipantId::LockPrefix(buyer20),
+                    sale: ParticipantId::LockPrefix(sale_b),
                     seller32: seller_b,
                     price: 25_000,
                 },
@@ -2817,14 +2910,14 @@ mod tests {
             kinds,
             vec![
                 DotCellTransitionKind::CancelSale {
-                    sale_hash20: sale_a,
+                    sale: ParticipantId::LockPrefix(sale_a),
                     seller32: seller,
                     price: 10_000,
-                    to_owner20: seller20,
+                    to_owner: ParticipantId::LockPrefix(seller20),
                 },
                 DotCellTransitionKind::List {
-                    from_owner20: seller20,
-                    sale_hash20: sale_b,
+                    from_owner: ParticipantId::LockPrefix(seller20),
+                    sale: ParticipantId::LockPrefix(sale_b),
                     seller32: seller,
                     price: 20_000,
                 },
@@ -2859,8 +2952,8 @@ mod tests {
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Takeover {
-                from20: lapsed,
-                to20: taker
+                from: ParticipantId::LockPrefix(lapsed),
+                to: ParticipantId::LockPrefix(taker)
             }
         );
         let actions = protocol_actions_for(&ts);
@@ -2889,8 +2982,8 @@ mod tests {
         assert_eq!(
             ts[0].kind,
             DotCellTransitionKind::Transfer {
-                from20: lapsed,
-                to20: taker
+                from: ParticipantId::LockPrefix(lapsed),
+                to: ParticipantId::LockPrefix(taker)
             }
         );
     }
@@ -3268,5 +3361,445 @@ mod tests {
                 .unwrap(),
         );
         assert!(!detector.might_apply_batch(&locks, &empty));
+    }
+
+    // ── Data layouts 3 and 4 (lane "protocol drift", V) ────────────────────
+    //
+    // Real testnet transactions (`dotcell_fixtures` T10 … T33, every byte the
+    // node's): the classifier reads a name's owner and manager at the width
+    // its layout stores them, decides the kind by the fields, and records the
+    // first byte's changes in the list without letting them decide.
+
+    fn whole(hex: &str) -> [u8; 32] {
+        parse_hex_to_bytes(hex).try_into().expect("32 bytes")
+    }
+
+    const LOCK_58E6: &str = "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42";
+    const LOCK_9D60: &str = "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1";
+
+    fn prefix_of(hex: &str) -> ParticipantId {
+        ParticipantId::LockPrefix(whole(hex)[..20].try_into().unwrap())
+    }
+
+    fn the_transition<'a>(ts: &'a [DotCellTransition], label: &str) -> &'a DotCellTransition {
+        ts.iter()
+            .find(|t| t.label == label)
+            .unwrap_or_else(|| panic!("no transition of {label}: {ts:?}"))
+    }
+
+    /// The incident (T10, testnet block 23,206,788): `up1127consent`
+    /// rewritten from layout 3 into layout 4 by its owner. Its owner's first
+    /// 20 bytes are layout 3's owner, so the owner did not change: an
+    /// `edit_records` whose changes are the records and the layout, nobody
+    /// gains or loses the name (it was a transfer to oneself had the widths
+    /// been compared as bytes).
+    #[test]
+    fn the_incident_is_an_edit_of_records_with_a_layout_change() {
+        let f = &fixture::T10_EDIT_INTO_LAYOUT_4;
+        let ts = transitions(f);
+        assert_eq!(ts.len(), 1, "{ts:?}");
+        assert_eq!(ts[0].kind, DotCellTransitionKind::EditRecords);
+        assert_eq!(ts[0].changes, vec!["records", DOTCELL_CHANGE_LAYOUT]);
+        assert_eq!(ts[0].manager_changed_to, None);
+        assert!(named_participants_for(&ts).is_empty());
+        let actions = actions_for(f);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action, "edit_records");
+        assert_eq!(
+            actions[0].metadata.to_value().unwrap()["changes"],
+            serde_json::json!(["records", "layout"])
+        );
+        assert!(
+            built_participants(f)
+                .iter()
+                .all(|p| p.item_deltas.is_empty()),
+            "nobody gains or loses the name"
+        );
+    }
+
+    /// T11 (block 23,206,802), the incident's next transaction: layout 4 on
+    /// both sides, another `edit_records`, no first-byte change.
+    #[test]
+    fn the_incidents_next_transaction_is_another_edit_of_records() {
+        let ts = transitions(&fixture::T11_EDIT_AFTER_LAYOUT_4);
+        assert_eq!(ts.len(), 1, "{ts:?}");
+        assert_eq!(ts[0].kind, DotCellTransitionKind::EditRecords);
+        assert_eq!(ts[0].changes, vec!["records"]);
+    }
+
+    /// A relinked ring predecessor whose first byte goes from 0x84 to 0x04
+    /// (T15, `0x72333c5f…c7a8`: `zzproxychk1342` relinked by the registration
+    /// of `ref3okmxw`) is still that registration's ring link: its only field
+    /// change is `next`; the high bit's change is recorded beside it and
+    /// decides nothing. The registration names it, so no ring relink is
+    /// unattributed.
+    #[test]
+    fn a_relinked_predecessor_losing_the_high_bit_is_still_the_registrations_ring_link() {
+        let f = &fixture::T15_REGISTER_RELINK_84_TO_04;
+        let ts = transitions(f);
+        let predecessor = the_transition(&ts, "zzproxychk1342");
+        assert_eq!(predecessor.kind, DotCellTransitionKind::RingLink);
+        assert_eq!(predecessor.changes, vec!["next", DOTCELL_CHANGE_HIGH_BIT]);
+        let registered = the_transition(&ts, "ref3okmxw");
+        match &registered.kind {
+            DotCellTransitionKind::Register {
+                owner,
+                manager,
+                parent_id,
+                relinked,
+                ..
+            } => {
+                assert_eq!(*owner, ParticipantId::Lock(whole(LOCK_58E6)));
+                assert_eq!(*manager, ParticipantId::Lock(whole(LOCK_58E6)));
+                assert_eq!(*parent_id, None);
+                assert_eq!(*relinked, Some(predecessor.id));
+            }
+            other => panic!("{other:?}"),
+        }
+        let actions = actions_for(f);
+        assert_eq!(
+            actions
+                .iter()
+                .map(|a| a.action.as_str())
+                .collect::<Vec<_>>(),
+            vec!["register"]
+        );
+        assert_eq!(
+            actions[0].metadata.to_value().unwrap()["to"],
+            serde_json::json!(LOCK_58E6),
+            "a layout 4 owner is named by its whole lock hash"
+        );
+    }
+
+    /// Renewals keep their kind whatever the first byte does (T18: 0x84 →
+    /// 0x04; T19: 0x83 → 0x03; T17: 0x04 → 0x04; T16: 0x03 → 0x03).
+    #[test]
+    fn a_renew_is_a_renew_whatever_its_first_byte_does() {
+        for (f, changes) in [
+            (&fixture::T16_RENEW_03_TO_03, vec!["expiry"]),
+            (&fixture::T17_RENEW_04_TO_04, vec!["expiry"]),
+            (
+                &fixture::T18_RENEW_84_TO_04,
+                vec!["expiry", DOTCELL_CHANGE_HIGH_BIT],
+            ),
+            (
+                &fixture::T19_RENEW_83_TO_03,
+                vec!["expiry", DOTCELL_CHANGE_HIGH_BIT],
+            ),
+        ] {
+            let ts = transitions(f);
+            assert_eq!(ts.len(), 1, "{}: {ts:?}", f.label);
+            assert!(
+                matches!(ts[0].kind, DotCellTransitionKind::Renew { .. }),
+                "{}: {:?}",
+                f.label,
+                ts[0].kind
+            );
+            assert_eq!(ts[0].changes, changes, "{}", f.label);
+            assert!(named_participants_for(&ts).is_empty(), "{}", f.label);
+        }
+    }
+
+    /// Edits keep their kind whatever the first byte does: by the owner (T20:
+    /// 0x03 → 0x84, the owner's prefix becoming its whole lock hash; T21:
+    /// 0x04 → 0x84) and by the manager alone (T22: 0x03 → 0x83; T23: 0x04 →
+    /// 0x04).
+    #[test]
+    fn an_edit_of_records_is_an_edit_whatever_its_first_byte_does() {
+        for (f, changes) in [
+            (
+                &fixture::T20_EDIT_RECORDS_03_TO_84,
+                vec!["records", DOTCELL_CHANGE_LAYOUT, DOTCELL_CHANGE_HIGH_BIT],
+            ),
+            (
+                &fixture::T21_EDIT_RECORDS_04_TO_84,
+                vec!["records", DOTCELL_CHANGE_HIGH_BIT],
+            ),
+            (
+                &fixture::T22_EDIT_RECORDS_BY_MANAGER_03_TO_83,
+                vec!["records", DOTCELL_CHANGE_HIGH_BIT],
+            ),
+            (&fixture::T23_EDIT_RECORDS_BY_MANAGER_04, vec!["records"]),
+        ] {
+            let ts = transitions(f);
+            assert_eq!(ts.len(), 1, "{}: {ts:?}", f.label);
+            assert_eq!(
+                ts[0].kind,
+                DotCellTransitionKind::EditRecords,
+                "{}",
+                f.label
+            );
+            assert_eq!(ts[0].changes, changes, "{}", f.label);
+            assert!(named_participants_for(&ts).is_empty(), "{}", f.label);
+        }
+    }
+
+    /// A manager change under layout 4 (T24: 0x04 → 0x04; T25: 0x04 →
+    /// 0x84) names the new manager by its whole lock hash.
+    #[test]
+    fn a_layout_4_manager_change_names_the_manager_by_its_whole_lock_hash() {
+        let f = &fixture::T25_EDIT_MANAGER_04_TO_84;
+        let ts = transitions(f);
+        assert_eq!(ts.len(), 1, "{ts:?}");
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::EditManager {
+                from: ParticipantId::Lock(whole(LOCK_58E6)),
+                to: ParticipantId::Lock(whole(LOCK_9D60)),
+            }
+        );
+        assert_eq!(ts[0].changes, vec!["manager", DOTCELL_CHANGE_HIGH_BIT]);
+        let named = named_participants_for(&ts);
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert_eq!(named[0].id, ParticipantId::Lock(whole(LOCK_9D60)));
+        assert_eq!(named[0].roles, MANAGER_TO);
+        assert!(named[0].item_deltas.is_empty());
+        let ts = transitions(&fixture::T24_EDIT_MANAGER_04_TO_04);
+        assert!(matches!(
+            ts[0].kind,
+            DotCellTransitionKind::EditManager { .. }
+        ));
+        assert_eq!(ts[0].changes, vec!["manager"]);
+    }
+
+    /// Transfers: a layout 3 name sent to a layout 4 owner is a transfer from
+    /// the prefix to the whole lock hash (T27 and T28 list it: the new owner
+    /// is a Sale Lock instance); a layout 4 transfer moves the name between
+    /// whole lock hashes (T29: a plain transfer to a lock that holds no cell
+    /// before it; T30 lists it again).
+    #[test]
+    fn transfers_name_each_owner_at_the_width_its_side_stores() {
+        let ts = transitions(&fixture::T29_TRANSFER_04_TO_04);
+        let recipient = whole("0xae8808dce50b40efd0386440adbd8707dc32504d3db1e1726ebb6e3e743b6c38");
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::Transfer {
+                from: ParticipantId::Lock(whole(LOCK_58E6)),
+                to: ParticipantId::Lock(recipient),
+            }
+        );
+        assert_eq!(ts[0].changes, vec!["owner", "manager"]);
+        let named = named_participants_for(&ts);
+        assert!(named.contains(&NamedParticipant {
+            id: ParticipantId::Lock(whole(LOCK_58E6)),
+            item_deltas: vec![identity_minus(&ts[0].id)],
+            roles: OWNER_FROM,
+        }));
+        assert!(named.contains(&NamedParticipant {
+            id: ParticipantId::Lock(recipient),
+            item_deltas: vec![identity_plus(&ts[0].id)],
+            roles: OWNER_TO,
+        }));
+    }
+
+    /// The Sale Lock under layout 4 (`V4-FACTS.md` section 5): a listed name's
+    /// owner is the Sale Lock cell's whole script hash, its args still the
+    /// seller's whole lock hash and the price. A listing out of layout 3 (T27,
+    /// `0x55b3cd52…6537`) lists from the prefix; a cancel (T32,
+    /// `0x83a3802e…7cd3`) returns the name to the seller's whole lock hash; a
+    /// buy (T33, `0x7ffe4ff2…3010`) gives it to the buyer's. All three real.
+    #[test]
+    fn the_sale_lock_lists_cancels_and_sells_layout_4_names_by_whole_hashes() {
+        let sale_cb73 = whole("0xcb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60d");
+        let ts = transitions(&fixture::T27_TRANSFER_03_TO_04);
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::List {
+                from_owner: prefix_of(LOCK_9D60),
+                sale: ParticipantId::Lock(sale_cb73),
+                seller32: whole(LOCK_9D60),
+                price: 10_000_000_000,
+            }
+        );
+        assert_eq!(
+            ts[0].changes,
+            vec!["owner", "manager", DOTCELL_CHANGE_LAYOUT]
+        );
+        let actions = actions_for(&fixture::T27_TRANSFER_03_TO_04);
+        assert_eq!(actions[0].action, "list");
+
+        let sale_4e81 = whole("0x4e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd");
+        let ts = transitions(&fixture::T31_LIST_04);
+        assert!(matches!(
+            ts[0].kind,
+            DotCellTransitionKind::List { sale, .. } if sale == ParticipantId::Lock(sale_4e81)
+        ));
+        let ts = transitions(&fixture::T32_CANCEL_SALE_04);
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::CancelSale {
+                sale: ParticipantId::Lock(sale_4e81),
+                seller32: whole(LOCK_58E6),
+                price: 70_000_000_000,
+                to_owner: ParticipantId::Lock(whole(LOCK_58E6)),
+            }
+        );
+        let ts = transitions(&fixture::T33_BUY_04);
+        assert_eq!(
+            ts[0].kind,
+            DotCellTransitionKind::Buy {
+                sale: ParticipantId::Lock(sale_cb73),
+                seller32: whole(LOCK_9D60),
+                price: 10_000_000_000,
+                buyer: ParticipantId::Lock(whole(LOCK_58E6)),
+            }
+        );
+        assert_eq!(actions_for(&fixture::T33_BUY_04)[0].action, "buy");
+    }
+
+    /// A layout 4 name's cell under its own `name_data`: first byte, records
+    /// hash, next, expiry, whole owner and manager, label.
+    fn name_data_v4(
+        first_byte: u8,
+        label: &str,
+        owner: [u8; 32],
+        manager: [u8; 32],
+        expiry: u64,
+        next: [u8; 20],
+        records_hash: [u8; 32],
+    ) -> Vec<u8> {
+        let mut data = vec![first_byte];
+        data.extend_from_slice(&records_hash);
+        data.extend_from_slice(&next);
+        data.extend_from_slice(&expiry.to_le_bytes()[..5]);
+        data.extend_from_slice(&owner);
+        data.extend_from_slice(&manager);
+        data.extend_from_slice(label.as_bytes());
+        data
+    }
+
+    /// A rewrite whose only change is the first byte (not observed) is not a
+    /// touch and no contract action: its own `first_byte_change`, an Update,
+    /// nobody gains or loses the name. Both halves of the byte: the high bit
+    /// alone (0x04 → 0x84), and the layout alone (0x03 → 0x04 with the owner
+    /// and manager the same parties: layout 3's prefixes begin layout 4's
+    /// whole hashes).
+    #[test]
+    fn a_rewrite_of_the_first_byte_alone_is_its_own_kind() {
+        let network = crate::parser::registry::Network::Mainnet;
+        let owner = whole(LOCK_58E6);
+        let manager = whole(LOCK_9D60);
+        let owner20: [u8; 20] = owner[..20].try_into().unwrap();
+        let manager20: [u8; 20] = manager[..20].try_into().unwrap();
+        let next = [0x33u8; 20];
+        let records = [0x44u8; 32];
+        let v4 = |first_byte| {
+            name_data_v4(
+                first_byte,
+                "alone",
+                owner,
+                manager,
+                4_000_000_000,
+                next,
+                records,
+            )
+        };
+        let v3 = name_data("alone", owner20, manager20, 4_000_000_000, next, records);
+        for (before, after, changes) in [
+            (v4(0x04), v4(0x84), vec![DOTCELL_CHANGE_HIGH_BIT]),
+            (v3.clone(), v4(0x04), vec![DOTCELL_CHANGE_LAYOUT]),
+            (
+                v3,
+                v4(0x84),
+                vec![DOTCELL_CHANGE_LAYOUT, DOTCELL_CHANGE_HIGH_BIT],
+            ),
+        ] {
+            let owned = synthetic_tx(
+                vec![synthetic_cell(before, true)],
+                vec![synthetic_cell(after, false)],
+            );
+            let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
+            assert_eq!(ts.len(), 1, "{ts:?}");
+            assert_eq!(ts[0].kind, DotCellTransitionKind::FirstByteChange);
+            assert_eq!(ts[0].changes, changes);
+            assert!(named_participants_for(&ts).is_empty());
+            let actions = protocol_actions_for(&ts);
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0].action, DOTCELL_FIRST_BYTE_CHANGE_ACTION);
+            assert_eq!(
+                dotcell_asset_action(&actions[0].action).unwrap(),
+                AssetAction::Update
+            );
+        }
+        // Byte-identical is still a touch.
+        let owned = synthetic_tx(
+            vec![synthetic_cell(v4(0x84), true)],
+            vec![synthetic_cell(v4(0x84), false)],
+        );
+        let ts = classify_dotcell_transitions(network, &owned.view()).unwrap();
+        assert_eq!(ts[0].kind, DotCellTransitionKind::Touch);
+        assert!(ts[0].changes.is_empty());
+    }
+
+    /// A holder named by a layout 3 name's prefix and by a layout 4 name's
+    /// whole lock hash in one transaction is ONE party, named by the whole
+    /// hash (the builder merges them), so the API's "two parties share the
+    /// short id" cannot fire on it: here 0x58e6… gives `gone3` (layout 3) to
+    /// 0x11… and receives `came4` (layout 4) from 0x22…, holding no cell.
+    #[test]
+    fn a_prefix_party_and_its_whole_hash_party_are_one_party() {
+        let network = crate::parser::registry::Network::Mainnet;
+        let holder = whole(LOCK_58E6);
+        let holder20: [u8; 20] = holder[..20].try_into().unwrap();
+        let next = [0u8; 20];
+        let records = [0x55u8; 32];
+        let gone_before = name_data("gone3", holder20, holder20, 4_000_000_000, next, records);
+        let gone_after = name_data(
+            "gone3",
+            [0x11; 20],
+            [0x11; 20],
+            4_000_000_000,
+            next,
+            records,
+        );
+        let came_before = name_data_v4(
+            0x04,
+            "came4",
+            [0x22; 32],
+            [0x22; 32],
+            4_000_000_000,
+            next,
+            records,
+        );
+        let came_after = name_data_v4(0x04, "came4", holder, holder, 4_000_000_000, next, records);
+        let owned = synthetic_tx(
+            vec![
+                synthetic_cell(gone_before, true),
+                synthetic_cell(came_before, true),
+            ],
+            vec![
+                synthetic_cell(gone_after, false),
+                synthetic_cell(came_after, false),
+            ],
+        );
+        let built = build_tx_actions_for_block_with_io(
+            network,
+            &[owned.view()],
+            &[Box::new(DotCellDetector::new(network)) as Box<dyn ProtocolDetector>],
+        )
+        .expect("build")
+        .remove(0)
+        .actions
+        .participants;
+        assert!(
+            !built
+                .iter()
+                .any(|p| p.id == ParticipantId::LockPrefix(holder20)),
+            "no prefix party beside its whole hash: {built:?}"
+        );
+        let party = built
+            .iter()
+            .find(|p| p.id == ParticipantId::Lock(holder))
+            .expect("the holder, by its whole lock hash");
+        let gone = DotCellParser::derive_id("gone3");
+        let came = DotCellParser::derive_id("came4");
+        assert_eq!(party.item_deltas.len(), 2, "{party:?}");
+        assert!(party.item_deltas.contains(&identity_minus(&gone)));
+        assert!(party.item_deltas.contains(&identity_plus(&came)));
+        assert_eq!(party.roles, OWNER_FROM | OWNER_TO | MANAGER_TO);
+        let mut short_ids: Vec<[u8; 20]> = built.iter().map(|p| p.id.prefix20()).collect();
+        short_ids.sort();
+        short_ids.dedup();
+        assert_eq!(short_ids.len(), built.len(), "one party a short id");
     }
 }

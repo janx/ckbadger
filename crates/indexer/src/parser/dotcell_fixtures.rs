@@ -13,7 +13,9 @@
 //! Fixture ids match the design plan's table: M1..M5 mainnet, T1..T9 testnet.
 //! T10 (2026-12-05, lane "protocol drift") is the first name cell of data
 //! layout 4, and T11 the transaction that consumes it, from a public testnet
-//! RPC (their headers say where).
+//! RPC (their headers say where). T12 … T33 are one real transaction for each
+//! shape the review's `facts/V4-FACTS.md` lists (sections 3 and 5): every first
+//! byte (0x03, 0x04, 0x83, 0x84) on each side of every action the chain showed.
 
 use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
 
@@ -1373,6 +1375,1945 @@ pub const T11_EDIT_AFTER_LAYOUT_4: TxFixture = TxFixture {
         ("0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671", 1),
     ],
 };
+
+// ── T12 … T33: one real transaction for each row of the review's
+// `facts/V4-FACTS.md` section 3 that names an example, and the layout-4 Sale
+// Lock listing, cancel and buy of its section 5 (lane "protocol drift", V).
+// Generated offline from the saved JSON-RPC answers (`facts/data/rpc/`, the
+// transaction and every input's previous transaction) by the review's
+// `lane-v/gen_fixtures.py`: every byte is the node's. Each name the
+// transaction spends carries, beside it, the witness at that cell's index in
+// its creating transaction (its records payload), so a test can create it as
+// the chain did.
+
+/// `T12_register_new_03` — testnet tx `0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264` at block 23,201,343 (tx index 16), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-07.json`, each
+/// input's previous transaction beside it).
+pub const T12_REGISTER_NEW_03: TxFixture = TxFixture {
+    label: "T12_register_new_03",
+    network: "testnet",
+    tx_hash: "0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264",
+    block_number: 23201343,
+    block_hash: "0x7522b24cfd7bd0f11296fda91e1619ed161ce826420c786f716d88d1a086998f",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x035d1bc6e89e816353e841ec87dc88836accf1eccea1eb4f456feaba26f0a3391fac6a428172e92e0def5062bd3bdb130370d700401974866c00ddf31f6ebabf83b3e83a2f5c02067bdb74e03445ddf31f6ebabf83b3e83a2f5c02067bdb74e0344563617274616f70726f766133363935",
+        },
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe57650ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b141757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x746a528800",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x201e6996fb",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x9900000010000000100000001c0000000800000072656769737465727900000001000b616464726573732e333039006400636b7431717a386838347763776b6d736366797639716739396a306b30636b683574646d6165723672746e3375363835666c6b353064706b757167706c63386a6a667567377538756e7375706a6d393834637037396879766733676837796537663837752c010000",
+        "0x1401000010000000550000007900000041000000a4fc60163c39ed1dfb66840ee346ec0da6929d8871abd37c7287ba05dbc435345b2fb20c478465088c1c4c050f2cd1a00c3d0b8ba1a5257c5443c3d43fa8812a012000000095bfc81396cfadbd54d39ae7e4c35e364c9f1bda8e0319fd3afc698813626d119700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x035d1bc6e89e816353e841ec87dc88836accf1eccea1eb4f456feaba26f0a3391fae096547eb6cd8907e7bb4902727882f0ba1e5e51974866c00ddf31f6ebabf83b3e83a2f5c02067bdb74e03445ddf31f6ebabf83b3e83a2f5c02067bdb74e0344563617274616f70726f766133363935",
+        },
+        CellFixture {
+            capacity: "0x2540be400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x7ccb4d782b4a7155b0496f6f1b12e0ff8b9e90427b7c0fe8ad1e044ad0000d88",
+        },
+        CellFixture {
+            capacity: "0x97cb333775",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xf44b6ef3b81250b6c0fa9751d7e31eb6e17e34a0b9029ec275ff3ce00326d3a3", 0),
+        ("0xfcb9b8165ae1d62a37603915100ba61e4b50a59ba9fc19f3e7e67dd1e6d3cd19", 0),
+        ("0xfcb9b8165ae1d62a37603915100ba61e4b50a59ba9fc19f3e7e67dd1e6d3cd19", 1),
+    ],
+};
+
+/// Per input of [`T12_REGISTER_NEW_03`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T12_REGISTER_NEW_03_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x9d0000001000000010000000200000000c000000656469745f7265636f7264737900000001000b616464726573732e333039006400636b7431717a386838347763776b6d736366797639716739396a306b30636b683574646d6165723672746e3375363835666c6b353064706b757167706c63386a6a667567377538756e7375706a6d393834637037396879766733676837796537663837752c010000"),
+    None,
+    None,
+];
+
+/// `T13_register_new_04` — testnet tx `0xde6c6bd25931b091d42f202e6b8e7c7e27568b4f46f1fff7f5faed7232aa705e` at block 23,206,832 (tx index 1), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T13_REGISTER_NEW_04: TxFixture = TxFixture {
+    label: "T13_register_new_04",
+    network: "testnet",
+    tx_hash: "0xde6c6bd25931b091d42f202e6b8e7c7e27568b4f46f1fff7f5faed7232aa705e",
+    block_number: 23206832,
+    block_hash: "0x15dae6e85a4be9d3a4533510a076c39216942b85bb11ba620a981764f9d2b1e1",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e240d7c85fd4c02bf45c8e1fe9ea89373ce237daaa6885cc6c0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b1417370656e746368616e67653866356131643666",
+        },
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04bb9a4fa7b410276bd14f09af8afb9c3fb39246174dc7fb7608255351d31967ea4144e782dfaadeeb07625e11e4b6de717893aacb6459eb6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42763463746c3131323861",
+        },
+        CellFixture {
+            capacity: "0x746a528800",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x62fbfaf365b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2200000010000000100000001c000000080000007265676973746572020000000000",
+        "0xf300000010000000550000007900000041000000902e0cba4194affe2c692d0299f6d0449ddc8e478ba6116754c683ffba9bf4e43ab075c7ea6181858f6cd151a8759f37a7ed9aa7644014ff6c52ede6428074380020000000f411658a1f1253c4840385e32b5d71aaf11cddc79c5042ab1f42170ce76499bb7600000001000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c010000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e24144e782dfaadeeb07625e11e4b6de717893aacb6885cc6c0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b1417370656e746368616e67653866356131643666",
+        },
+        CellFixture {
+            capacity: "0x2540be400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x9d14562972ef91ee830198ffff5a19db0a607d8148858348838004b32895dde9",
+        },
+        CellFixture {
+            capacity: "0x6a81953475b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xa0fa7489a860819741a5d44968f5e36227c7de2ff816218ab38b768caee656de", 1),
+        ("0xc7c38108150816697fe24d405419a459b87e469bebc7b9e67993e5edef1292c8", 0),
+        ("0xc7c38108150816697fe24d405419a459b87e469bebc7b9e67993e5edef1292c8", 1),
+    ],
+};
+
+/// Per input of [`T13_REGISTER_NEW_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T13_REGISTER_NEW_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x7f0000001000000055000000790000004100000070ec56d1260311511db7641bec6af6e7969aaad125564d9ffd8df12fa0891d201fdc26050bee8e6602c29be74f3445607cb5e028a824432d1d8bb4e931e2c47e00200000001738eb2e4ba61eb686de7f8e8efb44c84c408e89839cde3308fc03c41e4f6b9f020000000000"),
+    None,
+    None,
+];
+
+/// `T14_register_relink_04_to_04` — testnet tx `0x3135171d3f951747b4ab550d888b02d5f53ed98b6b6d539b5ac952d101d7e1ff` at block 23,207,165 (tx index 1), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T14_REGISTER_RELINK_04_TO_04: TxFixture = TxFixture {
+    label: "T14_register_relink_04_to_04",
+    network: "testnet",
+    tx_hash: "0x3135171d3f951747b4ab550d888b02d5f53ed98b6b6d539b5ac952d101d7e1ff",
+    block_number: 23207165,
+    block_hash: "0xe8e0650344f3fcb9359b56d13bd4800af6e1f252c1340697c8930d746ecc1935",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e28b058792f185ab234d2b2f45794ed135af688a77e83170740058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42703233717136686e",
+        },
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e28d62f835940ad6e2a9440c5a9eeab77c2de39a182365eb6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4273686f702e703233717136686e",
+        },
+        CellFixture {
+            capacity: "0x174876e800",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x2c97970f9ef",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2200000010000000100000001c000000080000007265676973746572020000000000",
+        "0x7f00000010000000550000007900000041000000a8e16cc9b879a09a4507a84f1543cd6789de1a0d139db6dd0acccc03c204f18a6f111068188ad9f58b6e93171f8eca6d868c6bdb4d07be0db5287530f93329da002000000010f0c52c1579acc719f606e52e581c7d323535a8e4d13c3cf622c90c2f4722ee020000000000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e28d62f835940ad6e2a9440c5a9eeab77c2de39a18e83170740058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42703233717136686e",
+        },
+        CellFixture {
+            capacity: "0x2540be400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0xea112404000a27aefb0712d5ce5ff2021ecc42bd9216477aa3f05b067004b7cb",
+        },
+        CellFixture {
+            capacity: "0x2e49961e6ef",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x0d2de66a3553f0fae067b2f66c182a745076b3961243b027046add0b05375436", 1),
+        ("0x10c38e36173f5f31a993f8cf4b38e694965a32ebe6e0ea58c908ca51266023f5", 0),
+        ("0x10c38e36173f5f31a993f8cf4b38e694965a32ebe6e0ea58c908ca51266023f5", 1),
+    ],
+};
+
+/// Per input of [`T14_REGISTER_RELINK_04_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T14_REGISTER_RELINK_04_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x7f00000010000000550000007900000041000000f67e7b7321b967202f684d800bab7c2f87daad16eaeab967e4f3c4c24565d66837a3c08b3ee7ef94634aadf5f4b0c98f498e67c6381700346aba704d0bddd1650120000000ceeff6bc34c22fd28bf448cd43ce1e03698fbd7de3b8a55510b9c79fa1487858020000000000"),
+    None,
+    None,
+];
+
+/// `T15_register_relink_84_to_04` — testnet tx `0x72333c5f72e3e8c7972df12b474fbb3c4e20516b4781b8e496ac903774e2c7a8` at block 23,236,554 (tx index 1), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-05.json`, each
+/// input's previous transaction beside it).
+pub const T15_REGISTER_RELINK_84_TO_04: TxFixture = TxFixture {
+    label: "T15_register_relink_84_to_04",
+    network: "testnet",
+    tx_hash: "0x72333c5f72e3e8c7972df12b474fbb3c4e20516b4781b8e496ac903774e2c7a8",
+    block_number: 23236554,
+    block_hash: "0x6f07cf7dd632d149895824bcd556a00735737265044bd8f945e39368d4254e63",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe57650975ec02a8cb70655a5b6c6d05fd4b75261e3549ce4b0ee6c009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a17a7a70726f787963686b31333432",
+        },
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e29bd00ccd82e95ef25f5615b725c03168618737549d06ef6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42726566336f6b6d7877",
+        },
+        CellFixture {
+            capacity: "0x685acd4200",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0xb984fb200",
+            lock_code_hash: "0x5123908965c711b0ffd8aec642f1ede329649bda1ebdca6bd24124d3796f768a",
+            lock_hash_type: "data1",
+            lock_args: "0xad6e2e8b78c0f002039f268adf80585620eb76069c73926712fbf50e220bba70",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x21e66fb00",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x4c5543454c52454627b462f0afafbc09fedc4dd1cad04b483ce0765b",
+        },
+        CellFixture {
+            capacity: "0x631f09bf2",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0xb700000010000000100000001c0000000800000072656769737465729700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000",
+        "0x7f0000001000000055000000790000004100000025786bd8377507253ac3094845038c6572b169c9e5b83f0573b033fc27fb90cd2446822c9713cf05e968f6560f30575df826c9a2d46a8ea202b74570c52f1e78012000000019d9cea31b502905b414fe665386c7e0dc572614082509f32fefd459a440b93c020000000000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe576509bd00ccd82e95ef25f5615b725c0316861873754e4b0ee6c009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a17a7a70726f787963686b31333432",
+        },
+        CellFixture {
+            capacity: "0x2540be400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x1de141319a8d9d77750883bfaa20d1139d921e7286a9bb4e3dddb0dc5152dfc6",
+        },
+        CellFixture {
+            capacity: "0x2540bd768",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x6fc239d32",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x6fe6547790",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x6fc23a348",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xb695d0df18dee09fbc5af9de2c41bccf6a8c9916e3bf4a81a25bfe977911b69a", 0),
+        ("0xb84f24757bc54efe894d92365c1c20ed481d5ff620df2c482e775c966ee2ad8b", 0),
+        ("0xb84f24757bc54efe894d92365c1c20ed481d5ff620df2c482e775c966ee2ad8b", 1),
+        ("0x6d1f256ab3a2718f948c320babaeabdcd5454908f63aab3bf22ce1727a7323da", 3),
+        ("0x67f349c775db85a4913a326159ae589ac552d33b31334420c96fb2df22d21a7d", 1),
+        ("0xe5cc5d23c2385b22cdec91b0cc59bb9ac973cfe4685c5a7aae12c0941d2d010a", 1),
+    ],
+};
+
+/// Per input of [`T15_REGISTER_RELINK_84_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T15_REGISTER_RELINK_84_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xb700000010000000100000001c000000080000007472616e736665729700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000"),
+    None,
+    None,
+    None,
+    None,
+    None,
+];
+
+/// `T16_renew_03_to_03` — testnet tx `0xa3880c54f26ccfa73ba7956ec87ab8284e5ace7922eebff3263800149cf3a947` at block 23,222,601 (tx index 11), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-04.json`, each
+/// input's previous transaction beside it).
+pub const T16_RENEW_03_TO_03: TxFixture = TxFixture {
+    label: "T16_renew_03_to_03",
+    network: "testnet",
+    tx_hash: "0xa3880c54f26ccfa73ba7956ec87ab8284e5ace7922eebff3263800149cf3a947",
+    block_number: 23222601,
+    block_hash: "0xf61410299ee2fb31019cfe45b6bc86bc8046ab260c75284d7b7b326b72089f26",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe5765017854da743bd951ee66d66e1cf6cdb06523b0a2f7248af6e0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b141706179646174613230323631313035",
+        },
+        CellFixture {
+            capacity: "0x73f31cf400",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x16bd26a425f",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0xb40000001000000010000000190000000500000072656e65779700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000",
+        "0x55000000100000005500000055000000410000000268eb22b4465bc0057c465b6079cbe72ad0d66e87fbedd7e8deb2b194964dfe75f8c0dab411a7d17b77f91089554031b2056700c8d96bece9074ce035570d3400",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03a15b28707237cee42120cce959579a2af24b1a4f5e1f575e373f9b23afe5765017854da743bd951ee66d66e1cf6cdb06523b0a2ff214ce6c0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b141706179646174613230323631313035",
+        },
+        CellFixture {
+            capacity: "0x1dfc5873ed7",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xc4f1670a0303cc7eb65f724bd5a5dd541cd148d34c7c70c170bf8d0188a65cae", 0),
+        ("0xf3b14326b3cd278f58c9759ffa6df2c2732889c5ff59819b7152aaecf144fad4", 1),
+    ],
+};
+
+/// Per input of [`T16_RENEW_03_TO_03`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T16_RENEW_03_TO_03_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xb700000010000000100000001c0000000800000072656769737465729700000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000"),
+    None,
+];
+
+/// `T17_renew_04_to_04` — testnet tx `0x075b91cca2fadfea72c04d557de20051d177aa7e6eefc76f1b7b024043c77551` at block 23,206,847 (tx index 4), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T17_RENEW_04_TO_04: TxFixture = TxFixture {
+    label: "T17_renew_04_to_04",
+    network: "testnet",
+    tx_hash: "0x075b91cca2fadfea72c04d557de20051d177aa7e6eefc76f1b7b024043c77551",
+    block_number: 23206847,
+    block_hash: "0x4a51b3816f5fa1c174e6d14b648e3c9d254ed9675461326fc98e9810e18f4a70",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04131bde6dcef6ae34ceb9f00b15575ed8604d788cd086e6b51d79a27f33284ac6ae096547eb6cd8907e7bb4902727882f0ba1e5e511efcb6e0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x746a528800",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x5b90150ba7b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x480000001000000010000000190000000500000072656e65772b00000001000f70726f66696c652e77656273697465001200746573746e65742e63656c6c756c612e69642c010000",
+        "0x5500000010000000550000005500000041000000ce4be1934f506b1e0a223ff4b2785e941602308a1d4b9cf6ef4425011a23d85a44b0dccb1c1051b44c4cbf1466c9bda719e671933bfb016a3f83277f0515a49f00",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04131bde6dcef6ae34ceb9f00b15575ed8604d788cd086e6b51d79a27f33284ac6ae096547eb6cd8907e7bb4902727882f0ba1e5e591bbea6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42757031313237636f6e73656e74",
+        },
+        CellFixture {
+            capacity: "0x62d6ba34a47",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x602b7b6c302959493f572dab04a5e1d61b699146579f3ca9eca9747201ff9298", 0),
+        ("0x576c54749aa27eb7a96331aac4abffa394d85a79b556a58b722791f8a9709f8a", 2),
+    ],
+};
+
+/// Per input of [`T17_RENEW_04_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T17_RENEW_04_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x4f0000001000000010000000200000000c000000656469745f7265636f7264732b00000001000f70726f66696c652e77656273697465001200746573746e65742e63656c6c756c612e69642c010000"),
+    None,
+];
+
+/// `T18_renew_84_to_04` — testnet tx `0x386015943a33077667db3c427848cab1ce2379409bcdb43c740dd9eb277f84cb` at block 23,213,704 (tx index 5), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-02.json`, each
+/// input's previous transaction beside it).
+pub const T18_RENEW_84_TO_04: TxFixture = TxFixture {
+    label: "T18_renew_84_to_04",
+    network: "testnet",
+    tx_hash: "0x386015943a33077667db3c427848cab1ce2379409bcdb43c740dd9eb277f84cb",
+    block_number: 23213704,
+    block_hash: "0x0588b1c3cf340ff3a8a4f8988507e00e14261f8b06acc8e5fc3b55b6b4bf3259",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x040e55ed166ba67286bae10d069b358fb1d2c1361c545ce91939abf8c4697034d812d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c90417074009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a16465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x73f31cf400",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x6240668738e",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x390000001000000010000000190000000500000072656e65771c00000001000f70726f66696c652e7765627369746500030074776f2c010000",
+        "0x55000000100000005500000055000000410000007eaf687ddcfb02338cd58b6ddb72a517de4ccfddeb0d7e74c8d5a8e4ee87b55e286287a4855d5e46733da5a13a369a6a79c55f2951bc9a1cf715b958e6a660c700",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x840e55ed166ba67286bae10d069b358fb1d2c1361c545ce91939abf8c4697034d812d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c100e8f72009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a16465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x697f9856f38",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x3d80d1df9e06e49a64995e889948b3f911a6c64a5d81ecd4bbfbfabfc7506c95", 0),
+        ("0x6a5f89d5c7643c5194e20a3ad85e037cf79cbb455a8c85ded2a9c982ea689407", 5),
+    ],
+};
+
+/// Per input of [`T18_RENEW_84_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T18_RENEW_84_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x400000001000000010000000200000000c000000656469745f7265636f7264731c00000001000f70726f66696c652e7765627369746500030074776f2c010000"),
+    None,
+];
+
+/// `T19_renew_83_to_03` — testnet tx `0x6128f9db6f3632fdb1cf6466afd7a7dae597c02056fd9d29a1d761f0bf6b9e4e` at block 23,217,236 (tx index 5), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-03.json`, each
+/// input's previous transaction beside it).
+pub const T19_RENEW_83_TO_03: TxFixture = TxFixture {
+    label: "T19_renew_83_to_03",
+    network: "testnet",
+    tx_hash: "0x6128f9db6f3632fdb1cf6466afd7a7dae597c02056fd9d29a1d761f0bf6b9e4e",
+    block_number: 23217236,
+    block_hash: "0x0a46ad2338d1bfd4620209f854c92f9b750787a15bd017bedcff73d214248a4b",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03cbb4dbd8e6af4030ec10d537209551860657e59a188df7e20a23b18e747cd9c0450cd7845400e8b017d95c4e5e4bf1f2afa58b02e764457000d5026c2c742a379b0c422271a4e1f59b211a6c3158e6c6f873af57732daae458be3c56c2c847b14176332d66697273742d6e616d65",
+        },
+        CellFixture {
+            capacity: "0x73f31cf400",
+            lock_code_hash: "0xd23761b364210735c19c60561d213fb3beae2fd6172743719eff6920e020baac",
+            lock_hash_type: "type",
+            lock_args: "0x000140911fa94eaef8c1d0eca81b23e1972ecb0548dc",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x4278c24c75a",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x0b0100001000000010000000190000000500000072656e6577ee00000004000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c0100001070726f66696c652e6c6f636174696f6e001f00506f72746f2c20636865636b656420323032362d30392d31315430323a3535000000000c70726f66696c652e6e616d65000c006f6c642d6d78313468627a6d00000000",
+        "0x550000001000000055000000550000004100000030b3998c96cc75de44bfa604802fb5e293c15dbc890e80c54f0ba17b29fd0f5404a55231cc30e8469966596724911153257c76fbbad9afb7c103ca05fbfb75f500",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x83cbb4dbd8e6af4030ec10d537209551860657e59a188df7e20a23b18e747cd9c0450cd7845400e8b017d95c4e5e4bf1f2afa58b026731646e00d5026c2c742a379b0c422271a4e1f59b211a6c3158e6c6f873af57732daae458be3c56c2c847b14176332d66697273742d6e616d65",
+        },
+        CellFixture {
+            capacity: "0x49b7f41c47c",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xc41d31eb7c57ee4d747d7f55b95442908d338e241dfc2021b8f400854f8b3f06", 0),
+        ("0xc41d31eb7c57ee4d747d7f55b95442908d338e241dfc2021b8f400854f8b3f06", 1),
+    ],
+};
+
+/// Per input of [`T19_RENEW_83_TO_03`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T19_RENEW_83_TO_03_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x120100001000000010000000200000000c000000656469745f7265636f726473ee00000004000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c0100001070726f66696c652e6c6f636174696f6e001f00506f72746f2c20636865636b656420323032362d30392d31315430323a3535000000000c70726f66696c652e6e616d65000c006f6c642d6d78313468627a6d00000000"),
+    None,
+];
+
+/// `T20_edit_records_03_to_84` — testnet tx `0x9e4ed050bc485de8a1797012c727524bdceffac9c8e56fbe3c635050c866afe5` at block 23,217,247 (tx index 4), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-03.json`, each
+/// input's previous transaction beside it).
+pub const T20_EDIT_RECORDS_03_TO_84: TxFixture = TxFixture {
+    label: "T20_edit_records_03_to_84",
+    network: "testnet",
+    tx_hash: "0x9e4ed050bc485de8a1797012c727524bdceffac9c8e56fbe3c635050c866afe5",
+    block_number: 23217247,
+    block_hash: "0x0cb7077412ec340865de15248552a56855317ac726d802f2b5104cf396a57f19",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84dd490f1d3c6a3cfede49fb9a4c97d6d44a9aa81c0150cf52aaa6eb24cd494379eb3945173ac92a68c3158acfda30d9f19e609015c109786e0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4261312e703233326c623431",
+        },
+        CellFixture {
+            capacity: "0x4278c24c0be",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x460000001000000010000000200000000c000000656469745f7265636f7264732200000001000c70726f66696c652e6e616d65000c006f6c642d6d7831346b33397400000000",
+        "0x5500000010000000550000005500000041000000e3ac3c881f53ac0a332838a28ef80ece925f115b6363d193d4f9b32d7cda52b525d732444dc661f93757097d6a75db6985b03846fbfdc23246cb2b3103e1871c00",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e2eb3945173ac92a68c3158acfda30d9f19e609015c109786e0058e6c6f873af57732daae458be3c56c2c847b14158e6c6f873af57732daae458be3c56c2c847b14161312e703233326c623431",
+        },
+        CellFixture {
+            capacity: "0x4278c24c75a",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xba44c116f65821b865944a9c28b8317be9aa59dce0ab5cabab155a4536b7a499", 0),
+        ("0x6128f9db6f3632fdb1cf6466afd7a7dae597c02056fd9d29a1d761f0bf6b9e4e", 2),
+    ],
+};
+
+/// Per input of [`T20_EDIT_RECORDS_03_TO_84`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T20_EDIT_RECORDS_03_TO_84_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x1f0000001000000010000000190000000500000072656e6577020000000000"),
+    None,
+];
+
+/// `T21_edit_records_04_to_84` — testnet tx `0x68cde236b37158f0bdde9f5e68d45843fd9ee97d3d943fbba7ba34c49638faf5` at block 23,213,689 (tx index 4), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-02.json`, each
+/// input's previous transaction beside it).
+pub const T21_EDIT_RECORDS_04_TO_84: TxFixture = TxFixture {
+    label: "T21_edit_records_04_to_84",
+    network: "testnet",
+    tx_hash: "0x68cde236b37158f0bdde9f5e68d45843fd9ee97d3d943fbba7ba34c49638faf5",
+    block_number: 23213689,
+    block_hash: "0xf5d994a245e50050f0f9d1d29311042c44c15eb78017f54e2083335189c6040c",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84a10ded721ca3b7caeb1fc47dd776c90bfdb4cf2e716e734680243963d41f68e812d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c100e8f72009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a16465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0xa9802d6c6",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x400000001000000010000000200000000c000000656469745f7265636f7264731c00000001000f70726f66696c652e776562736974650003006f6e652c010000",
+        "0x55000000100000005500000055000000410000004252ef74a48582b349ac6fdd03d03bacf6622f7eb3f35c8182c1fa23273c9f8b4972d6db3347366e90e282283d7d09243ab889139ec74529688e7094e23dbaa201",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04f866d3b1bde45cb7faf4d8d904dafa8e9f23e3e825bbcda6bebb8448f98d1e3412d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c100e8f72009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a16465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0xa9802dd56",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x78b906bf82bed0e2be357ceca4b0af2e604eec5d8811d1b0a627ca7a96a75f04", 0),
+        ("0x78b906bf82bed0e2be357ceca4b0af2e604eec5d8811d1b0a627ca7a96a75f04", 1),
+    ],
+};
+
+/// Per input of [`T21_EDIT_RECORDS_04_TO_84`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T21_EDIT_RECORDS_04_TO_84_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x5200000010000000100000001c000000080000007472616e73666572320000000100046e6f746500240068656c6420627920422076696120646565642c20323032362d31312d32385430323a353800000000"),
+    None,
+];
+
+/// `T22_edit_records_by_manager_03_to_83` — testnet tx `0xc41d31eb7c57ee4d747d7f55b95442908d338e241dfc2021b8f400854f8b3f06` at block 23,217,233 (tx index 7), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-03.json`, each
+/// input's previous transaction beside it).
+pub const T22_EDIT_RECORDS_BY_MANAGER_03_TO_83: TxFixture = TxFixture {
+    label: "T22_edit_records_by_manager_03_to_83",
+    network: "testnet",
+    tx_hash: "0xc41d31eb7c57ee4d747d7f55b95442908d338e241dfc2021b8f400854f8b3f06",
+    block_number: 23217233,
+    block_hash: "0x077b74a9b958b90aa7640c874a531ce446b3dc77952d1b62815d49cfefb5cd88",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x83cbb4dbd8e6af4030ec10d537209551860657e59a188df7e20a23b18e747cd9c0450cd7845400e8b017d95c4e5e4bf1f2afa58b026731646e00d5026c2c742a379b0c422271a4e1f59b211a6c3158e6c6f873af57732daae458be3c56c2c847b14176332d66697273742d6e616d65",
+        },
+        CellFixture {
+            capacity: "0x49b7f41c47c",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x120100001000000010000000200000000c000000656469745f7265636f726473ee00000004000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c0100001070726f66696c652e6c6f636174696f6e001f00506f72746f2c20636865636b656420323032362d30392d31315430323a3535000000000c70726f66696c652e6e616d65000c006f6c642d6d78313468627a6d00000000",
+        "0x55000000100000005500000055000000410000002fe29782e985579a020c00925ce6d22ae9921ee79453814ce5034f09b17faeea57efb09e99f87b2e5cbd1b3097984f8b6386e84d84d0889a55cf9a5824ed705e01",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x03c7e23b487357abed7fb0b9326e2d854ff7dfe01a2e737b9a4055a3b03b0310c4450cd7845400e8b017d95c4e5e4bf1f2afa58b026731646e00d5026c2c742a379b0c422271a4e1f59b211a6c3158e6c6f873af57732daae458be3c56c2c847b14176332d66697273742d6e616d65",
+        },
+        CellFixture {
+            capacity: "0x49b7f41cc84",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xa10871be5e08804e6da0d441452085c6c81c0b9e5bc44e86f207cf42cc215261", 0),
+        ("0x3222567e43e41bb47ad20366e58c6c2d2914a26bca57e7e5c85441b727652cc0", 5),
+    ],
+};
+
+/// Per input of [`T22_EDIT_RECORDS_BY_MANAGER_03_TO_83`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T22_EDIT_RECORDS_BY_MANAGER_03_TO_83_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xf20000001000000010000000200000000c000000656469745f6d616e61676572ce00000003000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c0100001070726f66696c652e6c6f636174696f6e001f00506f72746f2c20636865636b656420323032362d30392d31315430323a353500000000"),
+    None,
+];
+
+/// `T23_edit_records_by_manager_04` — testnet tx `0xc232c81b46bb1225e50d410b0bbc5a3d64a1e3c108822351be42483cab040783` at block 23,207,618 (tx index 4), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-01.json`, each
+/// input's previous transaction beside it).
+pub const T23_EDIT_RECORDS_BY_MANAGER_04: TxFixture = TxFixture {
+    label: "T23_edit_records_by_manager_04",
+    network: "testnet",
+    tx_hash: "0xc232c81b46bb1225e50d410b0bbc5a3d64a1e3c108822351be42483cab040783",
+    block_number: 23207618,
+    block_hash: "0xc963854be3da03db75cdfd98b2122fb369752a6b38cb094b55c3885f3421dea4",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04f866d3b1bde45cb7faf4d8d904dafa8e9f23e3e825bbcda6bebb8448f98d1e3412d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c9073eb6c00f1ad7e94ec1030a0d4ed80c6afd29322bd81e6288113e2954a6254cbd8bc0b5358e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc426465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x7f0cba0cf6a",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x560000001000000010000000200000000c000000656469745f7265636f726473320000000100046e6f746500240068656c6420627920422076696120646565642c20323032362d31312d32385430323a353800000000",
+        "0x55000000100000005500000055000000410000008f7db08958e1fdb84508b77f0a407402a894dbb57e3ed74f9bcd07487cd68c59497aa5a5592fb7d17b99199016bd9004d73fa8e6f68c9ac719e3e457e4a9bdb601",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e212d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c9073eb6c00f1ad7e94ec1030a0d4ed80c6afd29322bd81e6288113e2954a6254cbd8bc0b5358e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc426465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x7f0cba0d626",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x7e433837a409f6b4bdbfcbcf61cc88909c31e3c291db3c3e12852dc1224c34b8", 0),
+        ("0x7e433837a409f6b4bdbfcbcf61cc88909c31e3c291db3c3e12852dc1224c34b8", 3),
+    ],
+};
+
+/// Per input of [`T23_EDIT_RECORDS_BY_MANAGER_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T23_EDIT_RECORDS_BY_MANAGER_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x260000001000000010000000200000000c000000656469745f6d616e61676572020000000000"),
+    None,
+];
+
+/// `T24_edit_manager_04_to_04` — testnet tx `0x7e433837a409f6b4bdbfcbcf61cc88909c31e3c291db3c3e12852dc1224c34b8` at block 23,207,606 (tx index 41), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-01.json`, each
+/// input's previous transaction beside it).
+pub const T24_EDIT_MANAGER_04_TO_04: TxFixture = TxFixture {
+    label: "T24_edit_manager_04_to_04",
+    network: "testnet",
+    tx_hash: "0x7e433837a409f6b4bdbfcbcf61cc88909c31e3c291db3c3e12852dc1224c34b8",
+    block_number: 23207606,
+    block_hash: "0x1410c33375c79465747b4f1c1422d73c6306376822c229797ea3b5afce720ee0",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e212d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c9073eb6c00f1ad7e94ec1030a0d4ed80c6afd29322bd81e6288113e2954a6254cbd8bc0b5358e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc426465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x318bde500",
+            lock_code_hash: "0x5123908965c711b0ffd8aec642f1ede329649bda1ebdca6bd24124d3796f768a",
+            lock_hash_type: "data1",
+            lock_args: "0x7dfb77a53b2eb94940f0347549934bc8ba7c8485cd0197323f561e454fe638ec",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x43454c4c44454544e8500f69fb726d3db48ac70d687157f81dd03425e28ff910089fff37bf97d3f011e18115f530ac5997fd8498786158781fec4bb2",
+        },
+        CellFixture {
+            capacity: "0x77f450200",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: Some("0x685a60219309029d01310311dba953d67029170ca4848a4ff638e57002130a0d"),
+            type_hash_type: Some("data1"),
+            type_args: Some("0xe8500f69fb726d3db48ac70d687157f81dd03425e28ff910089fff37bf97d3f0"),
+            data: "0xc40000001000000019000000a000000005000000646f622f3183000000006465656463746c313132380000000000000000000000000000000000000000000000000000000000323032372d31312d3238026633346436653361313031390a01000000010000000001010101000000000000010100000001000000010001000101010101000100010100000000000000010001000001010100010001000001010020000000d89ed75a79a6e3595427da2b51415666c46e7c2ae34a95920a25559ba9b836e2",
+        },
+        CellFixture {
+            capacity: "0x7f0cba0d626",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x260000001000000010000000200000000c000000656469745f6d616e61676572020000000000",
+        "0x",
+        "0x550000001000000055000000550000004100000020db406373247a4bae569f9c3b53fded7f5ddac5eff6ec4129bf7085c26461ed6be961680901cdd4e8f3ffc2ce4dd463eea9623d373be5c9cf5b915fa3bb150a01",
+        "0x",
+        "0x010000ff420100000c000000100000000000000032010000080000002a010000080000002201000010000000300000005000000023cde495cfd125019140ea933e76e3cbf16189483232ab5a05d88fb34d1023e17dfb77a53b2eb94940f0347549934bc8ba7c8485cd0197323f561e454fe638ecce00000001000000ca00000010000000300000007d000000e8500f69fb726d3db48ac70d687157f81dd03425e28ff910089fff37bf97d3f000000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000087a174cb43b161c9d4329fd04e73f2894357722000000000490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000087a174cb43b161c9d4329fd04e73f28943577220",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e212d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c9073eb6c00f1ad7e94ec1030a0d4ed80c6afd29322bd81e6288113e2954a6254cbd8bc0b53f1ad7e94ec1030a0d4ed80c6afd29322bd81e6288113e2954a6254cbd8bc0b536465656463746c31313238",
+        },
+        CellFixture {
+            capacity: "0x318bde500",
+            lock_code_hash: "0x5123908965c711b0ffd8aec642f1ede329649bda1ebdca6bd24124d3796f768a",
+            lock_hash_type: "data1",
+            lock_args: "0x7dfb77a53b2eb94940f0347549934bc8ba7c8485cd0197323f561e454fe638ec",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x43454c4c44454544e8500f69fb726d3db48ac70d687157f81dd03425e28ff910089fff37bf97d3f011e18115f530ac5997fd8498786158781fec4bb2",
+        },
+        CellFixture {
+            capacity: "0x77f450200",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: Some("0x685a60219309029d01310311dba953d67029170ca4848a4ff638e57002130a0d"),
+            type_hash_type: Some("data1"),
+            type_args: Some("0xe8500f69fb726d3db48ac70d687157f81dd03425e28ff910089fff37bf97d3f0"),
+            data: "0xc40000001000000019000000a000000005000000646f622f3183000000006465656463746c313132380000000000000000000000000000000000000000000000000000000000323032372d31312d3238026633346436653361313031390a01000000010000000001010101000000000000010100000001000000010001000101010101000100010100000000000000010001000001010100010001000001010020000000d89ed75a79a6e3595427da2b51415666c46e7c2ae34a95920a25559ba9b836e2",
+        },
+        CellFixture {
+            capacity: "0x7f0cba0e4f8",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xbde94cc209e8865c360e091ff1111bbe11b58f4fd9eddb57c8e5a5926c77c01b", 0),
+        ("0xbde94cc209e8865c360e091ff1111bbe11b58f4fd9eddb57c8e5a5926c77c01b", 3),
+        ("0x79bbfbc31f1f596956c5ae4461beb64bae278dcd999f4b062861d8bf3321e6a4", 0),
+        ("0x294c121f26a67c36a4a87a548e9881f42dc19e3d41e4ad6fbd1fc72f6557d2f3", 2),
+    ],
+};
+
+/// Per input of [`T24_EDIT_MANAGER_04_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T24_EDIT_MANAGER_04_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x2200000010000000100000001c000000080000007472616e73666572020000000000"),
+    None,
+    None,
+    None,
+];
+
+/// `T25_edit_manager_04_to_84` — testnet tx `0x8e87fe17d970e102f72dd6a0df528c55fb620594ea5be2695b14252f8f7aafd6` at block 23,217,255 (tx index 7), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-03.json`, each
+/// input's previous transaction beside it).
+pub const T25_EDIT_MANAGER_04_TO_84: TxFixture = TxFixture {
+    label: "T25_edit_manager_04_to_84",
+    network: "testnet",
+    tx_hash: "0x8e87fe17d970e102f72dd6a0df528c55fb620594ea5be2695b14252f8f7aafd6",
+    block_number: 23217255,
+    block_hash: "0x7cfc2209a0b20cccb21102f3a42550fd27f674f20cfec2a51d30eea1125aa6f0",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84dd490f1d3c6a3cfede49fb9a4c97d6d44a9aa81c0150cf52aaa6eb24cd494379eb3945173ac92a68c3158acfda30d9f19e609015413d59700058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc429d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a161312e703233326c623431",
+        },
+        CellFixture {
+            capacity: "0x4105b854e22",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x460000001000000010000000200000000c000000656469745f6d616e616765722200000001000c70726f66696c652e6e616d65000c006f6c642d6d7831346b33397400000000",
+        "0x5500000010000000550000005500000041000000728b1fe97c13abddba09c8e59ca7e679d66082fda53d0b139e53950bf220a981491eecd55030d98be004a35b2507744513be7cefe75473c3a7702f9b3efc856901",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04dd490f1d3c6a3cfede49fb9a4c97d6d44a9aa81c0150cf52aaa6eb24cd494379eb3945173ac92a68c3158acfda30d9f19e609015413d59700058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4261312e703233326c623431",
+        },
+        CellFixture {
+            capacity: "0x4105b8554be",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x0c45fee5216c2f7615a070558cb92ab4dbc777c1ba9de510e774ea631c0b29f0", 0),
+        ("0x0c45fee5216c2f7615a070558cb92ab4dbc777c1ba9de510e774ea631c0b29f0", 2),
+    ],
+};
+
+/// Per input of [`T25_EDIT_MANAGER_04_TO_84`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T25_EDIT_MANAGER_04_TO_84_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x3f0000001000000010000000190000000500000072656e65772200000001000c70726f66696c652e6e616d65000c006f6c642d6d7831346b33397400000000"),
+    None,
+];
+
+/// `T26_transfer_03_to_03` — testnet tx `0x06703a2cb33182dbf9f583ba3fe4b4d192c58de0fc1c8da0d9a7331fc04a63a0` at block 23,201,349 (tx index 2), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-07.json`, each
+/// input's previous transaction beside it).
+pub const T26_TRANSFER_03_TO_03: TxFixture = TxFixture {
+    label: "T26_transfer_03_to_03",
+    network: "testnet",
+    tx_hash: "0x06703a2cb33182dbf9f583ba3fe4b4d192c58de0fc1c8da0d9a7331fc04a63a0",
+    block_number: 23201349,
+    block_hash: "0xfa4c39268cfa9271354d25faaf7c0dbab0b52a6c0e25307c1af8345c0f401dec",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e287cca8d84e4137190c8614676465d3badd3f39e20ac3a76c00cb736f437a28b77ecb038cc147c2171ed83fc371cb736f437a28b77ecb038cc147c2171ed83fc37177616c6c6574",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a100e40b5402000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce80114000000adaec3261a8f17e0c2785990c02a7a3781635514",
+        },
+        CellFixture {
+            capacity: "0x7e36e83529",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2200000010000000100000001c000000080000007472616e73666572020000000000",
+        "0x5500000010000000550000005500000041000000a53a8fd0bf8e238a644f27e18683d1d8896573d9d37adec8eeda46a9ec095182349763888a0c9ff0bc57a0bf54c52d674b58346588866b360719c6c71352272301",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e287cca8d84e4137190c8614676465d3badd3f39e20ac3a76c009d602bfc26415da790c79526703cbbc1e9267cbe9d602bfc26415da790c79526703cbbc1e9267cbe77616c6c6574",
+        },
+        CellFixture {
+            capacity: "0x81f094dcd7",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x439f27b80445eb37c6c815c42f2b1f0ed59a7b37a4ddb0374e4c01c310c8bef6", 1),
+        ("0x5a9357ea0415ae6df61dd3075030e7c1fd88ce4288852c6912624acd61b2f3fd", 1),
+    ],
+};
+
+/// Per input of [`T26_TRANSFER_03_TO_03`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T26_TRANSFER_03_TO_03_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x7f00000010000000550000007900000041000000d4f736018a9890b5973b4039265804e11e62229fef462f085c3f49a68cecd6b435485ceefe45a5f5fccc68a6f6f5e2375fdd54f321b470f7657d1771036a59190020000000b7514e4fcfb6893f7fa0ad34c3df785c8029e54247cafcc7b67d2c866ead154e020000000000"),
+    None,
+];
+
+/// `T27_transfer_03_to_04` — testnet tx `0x55b3cd52b8bff17df764199ffe54957a273bc1c8831b5b698c7df61983f86537` at block 23,207,026 (tx index 13), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T27_TRANSFER_03_TO_04: TxFixture = TxFixture {
+    label: "T27_transfer_03_to_04",
+    network: "testnet",
+    tx_hash: "0x55b3cd52b8bff17df764199ffe54957a273bc1c8831b5b698c7df61983f86537",
+    block_number: 23207026,
+    block_hash: "0x17278be9ae2497588cb23edba1b31d37673854c9c1c962e2ecd617d454c309f8",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x043d5866f0ee4503cb7bc13716342f65f2bb2954889e107814e5dabeb86eaecd83db4853bd139c6d659072b67d87868dc149b2542917bf996c00cb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60dcb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60d73686f70636865636b3230323630393237",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a100e40b5402000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce80114000000adaec3261a8f17e0c2785990c02a7a3781635514",
+        },
+        CellFixture {
+            capacity: "0x2540bd000",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2806000010000000100000001c000000080000007472616e736665720806000005000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000046e6f7465001a00626f756768742077686f6c65206f6e20323032362d30392d3237000000000b70726f6f662e6e6f73747200a30265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e6553424f62334e30636942725a586b6761584d675a6d56684e6a686b5a5749304e4759784e444a6c4e474e6b4d6a41314d6d557a4d5449314d57593559324d775a4455795932513359325a6d4e575930596d49304f544d79597a59794e6d45354d7a5533596d4d784d694973496e4e705a32356c5a4349364d5463354d446b7a4e5441794e6e3073496e4e705a79493665794a7a6157647559585231636d55694f694977654759784f4449304f5455324e44526b4d4441324e5441785a6a63334d544a694e5463795a5749315a6d5577596a566d5a5456694e6a49345a57497a4d5452694d444d79595749794d32526a5954466a4f444268595751304e3245335a6d45335a546c6b4e6a4d324e7a5a685a446c6b596a526c596d4931597a466a5a4459354e5456684d57517a4d57597a4e7a4a694e7a55794e32466a4e7a41784e3259794d6a646c4d7a557a4f574d784d4445694c434a705a47567564476c3065534936496a42344d444d7a4d6a51774d6a67794e57513059324d334e6a51774d6d4d354e444e6859324a6d595755334e6a51304e545a6b4d5455314f5463354d6a637a4f574d354d7a597a4d6d4d344d6a67795a545a694d7a49784f544d7a4969776963326c6e626c5235634755694f694a4461324a545a574e774d6a5532617a45696658302c0100000d70726f6f662e617470726f746f00800265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e655342436248566c633274354947466a59323931626e516761584d675a476c6b4f6e4273597a706c627a5677613274704e6a6332636d646962445236646d74334d6d356a656a55694c434a7a615764755a5751694f6a45334f5441354d7a55774e4464394c434a7a615763694f6e736963326c6e626d463064584a6c496a6f694d48686c4f574a685a44493559544d795a574d354f5759345a5455794d7a46685a574e69597a46695a444532595745304d5449774e7a56685a6d51774d32526d5a4449794e7a51355a44426c4e3245794f446b324f5745774d4467325a6a426b4e325a685932566b4d5467334e575a684d44426b4d7a6335596a45334e446b304d32466c4e6d4a684e5468685a444a6d4e5445304e7a4d7a4d5749315a6a5a6a59325a695a5456695a6a557a4d7a4178496977696157526c626e527064486b694f6949776544417a5a5755334d6a4d304e6a6b354d6d4e6a4e6a6b354e6d566d5a6a51344e6a493459546b7a5957566c5932526b4f4455314d3259314e54426b595755355a5463785a6d49794d544e684e7a4d3259544a6d5954677859794973496e4e705a3235556558426c496a6f69513274695532566a634449314e6d7378496e31392c010000",
+        "0x55000000100000005500000055000000410000005021e106f0266cf26499ecc74907246869062ea2137b99083021b16fc074dc5f3ea862c32e0b5f212531affb8d03dc3c647c41c42688b88e58232f1dd10fca7901",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x033d5866f0ee4503cb7bc13716342f65f2bb2954889e107814e5dabeb86eaecd83db4853bd139c6d659072b67d87868dc149b2542917bf996c009d602bfc26415da790c79526703cbbc1e9267cbe9d602bfc26415da790c79526703cbbc1e9267cbe73686f70636865636b3230323630393237",
+        },
+        CellFixture {
+            capacity: "0x60db88400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x0e0d86f8d905c57605de4bde5b7567e6c62f3666c86a986ef4f4051290ef02cf", 0),
+        ("0x6cd95b68d7c55960674021fd66f3244d8fe4ca2f4e318fc548e6008d6641a3bd", 1),
+    ],
+};
+
+/// Per input of [`T27_TRANSFER_03_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T27_TRANSFER_03_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x2806000010000000100000001c000000080000007472616e736665720806000005000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000046e6f7465001a00626f756768742077686f6c65206f6e20323032362d30392d3237000000000b70726f6f662e6e6f73747200a30265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e6553424f62334e30636942725a586b6761584d675a6d56684e6a686b5a5749304e4759784e444a6c4e474e6b4d6a41314d6d557a4d5449314d57593559324d775a4455795932513359325a6d4e575930596d49304f544d79597a59794e6d45354d7a5533596d4d784d694973496e4e705a32356c5a4349364d5463354d446b7a4e5441794e6e3073496e4e705a79493665794a7a6157647559585231636d55694f694977654759784f4449304f5455324e44526b4d4441324e5441785a6a63334d544a694e5463795a5749315a6d5577596a566d5a5456694e6a49345a57497a4d5452694d444d79595749794d32526a5954466a4f444268595751304e3245335a6d45335a546c6b4e6a4d324e7a5a685a446c6b596a526c596d4931597a466a5a4459354e5456684d57517a4d57597a4e7a4a694e7a55794e32466a4e7a41784e3259794d6a646c4d7a557a4f574d784d4445694c434a705a47567564476c3065534936496a42344d444d7a4d6a51774d6a67794e57513059324d334e6a51774d6d4d354e444e6859324a6d595755334e6a51304e545a6b4d5455314f5463354d6a637a4f574d354d7a597a4d6d4d344d6a67795a545a694d7a49784f544d7a4969776963326c6e626c5235634755694f694a4461324a545a574e774d6a5532617a45696658302c0100000d70726f6f662e617470726f746f00800265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e655342436248566c633274354947466a59323931626e516761584d675a476c6b4f6e4273597a706c627a5677613274704e6a6332636d646962445236646d74334d6d356a656a55694c434a7a615764755a5751694f6a45334f5441354d7a55774e4464394c434a7a615763694f6e736963326c6e626d463064584a6c496a6f694d48686c4f574a685a44493559544d795a574d354f5759345a5455794d7a46685a574e69597a46695a444532595745304d5449774e7a56685a6d51774d32526d5a4449794e7a51355a44426c4e3245794f446b324f5745774d4467325a6a426b4e325a685932566b4d5467334e575a684d44426b4d7a6335596a45334e446b304d32466c4e6d4a684e5468685a444a6d4e5445304e7a4d7a4d5749315a6a5a6a59325a695a5456695a6a557a4d7a4178496977696157526c626e527064486b694f6949776544417a5a5755334d6a4d304e6a6b354d6d4e6a4e6a6b354e6d566d5a6a51344e6a493459546b7a5957566c5932526b4f4455314d3259314e54426b595755355a5463785a6d49794d544e684e7a4d3259544a6d5954677859794973496e4e705a3235556558426c496a6f69513274695532566a634449314e6d7378496e31392c010000"),
+    None,
+];
+
+/// `T28_transfer_03_to_84` — testnet tx `0xf184f31ca98cd571a344f11f64cd53dcf2c858d9a3509b70bec04b0761be1fec` at block 23,213,813 (tx index 1), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-02.json`, each
+/// input's previous transaction beside it).
+pub const T28_TRANSFER_03_TO_84: TxFixture = TxFixture {
+    label: "T28_transfer_03_to_84",
+    network: "testnet",
+    tx_hash: "0xf184f31ca98cd571a344f11f64cd53dcf2c858d9a3509b70bec04b0761be1fec",
+    block_number: 23213813,
+    block_hash: "0x363a5beb0374ff83cc2eba3ecbe4ac6aab6f24284acc4e1599ac64c4720dd0f1",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x8472ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e2720723ec8d704a56cf9e2a3e04e8756ccaa6ba838cbfe66c00cb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60dcb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60d617070",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a100e40b5402000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce80114000000adaec3261a8f17e0c2785990c02a7a3781635514",
+        },
+        CellFixture {
+            capacity: "0x107b150c950",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2200000010000000100000001c000000080000007472616e73666572020000000000",
+        "0x55000000100000005500000055000000410000002c0b96c828f8ca4b1d354c1aa2532bbadbff2c4e8b4e030921eecb6dbeb129766c41a1b392b3c93c5959260b8094dc9f58f784e6170c4ed634a2ee37962f096000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x0372ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e2720723ec8d704a56cf9e2a3e04e8756ccaa6ba838cbfe66c009d602bfc26415da790c79526703cbbc1e9267cbe9d602bfc26415da790c79526703cbbc1e9267cbe617070",
+        },
+        CellFixture {
+            capacity: "0x10b6afd7128",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x0c93e10c64299cfa4546ff2edee0e2a525aa7097919f0b57a2a0317514e26a35", 1),
+        ("0x912da7b9e3deae2c4132e28a665b1631746ce90e73da36bfa5c01d8a91a1e021", 1),
+    ],
+};
+
+/// Per input of [`T28_TRANSFER_03_TO_84`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T28_TRANSFER_03_TO_84_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x7f000000100000005500000079000000410000005f7446c2aa206c8efe766ef8692481adf4b71a942d1acf099ec03252a9a0eb70071ae817a4f883ed4e5f6b4f013e549c959715a2b4d176ac96cccbfcb1c31fd2012000000009be67e29ad7cce5173ea56fb89ec7381fb63947e33e9e1da61786037869aa0f020000000000"),
+    None,
+];
+
+/// `T29_transfer_04_to_04` — testnet tx `0x576c54749aa27eb7a96331aac4abffa394d85a79b556a58b722791f8a9709f8a` at block 23,206,844 (tx index 1), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T29_TRANSFER_04_TO_04: TxFixture = TxFixture {
+    label: "T29_transfer_04_to_04",
+    network: "testnet",
+    tx_hash: "0x576c54749aa27eb7a96331aac4abffa394d85a79b556a58b722791f8a9709f8a",
+    block_number: 23206844,
+    block_hash: "0x0ebfefc0f8da7896bf11d49f17829a26c3703039200defaaf3d7c50486a282e8",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04bb9a4fa7b410276bd14f09af8afb9c3fb39246174dc7fb7608255351d31967ea4144e782dfaadeeb07625e11e4b6de717893aacb6459eb6c00ae8808dce50b40efd0386440adbd8707dc32504d3db1e1726ebb6e3e743b6c38ae8808dce50b40efd0386440adbd8707dc32504d3db1e1726ebb6e3e743b6c38763463746c3131323861",
+        },
+        CellFixture {
+            capacity: "0x2540be400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xac85e4ebea6f06db76bcbe2bc193eca7a338d750",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x62d6ba34a47",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x9600000010000000100000001c000000080000007472616e736665727600000001000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c010000",
+        "0x55000000100000005500000055000000410000005f5df78336f48dff178d4adcc9e56bf8ebcd6df94893c9cb39f1278eddf93a2c7b31bfc83cc29202404b62f6299d442d2ec547b92f2bf5247cffe5ce31df12d100",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04bb9a4fa7b410276bd14f09af8afb9c3fb39246174dc7fb7608255351d31967ea4144e782dfaadeeb07625e11e4b6de717893aacb6459eb6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42763463746c3131323861",
+        },
+        CellFixture {
+            capacity: "0x62fbfaf365b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xde6c6bd25931b091d42f202e6b8e7c7e27568b4f46f1fff7f5faed7232aa705e", 1),
+        ("0xde6c6bd25931b091d42f202e6b8e7c7e27568b4f46f1fff7f5faed7232aa705e", 3),
+    ],
+};
+
+/// Per input of [`T29_TRANSFER_04_TO_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T29_TRANSFER_04_TO_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xf300000010000000550000007900000041000000902e0cba4194affe2c692d0299f6d0449ddc8e478ba6116754c683ffba9bf4e43ab075c7ea6181858f6cd151a8759f37a7ed9aa7644014ff6c52ede6428074380020000000f411658a1f1253c4840385e32b5d71aaf11cddc79c5042ab1f42170ce76499bb7600000001000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c010000"),
+    None,
+];
+
+/// `T30_transfer_04_to_84` — testnet tx `0x21e8a36e217fcc6eb1e7158e8125d619ab6f050c95f0530401e3b724fe051e41` at block 23,213,784 (tx index 3), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-02.json`, each
+/// input's previous transaction beside it).
+pub const T30_TRANSFER_04_TO_84: TxFixture = TxFixture {
+    label: "T30_transfer_04_to_84",
+    network: "testnet",
+    tx_hash: "0x21e8a36e217fcc6eb1e7158e8125d619ab6f050c95f0530401e3b724fe051e41",
+    block_number: 23213784,
+    block_hash: "0x78e5c5a0f8ac25734c45d7a2d64004b6c54e1b861e49b0e4076116f30eedb5a7",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ab2aeb3f5f765e5fe0f0b8808e6f36b901a57fe3d3839ec6c004e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd4e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd73646b3371747a3633",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42003c534c10000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000087a174cb43b161c9d4329fd04e73f28943577220",
+        },
+        CellFixture {
+            capacity: "0x5a6165fe2be",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0xaf00000010000000100000001c000000080000007472616e736665728f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000",
+        "0x5500000010000000550000005500000041000000e123509f8d8f1e018ac2cc0547792bacf496a59f5c16d85a4fd01030b3aabad46f41f0220d932663bf4929a680627610bd3647ba4e505e1a9880571c3fb9968400",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x84c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ab2aeb3f5f765e5fe0f0b8808e6f36b901a57fe3d3839ec6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4273646b3371747a3633",
+        },
+        CellFixture {
+            capacity: "0x5a9d00c8bbc",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0xc02641f1e8cd88b0346257089cae351aab4441445da62b571fea2c0fbecd2ef7", 0),
+        ("0xc02641f1e8cd88b0346257089cae351aab4441445da62b571fea2c0fbecd2ef7", 1),
+    ],
+};
+
+/// Per input of [`T30_TRANSFER_04_TO_84`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T30_TRANSFER_04_TO_84_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xb30000001000000010000000200000000c000000656469745f7265636f7264738f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000"),
+    None,
+];
+
+/// `T31_list_04` — testnet tx `0x01800fd0e087a72e37e0719cfb1033bf00c845cb5d5084b85084140d15878985` at block 23,206,997 (tx index 3), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T31_LIST_04: TxFixture = TxFixture {
+    label: "T31_list_04",
+    network: "testnet",
+    tx_hash: "0x01800fd0e087a72e37e0719cfb1033bf00c845cb5d5084b85084140d15878985",
+    block_number: 23206997,
+    block_hash: "0x64018cee36035a5da8a3c95c6a8ca4c7b6ac4ceb5bc2ab468e1790aa8b2b4b9b",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ac4e740a919e65838666350176f276047e09824553b5eeb6c004e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd4e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd73646b646d6b6f306c",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42003c534c10000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000087a174cb43b161c9d4329fd04e73f28943577220",
+        },
+        CellFixture {
+            capacity: "0x53a99f4112b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0xaf00000010000000100000001c000000080000007472616e736665728f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000",
+        "0x5500000010000000550000005500000041000000108676c5b7c825f9765479705d0baba5d7ae4e79318fb62c812bbfd40f65780d347f454e69482d13ae33244515c4baa83721b70969d00fbb83c31f06053f772c01",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ac4e740a919e65838666350176f276047e09824553b5eeb6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4273646b646d6b6f306c",
+        },
+        CellFixture {
+            capacity: "0x53e53a0ba29",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x58e027905c484944c82f62b00cb6e75de77682e228da189a1e51df3ade800d59", 0),
+        ("0x58e027905c484944c82f62b00cb6e75de77682e228da189a1e51df3ade800d59", 1),
+    ],
+};
+
+/// Per input of [`T31_LIST_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T31_LIST_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xb30000001000000010000000200000000c000000656469745f7265636f7264738f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000"),
+    None,
+];
+
+/// `T32_cancel_sale_04` — testnet tx `0x83a3802eea3047034bc6004503a2a822e405df8c1ee8a7d98b32a4c41fee7cd3` at block 23,207,009 (tx index 51), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T32_CANCEL_SALE_04: TxFixture = TxFixture {
+    label: "T32_cancel_sale_04",
+    network: "testnet",
+    tx_hash: "0x83a3802eea3047034bc6004503a2a822e405df8c1ee8a7d98b32a4c41fee7cd3",
+    block_number: 23207009,
+    block_hash: "0xc78984d8dc611715bac5350a3aa270770736e6af95365e58ee3e8cc63e1118ec",
+    outputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ac4e740a919e65838666350176f276047e09824553b5eeb6c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4273646b646d6b6f306c",
+        },
+        CellFixture {
+            capacity: "0x53e53a0a90f",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0xaf00000010000000100000001c000000080000007472616e736665728f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000",
+        "0x",
+        "0x5500000010000000550000005500000041000000652ed687c731d82138d39ec59c3850d152fef748c6eeb64edf77421413fd2e5d3bc46451a9e9d7f1ee84b0ced15663f0090964701d42d550ee841dc765f12e4a01",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x625900800",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x04c5bdd2dcc075951bfa7b92adf550b4ef5d3ccc072b7f686815b618343ede973ac4e740a919e65838666350176f276047e09824553b5eeb6c004e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd4e813aeb336972e900d0891e08a7bde68cbd7b6007f90156a9d3e12888286ffd73646b646d6b6f306c",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42003c534c10000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8011400000087a174cb43b161c9d4329fd04e73f28943577220",
+        },
+        CellFixture {
+            capacity: "0x53a99f4112b",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x01800fd0e087a72e37e0719cfb1033bf00c845cb5d5084b85084140d15878985", 0),
+        ("0x01800fd0e087a72e37e0719cfb1033bf00c845cb5d5084b85084140d15878985", 1),
+        ("0x01800fd0e087a72e37e0719cfb1033bf00c845cb5d5084b85084140d15878985", 2),
+    ],
+};
+
+/// Per input of [`T32_CANCEL_SALE_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T32_CANCEL_SALE_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0xaf00000010000000100000001c000000080000007472616e736665728f00000002000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b000000000c70726f66696c652e6e616d65000500737765707400000000"),
+    None,
+    None,
+];
+
+/// `T33_buy_04` — testnet tx `0x7ffe4ff21b1d0ae16257875e51665da0087b165e8e910bfb3bccd8089c143010` at block 23,207,038 (tx index 20), fetched
+/// 2026-12-05 with `get_transaction` from a public testnet RPC (lane "protocol drift",
+/// F-3; the JSON-RPC answer is in the review's `facts/data/rpc/batch-res-00.json`, each
+/// input's previous transaction beside it).
+pub const T33_BUY_04: TxFixture = TxFixture {
+    label: "T33_buy_04",
+    network: "testnet",
+    tx_hash: "0x7ffe4ff21b1d0ae16257875e51665da0087b165e8e910bfb3bccd8089c143010",
+    block_number: 23207038,
+    block_hash: "0x147fed01d5dd3addc93e082a2fa6734321d2ed0a9e8245287410af9fae16a984",
+    outputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x043d5866f0ee4503cb7bc13716342f65f2bb2954889e107814e5dabeb86eaecd83db4853bd139c6d659072b67d87868dc149b2542917bf996c0058e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4258e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc4273686f70636865636b3230323630393237",
+        },
+        CellFixture {
+            capacity: "0x60db88400",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0xadaec3261a8f17e0c2785990c02a7a3781635514",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+        CellFixture {
+            capacity: "0x53bff94a9ad",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    witnesses: &[
+        "0x2806000010000000100000001c000000080000007472616e736665720806000005000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000046e6f7465001a00626f756768742077686f6c65206f6e20323032362d30392d3237000000000b70726f6f662e6e6f73747200a30265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e6553424f62334e30636942725a586b6761584d675a6d56684e6a686b5a5749304e4759784e444a6c4e474e6b4d6a41314d6d557a4d5449314d57593559324d775a4455795932513359325a6d4e575930596d49304f544d79597a59794e6d45354d7a5533596d4d784d694973496e4e705a32356c5a4349364d5463354d446b7a4e5441794e6e3073496e4e705a79493665794a7a6157647559585231636d55694f694977654759784f4449304f5455324e44526b4d4441324e5441785a6a63334d544a694e5463795a5749315a6d5577596a566d5a5456694e6a49345a57497a4d5452694d444d79595749794d32526a5954466a4f444268595751304e3245335a6d45335a546c6b4e6a4d324e7a5a685a446c6b596a526c596d4931597a466a5a4459354e5456684d57517a4d57597a4e7a4a694e7a55794e32466a4e7a41784e3259794d6a646c4d7a557a4f574d784d4445694c434a705a47567564476c3065534936496a42344d444d7a4d6a51774d6a67794e57513059324d334e6a51774d6d4d354e444e6859324a6d595755334e6a51304e545a6b4d5455314f5463354d6a637a4f574d354d7a597a4d6d4d344d6a67795a545a694d7a49784f544d7a4969776963326c6e626c5235634755694f694a4461324a545a574e774d6a5532617a45696658302c0100000d70726f6f662e617470726f746f00800265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e655342436248566c633274354947466a59323931626e516761584d675a476c6b4f6e4273597a706c627a5677613274704e6a6332636d646962445236646d74334d6d356a656a55694c434a7a615764755a5751694f6a45334f5441354d7a55774e4464394c434a7a615763694f6e736963326c6e626d463064584a6c496a6f694d48686c4f574a685a44493559544d795a574d354f5759345a5455794d7a46685a574e69597a46695a444532595745304d5449774e7a56685a6d51774d32526d5a4449794e7a51355a44426c4e3245794f446b324f5745774d4467325a6a426b4e325a685932566b4d5467334e575a684d44426b4d7a6335596a45334e446b304d32466c4e6d4a684e5468685a444a6d4e5445304e7a4d7a4d5749315a6a5a6a59325a695a5456695a6a557a4d7a4178496977696157526c626e527064486b694f6949776544417a5a5755334d6a4d304e6a6b354d6d4e6a4e6a6b354e6d566d5a6a51344e6a493459546b7a5957566c5932526b4f4455314d3259314e54426b595755355a5463785a6d49794d544e684e7a4d3259544a6d5954677859794973496e4e705a3235556558426c496a6f69513274695532566a634449314e6d7378496e31392c010000",
+        "0x",
+        "0x5500000010000000550000005500000041000000b27427fc32ca4ff0df98c7e05b2207cb1f6d90b68aa4ea7942c07d80a6bf2a7835fc6336b318d3917859f612a56afc6a965976f76d756a513a1302ea90abf5b000",
+    ],
+    inputs: &[
+        CellFixture {
+            capacity: "0x59682f000",
+            lock_code_hash: "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+            lock_hash_type: "type",
+            lock_args: "0x",
+            type_code_hash: Some("0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"),
+            type_hash_type: Some("type"),
+            type_args: Some("0x2510c78057479c9b023fe6e98ce43979e92a1353"),
+            data: "0x043d5866f0ee4503cb7bc13716342f65f2bb2954889e107814e5dabeb86eaecd83db4853bd139c6d659072b67d87868dc149b2542917bf996c00cb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60dcb736f437a28b77ecb038cc147c2171ed83fc3719203b71e81a93a49ec4ee60d73686f70636865636b3230323630393237",
+        },
+        CellFixture {
+            capacity: "0x3b9aca000",
+            lock_code_hash: "0x498ab6b49b6b25b3c47fcea74bd8a4447bc4efda6417809152a846e058ad0ae4",
+            lock_hash_type: "type",
+            lock_args: "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a100e40b5402000000",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x490000001000000030000000310000009bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce80114000000adaec3261a8f17e0c2785990c02a7a3781635514",
+        },
+        CellFixture {
+            capacity: "0x53e53a0a1a5",
+            lock_code_hash: "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+            lock_hash_type: "type",
+            lock_args: "0x87a174cb43b161c9d4329fd04e73f28943577220",
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data: "0x",
+        },
+    ],
+    input_outpoints: &[
+        ("0x55b3cd52b8bff17df764199ffe54957a273bc1c8831b5b698c7df61983f86537", 0),
+        ("0x55b3cd52b8bff17df764199ffe54957a273bc1c8831b5b698c7df61983f86537", 1),
+        ("0x4cef8b9f20a1c7c5cd5ef0e99324c92a2454f12d81687d41d2bd7004d8c360de", 1),
+    ],
+};
+
+/// Per input of [`T33_BUY_04`], the witness at that cell's index in its
+/// creating transaction for a name cell (its records payload), else `None`.
+pub const T33_BUY_04_INPUT_CREATION_WITNESSES: &[Option<&str>] = &[
+    Some("0x2806000010000000100000001c000000080000007472616e736665720806000005000b616464726573732e333039006100636b7431717a646130637230386d38356863386a6c6e6670337a65723778756c656a79777434396b7432727230767468797761613530787773717638353936766b736133763879616776356c36703838387535666764746879677134337466346b2c0100000f70726f66696c652e77656273697465000a0063656c6c756c612e69642c010000046e6f7465001a00626f756768742077686f6c65206f6e20323032362d30392d3237000000000b70726f6f662e6e6f73747200a30265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e6553424f62334e30636942725a586b6761584d675a6d56684e6a686b5a5749304e4759784e444a6c4e474e6b4d6a41314d6d557a4d5449314d57593559324d775a4455795932513359325a6d4e575930596d49304f544d79597a59794e6d45354d7a5533596d4d784d694973496e4e705a32356c5a4349364d5463354d446b7a4e5441794e6e3073496e4e705a79493665794a7a6157647559585231636d55694f694977654759784f4449304f5455324e44526b4d4441324e5441785a6a63334d544a694e5463795a5749315a6d5577596a566d5a5456694e6a49345a57497a4d5452694d444d79595749794d32526a5954466a4f444268595751304e3245335a6d45335a546c6b4e6a4d324e7a5a685a446c6b596a526c596d4931597a466a5a4459354e5456684d57517a4d57597a4e7a4a694e7a55794e32466a4e7a41784e3259794d6a646c4d7a557a4f574d784d4445694c434a705a47567564476c3065534936496a42344d444d7a4d6a51774d6a67794e57513059324d334e6a51774d6d4d354e444e6859324a6d595755334e6a51304e545a6b4d5455314f5463354d6a637a4f574d354d7a597a4d6d4d344d6a67795a545a694d7a49784f544d7a4969776963326c6e626c5235634755694f694a4461324a545a574e774d6a5532617a45696658302c0100000d70726f6f662e617470726f746f00800265794a7a496a7037496e51694f694a6a5a5778736379357a644746305a57316c626e5175646a45694c434a7563794936496a42344d6a55784d474d334f4441314e7a51334f574d35596a41794d325a6c4e6d55354f474e6c4e444d354e7a6c6c4f544a684d544d314d7a4d7a5954686c4d5749334e6a4e6c4e474e6d4f4455784d575a6b4f44526d59534973496d3568625755694f694a7a614739775932686c593273794d4449324d446b794e794973496e526c654851694f694a4e655342436248566c633274354947466a59323931626e516761584d675a476c6b4f6e4273597a706c627a5677613274704e6a6332636d646962445236646d74334d6d356a656a55694c434a7a615764755a5751694f6a45334f5441354d7a55774e4464394c434a7a615763694f6e736963326c6e626d463064584a6c496a6f694d48686c4f574a685a44493559544d795a574d354f5759345a5455794d7a46685a574e69597a46695a444532595745304d5449774e7a56685a6d51774d32526d5a4449794e7a51355a44426c4e3245794f446b324f5745774d4467325a6a426b4e325a685932566b4d5467334e575a684d44426b4d7a6335596a45334e446b304d32466c4e6d4a684e5468685a444a6d4e5445304e7a4d7a4d5749315a6a5a6a59325a695a5456695a6a557a4d7a4178496977696157526c626e527064486b694f6949776544417a5a5755334d6a4d304e6a6b354d6d4e6a4e6a6b354e6d566d5a6a51344e6a493459546b7a5957566c5932526b4f4455314d3259314e54426b595755355a5463785a6d49794d544e684e7a4d3259544a6d5954677859794973496e4e705a3235556558426c496a6f69513274695532566a634449314e6d7378496e31392c010000"),
+    None,
+    None,
+];
 
 /// The witness at output 1 of `0x4318938dc51789c7093dfa2b7d60dda314e3ee24094f6c018609868caa754264` (T10's input 0, the
 /// name in layout 3): its records payload, whose blake2b that cell carries.

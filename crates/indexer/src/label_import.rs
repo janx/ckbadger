@@ -2129,6 +2129,61 @@ disabled = true
         }
     }
 
+    /// Lane "protocol drift", V: the three testnet Account binaries of
+    /// 2026-11-27/28 (`V4-FACTS.md` section 1) are listed under the testnet
+    /// Type ID, each `binary_pairs = "unread"` (no source is public: the read
+    /// of data layout 4 and of the first byte's high bit was made from the
+    /// chain's cells), so none of their data-hash pairs is the protocol's:
+    /// only the deployment's own reference reads a name. Mainnet's entry is
+    /// not touched.
+    #[test]
+    fn the_three_testnet_dotcell_binaries_of_2026_11_are_listed_unread() {
+        use crate::parser::registry::{Network, ProtocolScript, PROTOCOL_REGISTRY};
+        use crate::rpc::parse_hex_to_bytes;
+        let labels = super::bundled::script_labels();
+        let label = labels
+            .iter()
+            .find(|l| l.metadata_slug.as_deref() == Some("dotcell-account"))
+            .expect("the Cells Account entry");
+        let testnet = label.testnet.as_ref().expect("testnet block");
+        let type_id = "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9";
+        for binary in [
+            "0xf863847fc56eb99cca5283e3737e18fe4029d2fa38b61ef2cbc5a558fbaa416c",
+            "0x1b70376423109a3ca3e7bd96f088e20bcb23cd56c5f65f7cc258b163880621fa",
+            "0xae2f3f10432e7635774b5a2cd9f9496482db53d001fff2461f54358d245d94e5",
+        ] {
+            let version = testnet
+                .versions
+                .iter()
+                .find(|v| v.version_hash == binary)
+                .unwrap_or_else(|| panic!("{binary} is listed on testnet"));
+            assert_eq!(version.canonical_ref_hash, type_id, "{binary}");
+            assert_eq!(version.canonical_hash_type.as_str(), "type", "{binary}");
+            assert_eq!(version.binary_pairs, Some(BinaryPairs::Unread), "{binary}");
+            for hash_type in [0i16, 2, 4] {
+                assert!(
+                    !PROTOCOL_REGISTRY.is_on(
+                        Network::Testnet,
+                        &parse_hex_to_bytes(binary),
+                        hash_type,
+                        ProtocolScript::DotCellAccount
+                    ),
+                    "{binary} by data hash type {hash_type} reads no name"
+                );
+            }
+            assert!(
+                label
+                    .mainnet
+                    .as_ref()
+                    .expect("mainnet block")
+                    .versions
+                    .iter()
+                    .all(|v| v.version_hash != binary),
+                "{binary} is no mainnet binary"
+            );
+        }
+    }
+
     /// Phase 1b: the four Cells scripts are protocol identities, not just
     /// labels. Both networks' code hashes must resolve, or the indexer sees
     /// `.cell` cells as plain cells (PROTO-003).

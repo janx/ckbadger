@@ -1830,7 +1830,23 @@ pub(crate) async fn run_check_on_real_router(
     app: axum::Router,
     check: Box<dyn ckbadger_indexer::verify::checks::Check>,
 ) -> anyhow::Result<ckbadger_indexer::verify::checks::CheckResult> {
-    run_on_real_router(app, move |ctx| {
+    run_on_real_router(app, None, move |ctx| {
+        check.run(
+            ctx,
+            &ckbadger_indexer::verify::checks::ProgressReporter::new(None),
+        )
+    })
+    .await
+}
+
+/// [`run_check_on_real_router`] with the node RPC at `rpc_url` (a check that
+/// reads the node as well as the API: lane "protocol drift", V).
+pub(crate) async fn run_check_on_real_router_with_rpc(
+    app: axum::Router,
+    rpc_url: String,
+    check: Box<dyn ckbadger_indexer::verify::checks::Check>,
+) -> anyhow::Result<ckbadger_indexer::verify::checks::CheckResult> {
+    run_on_real_router(app, Some(rpc_url), move |ctx| {
         check.run(
             ctx,
             &ckbadger_indexer::verify::checks::ProgressReporter::new(None),
@@ -1840,9 +1856,11 @@ pub(crate) async fn run_check_on_real_router(
 }
 
 /// Serve the production router `app` and run `work`, a check's own code,
-/// against it over HTTP as `ckbadger verify` does.
+/// against it over HTTP as `ckbadger verify` does, with the node RPC at
+/// `rpc_url` when one is given.
 async fn run_on_real_router<T: Send + 'static>(
     app: axum::Router,
+    rpc_url: Option<String>,
     work: impl FnOnce(&ckbadger_indexer::verify::checks::CheckContext) -> T + Send + 'static,
 ) -> T {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1852,7 +1870,7 @@ async fn run_on_real_router<T: Send + 'static>(
         let ctx = ckbadger_indexer::verify::checks::CheckContext {
             network: ckbadger_common::hardfork::NETWORK_MAINNET,
             api_url: format!("http://{address}/api/v1"),
-            rpc_url: None,
+            rpc_url,
             explorer_url: None,
             http: reqwest::blocking::Client::new(),
             sample_count: 10,
@@ -2001,7 +2019,9 @@ async fn the_code_index_walk_reads_the_real_export_each_row_once_in_key_order() 
     batch.commit().unwrap();
     let app = create_router(test_config(store)).await;
 
-    let rows = run_on_real_router(app, walk_code_index).await.unwrap();
+    let rows = run_on_real_router(app, None, walk_code_index)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 72, "{rows:#?}");
     let keys: Vec<String> = rows.iter().map(|row| row.key_hex().unwrap()).collect();
     let mut sorted = keys.clone();

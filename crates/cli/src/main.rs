@@ -2613,10 +2613,13 @@ mod tests {
         batch.put_unreadable_protocol_outpoint(
             &tx,
             0,
+            // A `.cell` name whose first byte is one the read does not know
+            // (0x05; lane "protocol drift", V: it was layout 4's, which the
+            // read reads now).
             &ckbadger_store::UnreadableProtocolMarker::new(
                 protocol_code::DOTCELL_NAME,
                 reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
-                4,
+                5,
             )
             .unwrap(),
         );

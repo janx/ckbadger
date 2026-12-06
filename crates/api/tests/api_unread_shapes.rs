@@ -935,13 +935,16 @@ async fn name_feed(synced: &Synced, name: &str) -> Vec<(u64, String)> {
 /// state disagrees with canonical versions") and the `.cell` list of live
 /// names answered 500 ("live .cell name missing outpoint index"). Every one
 /// answers on both paths, and says the name is at the state the read last
-/// read.
+/// read. Re-pointed (lane "protocol drift", V): the unreadable cells' first
+/// byte is 0x05, one the read does not know (it was 4, layout 4's, which the
+/// read reads now: the real `up1127consent` reads as two edits,
+/// `api_dotcell_layouts`).
 #[tokio::test]
 async fn a_frozen_name_whose_unreadable_cell_is_spent_into_another_answers_every_route() {
     let (chain, blocks) = name_chain(&[
         (&[], &[("frozen", 3, EXPIRY)]),
-        (&[(1, 0)], &[("frozen", 4, EXPIRY)]),
-        (&[(2, 0)], &[("frozen", 4, EXPIRY)]),
+        (&[(1, 0)], &[("frozen", 0x05, EXPIRY)]),
+        (&[(2, 0)], &[("frozen", 0x05, EXPIRY)]),
     ]);
     let node = node_of(&blocks);
     let freeze = format!("0x{}", hex::encode(chain.tx_hash(step_tag(2))));
@@ -1011,15 +1014,18 @@ async fn a_frozen_name_whose_unreadable_cell_is_spent_into_another_answers_every
     }
 }
 
-/// Testnet's `v3-first-name`: frozen by a rewrite whose first byte is 0x83
-/// (a layout byte the read refuses, block 2), read again by a renew whose
-/// output's first byte is 0x03 (block 3). Every answer of the name is 200 on
-/// both paths, and its feed says `unread` then `renew`.
+/// Testnet's `v3-first-name`'s shape: frozen by a rewrite whose first byte
+/// the read refuses (block 2), read again by a renew whose output's first
+/// byte is 0x03 (block 3). Every answer of the name is 200 on both paths,
+/// and its feed says `unread` then `renew`. Re-pointed (lane "protocol
+/// drift", V): the rewrite's first byte is 0x85, one the read does not know
+/// (it was 0x83, layout 3 with the first byte's high bit, which the read
+/// reads now: the real pair is an edit and a renew, `api_dotcell_layouts`).
 #[tokio::test]
 async fn a_frozen_name_read_again_by_a_renew_answers_every_route() {
     let (chain, blocks) = name_chain(&[
         (&[], &[("again", 0x03, EXPIRY)]),
-        (&[(1, 0)], &[("again", 0x83, EXPIRY)]),
+        (&[(1, 0)], &[("again", 0x85, EXPIRY)]),
         (&[(2, 0)], &[("again", 0x03, EXPIRY + 365 * DAY)]),
     ]);
     let node = node_of(&blocks);
@@ -1210,7 +1216,9 @@ fn rpc_script(script: &Script) -> ckb_store_reader::RpcScript {
 }
 
 /// The node's answer for a transaction of the chain.
-fn rpc_tx(tx: &ckbadger_indexer::rpc::TransactionView) -> ckb_store_reader::RpcTransactionView {
+pub(crate) fn rpc_tx(
+    tx: &ckbadger_indexer::rpc::TransactionView,
+) -> ckb_store_reader::RpcTransactionView {
     ckb_store_reader::RpcTransactionView {
         hash: tx.hash.clone(),
         version: tx.version.clone(),
@@ -1241,7 +1249,7 @@ fn rpc_tx(tx: &ckbadger_indexer::rpc::TransactionView) -> ckb_store_reader::RpcT
     }
 }
 
-fn hash32(hex_hash: &str) -> [u8; 32] {
+pub(crate) fn hash32(hex_hash: &str) -> [u8; 32] {
     hex::decode(hex_hash.trim_start_matches("0x"))
         .unwrap()
         .try_into()
@@ -1251,9 +1259,9 @@ fn hash32(hex_hash: &str) -> [u8; 32] {
 /// The node of a chain whose pool holds one pending transaction: every
 /// committed transaction answers with its block, the pending one as
 /// pending.
-struct ChainPool {
-    lookups: std::collections::HashMap<[u8; 32], ckbadger_api::pool::PoolTxLookup>,
-    pending: [u8; 32],
+pub(crate) struct ChainPool {
+    pub(crate) lookups: std::collections::HashMap<[u8; 32], ckbadger_api::pool::PoolTxLookup>,
+    pub(crate) pending: [u8; 32],
 }
 
 #[async_trait::async_trait]
@@ -1377,12 +1385,14 @@ async fn pending_dotcell_actions(
 /// readable, renewed) reads in the tx-pool mirror as the indexer records it
 /// once committed, never as a registration: the mirror passes the frozen
 /// item from its row, by the way-back rule, with the frozen holder the mark's
-/// lock hash, as the live path does.
+/// lock hash, as the live path does. Re-pointed (lane "protocol drift", V):
+/// the frozen cell's first byte is 0x85, one the read does not know (it was
+/// 0x83, which the read reads now).
 #[tokio::test]
 async fn a_pending_reread_of_a_frozen_name_reads_as_the_indexer_records_it() {
     let (chain, blocks) = name_chain(&[
         (&[], &[("again", 0x03, EXPIRY)]),
-        (&[(1, 0)], &[("again", 0x83, EXPIRY)]),
+        (&[(1, 0)], &[("again", 0x85, EXPIRY)]),
         (&[(2, 0)], &[("again", 0x03, EXPIRY + 365 * DAY)]),
     ]);
     let committed = committed_dotcell_actions(&blocks, &chain, 3).await;
@@ -1401,14 +1411,15 @@ async fn a_pending_reread_of_a_frozen_name_reads_as_the_indexer_records_it() {
 /// (`/addresses/{addr}/dotcell-names`) mark a frozen name with its row's
 /// mark, the row form every list row carries, and a read name with `null`.
 /// Blocks: 1 registers `kept`, 2 registers `frozen`, 3 rewrites `frozen`
-/// into a layout the read refuses; both names are held by the same owner
-/// prefix.
+/// into a first byte the read refuses (0x05; re-pointed by lane "protocol
+/// drift", V, from 4, which the read reads now); both names are held by the
+/// same owner prefix.
 #[tokio::test]
 async fn an_addresss_dotcell_names_mark_the_frozen_name_and_not_the_read_one() {
     let (_, blocks) = name_chain(&[
         (&[], &[("kept", 3, EXPIRY)]),
         (&[], &[("frozen", 3, EXPIRY)]),
-        (&[(2, 0)], &[("frozen", 4, EXPIRY)]),
+        (&[(2, 0)], &[("frozen", 0x05, EXPIRY)]),
     ]);
     let node = node_of(&blocks);
     let owner = format!(

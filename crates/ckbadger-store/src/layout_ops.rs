@@ -498,6 +498,17 @@ use rocksdb::DB;
 ///   changing nothing of a row already consumed; a Spore and a Cluster of
 ///   one id stop both paths alike; a `.cell` expiry that goes down is a
 ///   `dotcell:expiry_decrease` action where both paths stopped.
+///   Lane V (the same layout, unreleased): the read knows `.cell` data
+///   layouts 3 and 4 (first bytes 0x03, 0x04, 0x83, 0x84), so testnet's names
+///   of layout 4 are names, not ordinary cells. A `.cell` row
+///   (`IdentityExtra::DotCell`) keeps the data's first byte (`first_byte`,
+///   where `layout_version` was) and its owner and manager at the width the
+///   chain stores them (`owner`, `manager`: a `ParticipantId`, a 20-byte
+///   prefix under layout 3, the whole lock hash under layout 4, where
+///   `owner_hash20` and `manager_hash20` were), and a live layout-4 name's
+///   `owner_lock_hash` is its owner's whole lock hash; the owner index and
+///   the holder counts still key a name by its owner's first 20 bytes. Every
+///   `.cell` row's bytes change.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash

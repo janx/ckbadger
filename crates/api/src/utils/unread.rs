@@ -25,7 +25,7 @@ pub struct UnreadableReasonResponse {
     pub protocol: &'static str,
     /// The reason's stable code (`ckbadger_store::unread::reason_code`).
     pub reason_code: u8,
-    /// The number the reason names (a width in bytes, a layout version byte,
+    /// The number the reason names (a width in bytes, a `.cell` name's first byte,
     /// …), 0 for a reason that names none.
     pub detail: u64,
     /// The reason in words.
@@ -321,21 +321,24 @@ mod tests {
         (dir, store)
     }
 
-    fn layout_4() -> UnreadableProtocolCell {
+    /// The read's verdict on a `.cell` name whose first byte is 0x05, one it
+    /// does not know. Re-pointed (lane "protocol drift", V): it was layout
+    /// 4's first byte, which the read reads now.
+    fn unknown_first_byte() -> UnreadableProtocolCell {
         UnreadableProtocolCell {
             protocol: ckbadger_indexer::parser::protocol_cell::DOTCELL_NAME,
             reason: UnreadableReason::DotCellName(DotCellNameError::UnsupportedLayout {
-                version: 4,
+                first_byte: 0x05,
             }),
             infrastructure: false,
         }
     }
 
-    fn layout_4_marker() -> UnreadableProtocolMarker {
+    fn unknown_first_byte_marker() -> UnreadableProtocolMarker {
         UnreadableProtocolMarker::new(
             protocol_code::DOTCELL_NAME,
             reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
-            4,
+            5,
         )
         .unwrap()
     }
@@ -366,39 +369,39 @@ mod tests {
         let (_dir, store) = store();
         let tx = [0x13u8; 32];
         let mut batch = StoreBatch::new(&store);
-        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &unknown_first_byte_marker());
         batch.put_unreadable_protocol_outpoint(
             &tx,
             1,
             &UnreadableProtocolMarker::new(
                 protocol_code::DOTCELL_NAME,
                 reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
-                5,
+                6,
             )
             .unwrap(),
         );
         batch.commit().unwrap();
-        let answer = unreadable_cell(&store, &tx, 0, &layout_4()).unwrap();
+        let answer = unreadable_cell(&store, &tx, 0, &unknown_first_byte()).unwrap();
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             serde_json::json!({
                 "protocolCode": 9,
                 "protocol": ".cell name",
                 "reasonCode": 22,
-                "detail": 4,
-                "reason": "dotcell layout version 4 unsupported (expected 3)",
+                "detail": 5,
+                "reason": "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)",
                 "infrastructure": false,
             })
         );
-        for (index, recorded) in [(1, "detail: 5"), (2, "None")] {
-            let error = unreadable_cell(&store, &tx, index, &layout_4())
+        for (index, recorded) in [(1, "detail: 6"), (2, "None")] {
+            let error = unreadable_cell(&store, &tx, index, &unknown_first_byte())
                 .unwrap_err()
                 .to_string();
             assert!(
                 error.contains(&format!("{}:{index}", hex::encode(tx))),
                 "{error}"
             );
-            assert!(error.contains("dotcell layout version 4"), "{error}");
+            assert!(error.contains("dotcell first byte 0x05"), "{error}");
             assert!(error.contains(recorded), "{error}");
         }
     }
@@ -414,8 +417,8 @@ mod tests {
         let mut batch = StoreBatch::new(&store);
         put_tx(&mut batch, tx, 23_206_788, 1, 3);
         put_tx(&mut batch, plain, 23_206_790, 0, 1);
-        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
-        batch.put_unreadable_protocol_outpoint(&tx, 2, &layout_4_marker());
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &unknown_first_byte_marker());
+        batch.put_unreadable_protocol_outpoint(&tx, 2, &unknown_first_byte_marker());
         batch.commit().unwrap();
         let mark = |block_number, tx_index| UnreadMark {
             block_number,
@@ -436,8 +439,14 @@ mod tests {
                 .map(|cell| (cell.output_index, cell.reason.reason.as_str()))
                 .collect::<Vec<_>>(),
             vec![
-                (0, "dotcell layout version 4 unsupported (expected 3)"),
-                (2, "dotcell layout version 4 unsupported (expected 3)"),
+                (
+                    0,
+                    "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+                ),
+                (
+                    2,
+                    "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+                ),
             ]
         );
         let missing = mark_response(&store, &mark(23_206_788, 2))

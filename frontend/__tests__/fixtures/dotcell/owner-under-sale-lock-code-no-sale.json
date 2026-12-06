@@ -5,6 +5,7 @@
   "createdAtBlock": 20518306,
   "createdAtTx": "0xd1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
   "expiredAt": 1821507678,
+  "firstByte": "0x03",
   "graceEndsAt": 1824099678,
   "identityId": "0x62d71147ac82b83c8531126cacb0d2f072bfd94a",
   "isLive": true,

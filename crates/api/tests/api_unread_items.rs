@@ -13,7 +13,9 @@
 //! consumes four of them (the second Spore too) and creates, under each one's
 //! type script, a cell the read refuses (a Spore's data that is no SporeData,
 //! an m-NFT token's data too short, a `.bit Cell`'s data that names no
-//! account, a `.cell` name in data layout 4: the testnet case of 2026-11-29);
+//! account, a `.cell` name whose first byte the read does not know: 0x05,
+//! re-pointed by lane "protocol drift", V, from data layout 4's 0x04, the
+//! testnet case of 2026-11-29, which the read reads now);
 //! block 3 (the live path) spends the second Spore's unreadable cell and
 //! creates it readable again, held by another lock. Blocks 0 to 2 are
 //! bulk-synced.
@@ -142,7 +144,9 @@ fn fixture() -> (Chain, Vec<BlockResponseWithCycles>) {
             typed(500, HOLDER, spore_type(&FROZEN_SPORE), b"no spore"),
             typed(500, HOLDER, mnft_token_type(), &[0x01]),
             typed(500, HOLDER, bit_cell_type(), &[1, 2, 3]),
-            dotcell_name_of_layout("frozen", 4),
+            // Re-pointed (lane "protocol drift", V): 0x05, a first byte the
+            // read does not know (it was 4, layout 4's, which it reads now).
+            dotcell_name_of_layout("frozen", 0x05),
             typed(500, HOLDER, spore_type(&REREAD_SPORE), b"no spore"),
             plain(FUND - 1, 0x21),
         ],
@@ -261,7 +265,7 @@ fn detail_mark(chain: &Chain) -> serde_json::Value {
             cell(freeze::SPORE, 1, "Spore", 2, 8, "data (8 bytes) is not a SporeData table"),
             cell(freeze::TOKEN, 5, "m-NFT token", 11, 1, "data (1 bytes) is not m-NFT token data"),
             cell(freeze::BIT_CELL, 7, ".bit Cell", 14, 3, "data (3 bytes) names no .bit account"),
-            cell(freeze::NAME, 9, ".cell name", 22, 4, "dotcell layout version 4 unsupported (expected 3)"),
+            cell(freeze::NAME, 9, ".cell name", 22, 5, "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"),
             cell(freeze::REREAD_SPORE, 1, "Spore", 2, 8, "data (8 bytes) is not a SporeData table"),
         ],
     })
@@ -664,6 +668,6 @@ async fn the_protocol_reads_count_the_unread_items() {
     }
     assert_eq!(
         protocol("dotcell-account")["unreadableCells"]["first"]["reason"],
-        "dotcell layout version 4 unsupported (expected 3)"
+        "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
     );
 }

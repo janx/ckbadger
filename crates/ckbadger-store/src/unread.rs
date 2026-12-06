@@ -92,7 +92,9 @@ pub mod reason_code {
     pub const DOTCELL_FOREIGN_NAMESPACE: u8 = 20;
     /// `.cell` name: data of `detail` bytes, shorter than the header.
     pub const DOTCELL_DATA_TOO_SHORT: u8 = 21;
-    /// `.cell` name: a layout version byte the read does not know, `detail`.
+    /// `.cell` name: a first byte that is no data layout the read knows,
+    /// `detail` that byte as the chain has it (the read knows 0x03, 0x04,
+    /// 0x83, 0x84: layouts 3 and 4, with or without the byte's high bit).
     pub const DOTCELL_UNSUPPORTED_LAYOUT: u8 = 22;
     /// `.cell` name: the label is not UTF-8; `detail` is the length of its
     /// valid prefix.
@@ -204,11 +206,13 @@ pub fn protocol_name(protocol: u8) -> Result<&'static str> {
 /// Where the read's own text (`ckbadger_indexer::parser::protocol_cell::
 /// UnreadableReason`'s `Display`, the log line) needs nothing but the code
 /// and the detail, these are its words, letter for letter (the indexer's test
-/// holds them together). Five reasons' text names what the store does not
+/// holds them together). Six reasons' text names what the store does not
 /// keep (a type script, two namespaces, two hashes, a decoder's message, the
-/// length of an invalid UTF-8 sequence); they keep general words:
+/// length of an invalid UTF-8 sequence, the header length a `.cell` name of
+/// its first byte's layout needs); they keep general words:
 /// [`reason_code::MNFT_NOT_A_DEPLOYMENT`],
 /// [`reason_code::DOTCELL_FOREIGN_NAMESPACE`],
+/// [`reason_code::DOTCELL_DATA_TOO_SHORT`],
 /// [`reason_code::DOTCELL_LABEL_NOT_UTF8`],
 /// [`reason_code::DOTCELL_RECORDS_MISMATCH`],
 /// [`reason_code::DOTCELL_RECORDS_UNREADABLE`]. The DAS root AccountCell
@@ -245,10 +249,10 @@ pub fn reason_words(reason: u8, detail: u64) -> Result<String> {
         DOTBIT_ACCOUNT_ID_WIDTH => format!("account id is {detail} bytes, expected 20"),
         DOTCELL_NAMESPACE_WIDTH => format!("type args are {detail} bytes, a .cell namespace is 20"),
         DOTCELL_FOREIGN_NAMESPACE => "type args are not this network's .cell namespace".into(),
-        DOTCELL_DATA_TOO_SHORT => format!("dotcell name data too short: len={detail} need>=98"),
-        DOTCELL_UNSUPPORTED_LAYOUT => {
-            format!("dotcell layout version {detail} unsupported (expected 3)")
-        }
+        DOTCELL_DATA_TOO_SHORT => format!("dotcell name data too short: len={detail}"),
+        DOTCELL_UNSUPPORTED_LAYOUT => format!(
+            "dotcell first byte 0x{detail:02x} unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+        ),
         DOTCELL_LABEL_NOT_UTF8 => format!("dotcell label is not UTF-8 from index {detail}"),
         DOTCELL_NO_OWN_WITNESS => "no witness at its output index".into(),
         DOTCELL_RECORDS_MISMATCH => "records: dotcell records hash mismatch".into(),
@@ -586,9 +590,17 @@ mod tests {
             assert!(!reason_words(reason, 7).unwrap().is_empty(), "{reason}");
             assert!(!protocol_name(protocol).unwrap().is_empty(), "{protocol}");
         }
+        // Re-pinned (lane "protocol drift", V): the read knows the first
+        // bytes 0x03, 0x04, 0x83 and 0x84, so the words of a stored
+        // unsupported first byte are pinned on one it does not know (0x05).
         assert_eq!(
-            reason_words(reason_code::DOTCELL_UNSUPPORTED_LAYOUT, 4).unwrap(),
-            "dotcell layout version 4 unsupported (expected 3)"
+            reason_words(reason_code::DOTCELL_UNSUPPORTED_LAYOUT, 5).unwrap(),
+            "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+        );
+        assert_eq!(
+            reason_words(reason_code::DOTCELL_DATA_TOO_SHORT, 104).unwrap(),
+            "dotcell name data too short: len=104",
+            "the header length needed is the layout's, which the store does not keep"
         );
         assert_eq!(
             protocol_name(protocol_code::DOTCELL_NAME).unwrap(),

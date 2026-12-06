@@ -68,10 +68,11 @@ pub(crate) struct ObjectOwner {
     spore_hourly_transfers: BTreeMap<Vec<u8>, i64>,
     did_owner_counts: BTreeMap<Vec<u8>, i64>,
     dotcell_agg: Option<IdentityCollectionAggregate>,
-    /// Per-owner live counts keyed by the 20-byte owner prefix the chain
-    /// stores, NOT by a lock hash.
+    /// Per-owner live counts keyed by the owner's 20-byte prefix (the whole
+    /// owner under data layout 3, the first 20 bytes of the whole lock hash
+    /// under layout 4), NOT by a lock hash.
     dotcell_owner_counts: BTreeMap<Vec<u8>, i64>,
-    /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner_hash20 ‖ name_id.
+    /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner prefix ‖ name_id.
     dotcell_name_by_owner: BTreeSet<Vec<u8>>,
     dotcell_rings: BTreeMap<Vec<u8>, DotCellRingRoot>,
     dotbit_owner_counts: BTreeMap<Vec<u8>, i64>,
@@ -1759,7 +1760,7 @@ impl ObjectOwner {
             .as_ref()
             .filter(|_| was_live)
             .map(|entry| match &entry.extra {
-                IdentityExtra::DotCell { owner_hash20, .. } => Ok(owner_hash20.to_vec()),
+                IdentityExtra::DotCell { owner, .. } => Ok(owner.prefix20().to_vec()),
                 other => Err(anyhow!(
                     "dotcell identity 0x{} carries {:?} instead of DotCell extra",
                     hex::encode(&id),
@@ -1772,13 +1773,16 @@ impl ObjectOwner {
             name,
             tx.timestamp_ms,
         )?;
+        // The owner index and the holder counts key a name by its owner's
+        // 20-byte prefix, under either layout.
+        let new_owner20 = name.owner.prefix20();
 
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
                 unread: None,
                 standard: IdentityStandard::DotCell,
-                owner_lock_hash: None,
+                owner_lock_hash: crate::db::writer::dotcell::dotcell_owner_lock_hash(name),
                 name: Some(format!("{}.cell", name.label)),
                 is_live: true,
                 created_at_block: match existing.as_ref() {
@@ -1792,10 +1796,10 @@ impl ObjectOwner {
                 extra: IdentityExtra::DotCell {
                     label: name.label.clone(),
                     namespace_args: facts.namespace_args,
-                    layout_version: name.layout_version,
+                    first_byte: name.first_byte,
                     expired_at: name.expired_at,
-                    owner_hash20: name.owner_hash20,
-                    manager_hash20: name.manager_hash20,
+                    owner: name.owner,
+                    manager: name.manager,
                     next_id: name.next_id,
                     records_hash: name.records_hash,
                     records: facts.records.clone(),
@@ -1805,13 +1809,13 @@ impl ObjectOwner {
         );
 
         if let Some(old) = old_owner20.as_deref() {
-            if old != name.owner_hash20 {
+            if old != new_owner20 {
                 self.dotcell_name_by_owner
                     .remove(&keys::encode_dotcell_name_by_owner_key(old, &name.id)[..]);
             }
         }
         self.dotcell_name_by_owner
-            .insert(keys::encode_dotcell_name_by_owner_key(&name.owner_hash20, &name.id).to_vec());
+            .insert(keys::encode_dotcell_name_by_owner_key(&new_owner20, &name.id).to_vec());
 
         if existing.is_none() {
             if let Some(parent) = name.parent_id() {
@@ -1864,7 +1868,7 @@ impl ObjectOwner {
             dotcell_owner_counts,
             "dotcell",
             old_owner20.as_deref(),
-            Some(&name.owner_hash20[..]),
+            Some(&new_owner20[..]),
             agg,
         )?;
         self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &name.id, cell, None)?;
@@ -1893,16 +1897,18 @@ impl ObjectOwner {
             );
         }
         let old_owner20 = match &entry.extra {
-            IdentityExtra::DotCell { owner_hash20, .. } => *owner_hash20,
+            IdentityExtra::DotCell { owner, .. } => owner.prefix20(),
             other => bail!(
                 "dotcell identity 0x{} carries {:?} instead of DotCell extra",
                 hex::encode(id),
                 std::mem::discriminant(other)
             ),
         };
-        // `owner_hash20` stays as it was so a recycled name still shows its
-        // last owner; only the live index and counters drop it.
+        // The extra's owner stays as it was so a recycled name still shows
+        // its last owner; the live index and counters drop it, and so does
+        // `owner_lock_hash` (a current holder's only), as the live consume.
         entry.is_live = false;
+        entry.owner_lock_hash = None;
 
         self.dotcell_name_by_owner
             .remove(&keys::encode_dotcell_name_by_owner_key(&old_owner20, id)[..]);

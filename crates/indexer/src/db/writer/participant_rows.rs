@@ -52,19 +52,25 @@ pub fn addr_tx_rows(
     Ok(rows)
 }
 
-/// The prefixes of participants that hold no cell in this transaction.
+/// The 20-byte prefix of every participant that holds no cell in this
+/// transaction: a party a protocol named, by a 20-byte prefix (a `.cell` name
+/// of data layout 3) or by a whole lock hash (a `.cell` name of layout 4, a
+/// frozen holder reading back, store layout 15).
 ///
-/// These are the participations `addr_balance.txs_count` cannot see, so they are
-/// what `CF_ADDR_PREFIX_STATS` counts.
+/// These are the participations `addr_balance.txs_count` cannot see, so they
+/// are what `CF_ADDR_PREFIX_STATS` counts, under the party's first 20 bytes;
+/// `CkbadgerStore::address_tx_count` adds the two, so an address's count is
+/// the rows its transaction list pages through: its `addr_txs` rows (a
+/// whole-hash named party's among them) and its prefix's `addr_txs_by_prefix`
+/// rows. The ONE counting of named participations: live sync and bulk build
+/// call it.
 pub fn standalone_prefixes(actions: &TxActions, io: &[ParticipantIo]) -> Vec<[u8; 20]> {
     actions
         .participants
         .iter()
         .zip(io)
-        .filter_map(|(p, io)| match p.id {
-            ParticipantId::LockPrefix(pf) if !io.has_inputs && !io.has_outputs => Some(pf),
-            _ => None,
-        })
+        .filter(|(_, io)| !io.has_inputs && !io.has_outputs)
+        .map(|(p, _)| p.id.prefix20())
         .collect()
 }
 
@@ -156,6 +162,71 @@ mod tests {
         assert_eq!(rows[2].1.capacity_change, 0);
         assert_eq!(rows[2].1.tags, TAG_IDENTITY);
         assert_eq!(standalone_prefixes(&actions, &io), vec![[0x33u8; 20]]);
+    }
+
+    /// A party named by its whole lock hash that holds no cell here (a `.cell`
+    /// name of data layout 4, a frozen holder: store layout 15) has its
+    /// `addr_txs` row and is counted under its first 20 bytes, as a named
+    /// prefix party is; a whole-hash party that holds a cell is counted by
+    /// its balance row, not here. Red on e1f59c96: only prefix parties were
+    /// counted, so such an address listed one row more than it counted.
+    #[test]
+    fn a_whole_hash_party_holding_no_cell_is_counted_under_its_prefix() {
+        let mut whole = [0x44u8; 32];
+        whole[31] = 0x01;
+        let actions = TxActions {
+            participants: vec![
+                ParticipantDelta {
+                    id: ParticipantId::Lock([0x11; 32]),
+                    ckb_delta: -100,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: 0,
+                    roles: 0,
+                },
+                ParticipantDelta {
+                    id: ParticipantId::Lock(whole),
+                    ckb_delta: 0,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: TAG_IDENTITY,
+                    roles: participant_roles::OWNER_TO,
+                },
+                ParticipantDelta {
+                    id: ParticipantId::LockPrefix([0x33; 20]),
+                    ckb_delta: 0,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: TAG_IDENTITY,
+                    roles: participant_roles::OWNER_FROM,
+                },
+            ],
+            ..test_tx_actions(7, 1)
+        };
+        let io = vec![
+            ParticipantIo {
+                has_inputs: true,
+                has_outputs: true,
+            },
+            ParticipantIo {
+                has_inputs: false,
+                has_outputs: false,
+            },
+            ParticipantIo {
+                has_inputs: false,
+                has_outputs: false,
+            },
+        ];
+        let rows = addr_tx_rows(&actions, &io).unwrap();
+        assert_eq!(rows[1].0, ParticipantId::Lock(whole));
+        assert_eq!(rows[1].1.tx_type_str(), "named");
+        let mut prefix = [0u8; 20];
+        prefix.copy_from_slice(&whole[..20]);
+        assert_eq!(
+            standalone_prefixes(&actions, &io),
+            vec![prefix, [0x33u8; 20]],
+            "every party holding no cell, by its first 20 bytes"
+        );
     }
 
     #[test]

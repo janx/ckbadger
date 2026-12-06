@@ -174,9 +174,9 @@
       "segments": [
         {
           "end": 1,
-          "humanValue": "3",
-          "label": "layout_version",
-          "meaning": "Layout version (u8)",
+          "humanValue": "0x03: layout 3, high bit 0",
+          "label": "first_byte",
+          "meaning": "First byte: its low seven bits are the data layout; its high bit is kept as the chain has it",
           "start": 0
         },
         {

@@ -626,7 +626,8 @@ pub const CF_LOCK_SCRIPTS: &str = "lock_scripts";
 pub const CF_ADDR_TXS_BY_PREFIX: &str = "addr_txs_by_prefix";
 /// Per-prefix participation counters for protocol-named parties holding no cell.
 pub const CF_ADDR_PREFIX_STATS: &str = "addr_prefix_stats";
-/// `.cell` names held by a 20-byte owner prefix: owner_hash20 + name_id -> empty.
+/// `.cell` names held by a 20-byte owner prefix: owner prefix (an owner's first
+/// 20 bytes under either data layout) + name_id -> empty.
 pub const CF_DOTCELL_NAME_BY_OWNER: &str = "dotcell_name_by_owner";
 /// One row per `.cell` namespace: the uniqueness ring's root cell.
 pub const CF_DOTCELL_RING: &str = "dotcell_ring";

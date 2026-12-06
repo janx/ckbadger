@@ -1126,10 +1126,10 @@ async fn dotcell_name_cell_app_with(
                 extra: IdentityExtra::DotCell {
                     label: "support".into(),
                     namespace_args: namespace.as_slice().try_into().unwrap(),
-                    layout_version: 3,
+                    first_byte: 3,
                     expired_at: 0,
-                    owner_hash20: [0; 20],
-                    manager_hash20: [0; 20],
+                    owner: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
+                    manager: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
                     next_id: [0; 20],
                     records_hash: [0; 32],
                     records: vec![],
@@ -1236,9 +1236,14 @@ async fn test_cell_detail_of_an_undecodable_dotcell_cell_is_an_ordinary_cell() {
         json["dataAnalysis"]
     );
     assert_eq!(json["protocolScript"]["type"], "dotcell-account");
+    // Re-pinned (lane "protocol drift", V): the store keeps the length the
+    // read found, not the header length it needed, which is the layout's of
+    // the first byte (98 under layout 3, 122 under layout 4); the words the
+    // API answers from the store say the length alone (it was "len=97
+    // need>=98", while the read knew layout 3 alone).
     assert_eq!(
         json["unreadable"]["reason"],
-        "dotcell name data too short: len=97 need>=98"
+        "dotcell name data too short: len=97"
     );
 }
 
@@ -3169,10 +3174,10 @@ async fn test_address_dotcell_names_lists_names_owned_by_prefix() {
                     extra: IdentityExtra::DotCell {
                         label: label.to_string(),
                         namespace_args: [0xb4; 20],
-                        layout_version: 3,
+                        first_byte: 3,
                         expired_at: 1_821_507_678,
-                        owner_hash20: owner,
-                        manager_hash20: owner,
+                        owner: ckbadger_store::types::ParticipantId::LockPrefix(owner),
+                        manager: ckbadger_store::types::ParticipantId::LockPrefix(owner),
                         next_id: [0x65; 20],
                         records_hash: [0x72; 32],
                         records: Vec::new(),

@@ -118,8 +118,9 @@ binary, its code cell and the block that created it: the reading was not checked
 binary, which proves no row wrong. So does one running another family's binary (the route's
 `registered` is "listed for the protocol's family", lane X, and the binary's own family is another
 family's): its finding says "runs {family}'s binary …" instead of "which the registry does not
-list", and the check's detail counts the two apart. It is not `fail` because on testnet it is the standing state
-(the registry lists one `.cell` binary there), and a check that is always red is not read. No item
+list", and the check's detail counts the two apart. It is not `fail` because a Type ID upgrade the registry has not listed yet is a
+standing state for as long as nobody lists it (testnet's `.cell` Type ID was one until lane
+"protocol drift", V listed its three binaries of 2026-11), and a check that is always red is not read. No item
 protocol's Type ID reference running a binary on the network (none deployed there, or every one
 retired) is `notApplicable`. A data-hash reference is its own binary and listed by definition.
 What it cannot see: a change of the rules a registered binary enforces (the registry entry is the
@@ -134,7 +135,9 @@ finding per (protocol, reason) naming how many are live and the first live one's
 block. Such a cell is not an indexing error (ruling A: an ordinary cell), but a part of the chain
 this explorer does not read, and an item whose successor it is stays at its last readable state
 (the unread mark): on mainnet the whole-chain bulk log of 2026-12-02 named none, so a `fail` there
-is news; on testnet it is the `.cell` layout 4 until the read knows it.
+is news; on testnet the `.cell` name cells of data layout 4 and of the first byte's high bit were
+such cells until the read knew them (lane "protocol drift", V: a store synced with that read holds
+none of the 176 a testnet bed of 2026-12-06 named).
 
 `script_reference_live_cells_consistency` (S41) holds a script's figures to its own cells. For
 every code hash in `/stats/activity-summary-24h` `scriptCounts`, by each of its four hash types, the
@@ -289,7 +292,12 @@ a 404 from `GET assets/identities/dotcell` makes each check `notApplicable` (no
 `.cell` deployment on this network); any other failure of that read is `error`.
 `dotcell_records_hash_parity` samples `--sample-count` names (at most 20), and
 `dotcell_owner_index_consistency` reads each resolvable owner's whole
-`/dotcell-names` list, page by page, before comparing it with the counter.
+`/dotcell-names` list, page by page, before comparing it with the counter. The
+counter keys an owner by the first 20 bytes of its lock hash under both data
+layouts; the list keeps a layout 4 name only when its whole owner is the
+address's lock hash, so the two agree on every chain (no two locks share 20
+bytes). The four checks run against the real routes over a ring of one name of
+each first byte (`api_dotcell_layouts`).
 
 | Check                             | What it proves                                                                                                                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

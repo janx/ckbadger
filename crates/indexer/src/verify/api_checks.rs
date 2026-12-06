@@ -2097,8 +2097,10 @@ impl Check for StoreLayoutMatchesBuild {
 /// protocol's), leaves the check `inconclusive`, naming each (protocol,
 /// reference, binary, block) and, for the second, the binary's family: the
 /// reading was not checked against that binary, which proves no row wrong.
-/// Not `fail`: on testnet it is the standing state (the registry lists one
-/// `.cell` binary there), and a check that is always red is not read. With no
+/// Not `fail`: a Type ID upgrade the registry has not listed yet is a standing
+/// state for as long as nobody lists it (testnet's `.cell` Type ID was one
+/// until lane "protocol drift", V listed its binaries of 2026-11), and a check
+/// that is always red is not read. With no
 /// item protocol's Type ID reference running a binary on the network (none
 /// deployed, or every one retired) it is `notApplicable`.
 pub struct ProtocolBinariesRegistered;
@@ -14858,16 +14860,19 @@ mod tests {
 
     /// Answers the two node calls the records-parity check makes with the
     /// real creating transaction of mainnet name `support` (M2, output 1).
-    struct DotCellNodeResponder;
+    /// The node's answers for one real name cell: output `index` of `tx`.
+    struct DotCellNodeResponder {
+        tx: &'static crate::parser::dotcell_fixtures::TxFixture,
+        index: usize,
+    }
 
     impl Respond for DotCellNodeResponder {
         fn respond(&self, request: &Request) -> ResponseTemplate {
-            use crate::parser::test_helpers::real_dotcell as fixture;
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-            let tx = &fixture::M2_REGISTER_SUPPORT;
+            let tx = self.tx;
             let result = match body["method"].as_str().unwrap_or_default() {
                 "get_live_cell" => json!({
-                    "cell": {"data": {"content": tx.outputs[1].data}},
+                    "cell": {"data": {"content": tx.outputs[self.index].data}},
                     "status": "live",
                 }),
                 "get_transaction" => json!({
@@ -14897,8 +14902,19 @@ mod tests {
         unread: bool,
     ) {
         use crate::parser::test_helpers::real_dotcell as fixture;
-        let tx = &fixture::M2_REGISTER_SUPPORT;
-        let data = hex::decode(tx.outputs[1].data.trim_start_matches("0x")).unwrap();
+        mount_dotcell_name(runtime, server, &fixture::M2_REGISTER_SUPPORT, 1, unread);
+    }
+
+    /// [`mount_dotcell_single_name_read`] for output `index` of `tx`, a real
+    /// name cell of any first byte the read knows.
+    fn mount_dotcell_name(
+        runtime: &tokio::runtime::Runtime,
+        server: &MockServer,
+        tx: &'static crate::parser::dotcell_fixtures::TxFixture,
+        index: usize,
+        unread: bool,
+    ) {
+        let data = hex::decode(tx.outputs[index].data.trim_start_matches("0x")).unwrap();
         let name = crate::parser::DotCellParser::parse_name_data(&data).unwrap();
         let id = format!("0x{}", hex::encode(name.id));
         let mark = if unread {
@@ -14953,7 +14969,7 @@ mod tests {
                     "liveOutPoint": if unread {
                         serde_json::Value::Null
                     } else {
-                        json!({"txHash": tx.tx_hash, "index": 1})
+                        json!({"txHash": tx.tx_hash, "index": index})
                     },
                     "unread": mark,
                 }),
@@ -14982,7 +14998,7 @@ mod tests {
                 "assets/identities/dotcell/holders",
                 json!({
                     "data": [{
-                        "ownerHashPrefix": format!("0x{}", hex::encode(name.owner_hash20)),
+                        "ownerHashPrefix": format!("0x{}", hex::encode(name.owner.prefix20())),
                         "address": address,
                         "itemCount": 1,
                     }],
@@ -15004,7 +15020,7 @@ mod tests {
             .await;
             Mock::given(method("POST"))
                 .and(path("/"))
-                .respond_with(DotCellNodeResponder)
+                .respond_with(DotCellNodeResponder { tx, index })
                 .mount(server)
                 .await;
         });
@@ -15075,6 +15091,44 @@ mod tests {
                 result.findings
             );
             assert_eq!(result.items_checked, 1, "{name}");
+        }
+    }
+
+    /// Lane "protocol drift", V: the four `.cell` checks hold on names of data
+    /// layout 4 and on first bytes with the high bit: their ids, `next`, the
+    /// records hash at `[1..33]` and the owner's 20-byte prefix the holders
+    /// and name-list routes key by are where they are under layout 3. Real
+    /// cells: `up1127consent` in layout 4 (T10, 0x04), `deedctl1128` (T21,
+    /// 0x84) and `v3-first-name` (T22, 0x83).
+    #[test]
+    fn dotcell_checks_pass_on_names_of_layout_4_and_with_the_first_bytes_high_bit() {
+        use crate::parser::test_helpers::real_dotcell as fixture;
+        for (tx, index) in [
+            (&fixture::T10_EDIT_INTO_LAYOUT_4, 0),
+            (&fixture::T21_EDIT_RECORDS_04_TO_84, 0),
+            (&fixture::T22_EDIT_RECORDS_BY_MANAGER_03_TO_83, 0),
+        ] {
+            for name in DOTCELL_CHECK_NAMES {
+                let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+                let server = runtime.block_on(MockServer::start());
+                mount_dotcell_name(&runtime, &server, tx, index, false);
+                let check = registered_check(name);
+                let completed = execute_check(
+                    check.as_ref(),
+                    &dotcell_ctx(&server),
+                    &ProgressReporter::new(None),
+                );
+                let result = completed.result.expect("a completed run has a result");
+                assert_eq!(
+                    completed.status,
+                    CheckStatus::Pass,
+                    "{}, {name}: {:?} {:?}",
+                    tx.label,
+                    completed.status_reason,
+                    result.findings
+                );
+                assert_eq!(result.items_checked, 1, "{}, {name}", tx.label);
+            }
         }
     }
 
@@ -15201,9 +15255,11 @@ mod tests {
     /// live one; an answer whose counts do not add up is refused.
     #[test]
     fn f12_fails_on_a_live_cell_an_item_protocols_read_refuses() {
-        let answer =
-            |total: u64, live: u64, first_live: serde_json::Value| -> ProtocolReadsAnswer {
-                serde_json::from_value(json!({
+        let answer = |total: u64,
+                      live: u64,
+                      first_live: serde_json::Value|
+         -> ProtocolReadsAnswer {
+            serde_json::from_value(json!({
                     "network": "testnet",
                     "protocols": [{
                         "familyId": "dotcell-account",
@@ -15213,7 +15269,11 @@ mod tests {
                             "live": live,
                             "byReason": if total == 0 { json!([]) } else { json!([{
                                 "protocol": ".cell name",
-                                "reason": "dotcell layout version 4 unsupported (expected 3)",
+                                // The words the route says of a stored first
+                                // byte the read does not know (lane
+                                // "protocol drift", V: it quoted layout 4's,
+                                // which the read reads now).
+                                "reason": "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)",
                                 "total": total,
                                 "live": live,
                                 "firstLive": first_live,
@@ -15223,7 +15283,7 @@ mod tests {
                     }],
                 }))
                 .unwrap()
-            };
+        };
         let pass = protocol_cells_verdict(&answer(0, 0, serde_json::Value::Null)).unwrap();
         assert_eq!(pass.status, CheckStatus::Pass);
         let spent = protocol_cells_verdict(&answer(3, 0, serde_json::Value::Null)).unwrap();
@@ -15240,7 +15300,7 @@ mod tests {
         assert_eq!(fail.findings.len(), 1);
         assert_eq!(
             fail.findings[0].entity,
-            "dotcell-account · dotcell layout version 4 unsupported (expected 3)"
+            "dotcell-account · dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
         );
         assert_eq!(
             fail.findings[0].details,
