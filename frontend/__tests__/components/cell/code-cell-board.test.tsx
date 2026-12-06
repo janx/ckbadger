@@ -263,6 +263,38 @@ describe('CodeCellBoard', () => {
       screen.getByText(fullText(/^Version 2 · these bytes · not in the registry$/))
     ).toBeInTheDocument();
   });
+  // Lane V's third dispatch, item 9 (the lead's look at 97c3c803, there before this round): USDI
+  // Asset's code cell (testnet 0xaec423c2…204fee:0) names its target as the toolchain writes it,
+  // one 60-character token with no break in it, and the "built with" column scrolled the page
+  // sideways at 390 and at 1280 px. The column holds it: the token breaks inside itself, as a long
+  // hash does on the page (docs/RESPONSIVE_LAYOUT.md, principle 1; jsdom lays nothing out, so the
+  // rule is read off the boxes, as the long-value tests read it).
+  it('lets a long ELF target break inside itself, so the built-with column holds it', () => {
+    const target = 'rv64i2p1_m2p0_a2p1_c2p0_zmmul1p0_zba1p0_zbb1p0_zbc1p0_zbs1p0';
+    if (cell.elf?.status !== 'parsed') throw new Error('fixture');
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          elf: { ...cell.elf, riscvAttributes: { status: 'parsed', arch: target } },
+        }}
+      />
+    );
+    const column = screen.getByTestId('code-built-with');
+    expect(column).toHaveClass('min-w-0');
+    expect(column).toHaveTextContent(`target ${target} · entry 0x20000000000001`);
+    // the innermost box that holds the whole target (its words may be drawn in several pieces)
+    const holder = [...column.querySelectorAll<HTMLElement>('*')]
+      .filter((el) => el.textContent?.includes(target))
+      .find((el) => ![...el.children].some((child) => child.textContent?.includes(target)));
+    if (!holder) throw new Error('no box holds the target');
+    const boxes: HTMLElement[] = [];
+    for (let el: HTMLElement | null = holder; el && el !== column; el = el.parentElement)
+      boxes.push(el);
+    // a box around it lets it break anywhere, and none holds it to one line
+    expect(boxes.some((el) => el.classList.contains('[overflow-wrap:anywhere]'))).toBe(true);
+    expect(boxes.filter((el) => /nowrap/.test(el.className))).toEqual([]);
+  });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.
     const parts = elfParts({ ...cell, data: `0x${'00'.repeat(144)}` } as Cell);
