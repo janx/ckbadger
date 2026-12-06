@@ -4688,6 +4688,11 @@ pub struct AddressDotCellNameResponse {
     pub label: String,
     pub name: String,
     pub expired_at: u64,
+    /// The name's unread mark as its row holds it (`utils::unread::row_mark`,
+    /// the row form every list row carries: `{blockNumber, txIndex}`): a
+    /// transaction made its cell one this explorer's read refuses, and the
+    /// row is the last state it read; `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// `GET /addresses/{addr}/dotcell-names` — the `.cell` names this address owns.
@@ -4765,6 +4770,7 @@ async fn get_address_dotcell_names(
             name: format!("{label}.cell"),
             label,
             expired_at,
+            unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
         });
     }
 
