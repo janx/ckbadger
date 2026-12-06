@@ -954,11 +954,29 @@ fn pds_groups_read(state: &crate::AppState) -> crate::response::ApiResult<Value>
                 super::assets::NftLifecycleStandard::DidCkb,
             )
             .map_err(|(_, error)| anyhow::anyhow!(error.0.message))?;
+            // The document of the live cell the row names: the one created
+            // last (round 2 after the gate, N1: a did:ckb id can have two
+            // live cells).
+            let (live_tx, live_index) = super::assets::get_live_item_outpoints_by_ids(
+                &state.store,
+                &state.append_only_store,
+                ckbadger_store::IdentityStandard::DidCkb,
+                std::slice::from_ref(&id),
+            )
+            .map_err(|(_, error)| anyhow::anyhow!(error.0.message))?
+            .remove(&id)
+            .ok_or_else(|| {
+                anyhow::anyhow!("live DID missing canonical cell: 0x{}", hex::encode(&id))
+            })?;
             let live = versions
                 .iter()
-                .find(|v| v.response.is_live)
+                .find(|v| v.tx_hash == live_tx && v.response.output_index == live_index)
                 .ok_or_else(|| {
-                    anyhow::anyhow!("live DID missing canonical cell: 0x{}", hex::encode(&id))
+                    anyhow::anyhow!(
+                        "live DID 0x{}: its live cell 0x{}:{live_index} is no canonical version",
+                        hex::encode(&id),
+                        hex::encode(&live_tx)
+                    )
                 })?;
             let tx = raw_transaction(state, live)?;
             let hex = &tx.outputs_data[live.response.output_index as usize];

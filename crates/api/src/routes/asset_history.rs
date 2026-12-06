@@ -6,7 +6,7 @@ use axum::{
     routing::get,
     Router,
 };
-use ckbadger_store::{IdentityStandard, ItemById, LiveCellInfo, ObjectStandard};
+use ckbadger_store::{CkbadgerStore, IdentityStandard, ItemById, LiveCellInfo, ObjectStandard};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -88,22 +88,20 @@ struct CellVersionsResponse {
     total: usize,
 }
 
+/// Every out point an item of `standard` ever had (its by-id rows), each
+/// standard's from its own index.
 pub(crate) fn item_outpoints(
-    state: &AppState,
+    store: &CkbadgerStore,
     id: &[u8],
     standard: NftLifecycleStandard,
 ) -> anyhow::Result<Vec<(Vec<u8>, i16)>> {
     match standard {
-        NftLifecycleStandard::MnftToken => state.store.list_mnft_token_outpoints_by_token_id(id),
-        NftLifecycleStandard::DotBit => state.store.list_dotbit_account_outpoints_by_account_id(id),
-        NftLifecycleStandard::BitCell => {
-            state.store.list_item_outpoints_by_id(ItemById::BitCell, id)
-        }
-        NftLifecycleStandard::DidCkb => state.store.list_item_outpoints_by_id(ItemById::DidCkb, id),
-        NftLifecycleStandard::DotCell => {
-            state.store.list_item_outpoints_by_id(ItemById::DotCell, id)
-        }
-        NftLifecycleStandard::Spore => state.store.list_item_outpoints_by_id(ItemById::Spore, id),
+        NftLifecycleStandard::MnftToken => store.list_mnft_token_outpoints_by_token_id(id),
+        NftLifecycleStandard::DotBit => store.list_dotbit_account_outpoints_by_account_id(id),
+        NftLifecycleStandard::BitCell => store.list_item_outpoints_by_id(ItemById::BitCell, id),
+        NftLifecycleStandard::DidCkb => store.list_item_outpoints_by_id(ItemById::DidCkb, id),
+        NftLifecycleStandard::DotCell => store.list_item_outpoints_by_id(ItemById::DotCell, id),
+        NftLifecycleStandard::Spore => store.list_item_outpoints_by_id(ItemById::Spore, id),
     }
 }
 
@@ -339,7 +337,7 @@ pub(crate) fn canonical_versions(
     standard: NftLifecycleStandard,
 ) -> anyhow::Result<Vec<CanonicalCellVersion>> {
     let mut outpoints = Vec::new();
-    for (tx_hash, index) in item_outpoints(state, id, standard)? {
+    for (tx_hash, index) in item_outpoints(&state.store, id, standard)? {
         let context = format!(
             "item=0x{} outpoint=0x{}:{index}",
             hex::encode(id),
@@ -409,8 +407,12 @@ pub(crate) fn parse_item_id(
 /// (both sync paths write the second cell, and each consume of one). A Spore
 /// (a data-hash binary whose source refuses it: the store contradicting
 /// itself) and a `.cell` name (lane S's STOP: what both paths write for its
-/// second live cell is not settled) are one live cell an id here.
-fn several_live_cells_an_id(standard: NftLifecycleStandard) -> bool {
+/// second live cell is not settled) are one live cell an id here. The one
+/// list of those standards: the live cell an item answers is the one created
+/// last for each of them (`assets::get_live_item_outpoints_by_ids`; round 2
+/// after the gate, N1), and an address's cells hold each of them to its row
+/// as the token's (`address_holdings`).
+pub(crate) fn several_live_cells_an_id(standard: NftLifecycleStandard) -> bool {
     match standard {
         NftLifecycleStandard::MnftToken
         | NftLifecycleStandard::BitCell

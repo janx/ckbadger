@@ -575,13 +575,12 @@ async fn get_dotbit_item_detail(
         })?;
     let (tx_hash, output_index) =
         if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
-            let outpoint_map = state
-                .store
-                .get_live_dotbit_outpoints_by_account_ids(
-                    std::slice::from_ref(&identity_id_bytes),
-                    &state.append_only_store,
-                )
-                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let outpoint_map = get_live_item_outpoints_by_ids(
+                state.store.as_ref(),
+                state.append_only_store.as_ref(),
+                ckbadger_store::types::IdentityStandard::DotBit,
+                std::slice::from_ref(&identity_id_bytes),
+            )?;
             let (tx_hash, output_index) =
                 outpoint_map.get(&identity_id_bytes).ok_or_else(|| {
                     ApiError::internal(format!(
@@ -650,9 +649,14 @@ async fn get_did_ckb_item_detail(
     .map_err(|e| ApiError::internal(e.to_string()))?
     .ok_or_else(|| ApiError::not_found("did:ckb item not found"))?;
 
+    // The item's canonical versions held to its row, live or not
+    // (`checked_versions`): every out point of its history agrees with the
+    // forward index, and a live row's owner holds one of its live cells. A
+    // store contradicting itself is refused as itself, before anything is
+    // answered from it.
     let history_state = state.clone();
     let history_id = identity_id_bytes.clone();
-    let versions = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         super::asset_history::checked_versions(
             &history_state,
             &history_id,
@@ -661,10 +665,28 @@ async fn get_did_ckb_item_detail(
     })
     .await
     .map_err(|e| ApiError::internal(e.to_string()))??;
-    let current = versions
-        .into_iter()
-        .find(|version| version.response.is_live)
-        .map(|version| (version.tx_hash, version.response.output_index));
+    // The live cell a live row names: the one created last (round 2 after
+    // the gate, N1; a did:ckb id can have two live cells). A row not live
+    // states no cell, whatever cell of the id still lives: the row is its
+    // last event's.
+    let current = if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+        let outpoints = get_live_item_outpoints_by_ids(
+            state.store.as_ref(),
+            state.append_only_store.as_ref(),
+            ckbadger_store::types::IdentityStandard::DidCkb,
+            std::slice::from_ref(&identity_id_bytes),
+        )?;
+        let (tx_hash, output_index) =
+            outpoints.get(&identity_id_bytes).cloned().ok_or_else(|| {
+                ApiError::internal(format!(
+                    "live did:ckb item missing outpoint index: identity_id=0x{}",
+                    hex::encode(&identity_id_bytes)
+                ))
+            })?;
+        Some((tx_hash, output_index))
+    } else {
+        None
+    };
     let (owner_lock_hash, owner_address) = super::assets::item_owner(
         state.store.as_ref(),
         entry.owner_lock_hash.as_deref(),
@@ -732,7 +754,7 @@ async fn get_bit_cell_item_detail(
             let outpoints = get_live_item_outpoints_by_ids(
                 state.store.as_ref(),
                 state.append_only_store.as_ref(),
-                ckbadger_store::ItemById::BitCell,
+                ckbadger_store::types::IdentityStandard::BitCell,
                 std::slice::from_ref(&identity_id_bytes),
             )?;
             let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
@@ -1448,7 +1470,7 @@ async fn get_dotcell_item_detail(
         let outpoints = get_live_item_outpoints_by_ids(
             store,
             state.append_only_store.as_ref(),
-            ckbadger_store::ItemById::DotCell,
+            ckbadger_store::types::IdentityStandard::DotCell,
             std::slice::from_ref(&identity_id.to_vec()),
         )?;
         outpoints

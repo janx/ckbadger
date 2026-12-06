@@ -23,6 +23,7 @@ mod api_frontend_formats;
 mod api_graph;
 mod api_hash_validation;
 mod api_identity_collection_rows;
+mod api_identity_last_live_cell;
 mod api_identity_one_id;
 mod api_inventory_summary;
 mod api_layout_pins;

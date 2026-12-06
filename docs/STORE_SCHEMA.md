@@ -1795,10 +1795,18 @@ a primary, which every multi-CF read path already assumes:
   two views.
 - Deliberately **not** pinned: handlers that wait for the indexer to write new data (the cycles
   long-poll releases its pin before waiting — its contract is to observe the _next_ view;
-  `/pipeline` releases it before waiting, at most 3 s, for the store to reach the node's pool tip,
-  pins a fresh view for each attempt, and builds the snapshot under the attempt that ended the
-  wait), plus background full-store scans (cache warmup), which interleave external
-  I/O with minutes-long scans and accept drift rather than freeze catch-up.
+  `/pipeline` releases it before waiting, at most 3 s, for the store to reach the node's pool tip;
+  each attempt reads the sync tip under a short pin, asks the node with none, then pins the view
+  it would build the snapshot in and reads the tip again, and the snapshot's store and node-DB
+  reads happen under the view of the attempt that ended the wait, released before the node is
+  asked for the shown blocks' rewards: no view is pinned while the node answers), plus
+  background full-store scans (cache warmup), which interleave external I/O with minutes-long
+  scans and accept drift rather than freeze catch-up.
+- No handler should hold its pin while the node answers: catch-up is exclusive with pinned scopes,
+  so a node that accepts a call and does not answer holds back every secondary's catch-up for as
+  long as the client waits (2026-12-06: a test binary hung 46 minutes on `/pipeline`'s). Today
+  `/pipeline` and `/blocks/{id}/proposal-fees` release it first; the other handlers that ask the
+  node still hold it (listed in round 2 after the gate, lane A2's hand-back).
 - WebSocket block broadcasts pin only the bounded synchronous local payload build
   after the RPC tip request. The pin keeps block headers and canonical tx-index
   hashes in one catch-up view and is released before the next ticker/RPC await.

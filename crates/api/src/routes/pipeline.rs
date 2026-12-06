@@ -1,6 +1,7 @@
 //! `GET /api/v1/pipeline` — one snapshot of the transaction pipeline: the
 //! recent chain as CKB structures it (header, proposal zone, uncles,
-//! committed transactions), derived in ONE request under one pinned read view.
+//! committed transactions), derived in ONE request: its chain section under
+//! one pinned read view, and no view pinned while the node answers.
 //!
 //! Every derived field has exactly one computation, in this module's pure
 //! functions, from chain data:
@@ -22,8 +23,10 @@
 //!   the pool was read at ckbadger's sync tip (`status`). The node has a block
 //!   a moment before ckbadger indexes it, so the request first waits, at most
 //!   [`PIPELINE_TIP_WAIT`], for the two tips to agree; it holds no read view
-//!   while it waits, and the snapshot is built under the one view whose tip
-//!   ended the wait;
+//!   while it waits or while the node answers (round 2 after the gate, N3:
+//!   catch-up is exclusive with pinned views, so a node that accepts a call
+//!   and does not answer would hold the whole API's view back), and the
+//!   snapshot is built under the one view whose tip ended the wait;
 //! - NEXT is a prediction from the committable pool transactions and the
 //!   consensus block limits.
 //!
@@ -39,6 +42,7 @@ use ckb_types::core::Capacity;
 use ckb_types::packed;
 use ckb_types::prelude::*;
 use ckbadger_store::read_view::{self, ReadViewGuard};
+use ckbadger_store::types::SyncStatus;
 use ckbadger_store::{CachedBlockHeader, CkbadgerStore, TxIndexEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -49,7 +53,7 @@ use tokio::time::Instant;
 
 use crate::cache::{BoundedCache, CacheTtl, InMemoryCache};
 use crate::consensus::{ConsensusParams, ProposalWindow};
-use crate::cycles::cycles_replay_paused_by_deep_fork;
+use crate::cycles::paused_by_deep_fork_at;
 use crate::pool::{HttpPoolSource, PoolSource, RawTxPool, TxPoolInfo};
 use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::blocks::{fetch_block_economic_state, BlockEconomicState};
@@ -453,10 +457,7 @@ struct SyncTip {
     hash: [u8; 32],
 }
 
-fn read_sync_tip(store: &CkbadgerStore) -> Result<SyncTip, ApiRouteError> {
-    let sync = store
-        .get_sync_status()
-        .map_err(|e| ApiError::internal(format!("sync status unavailable: {e}")))?;
+fn sync_tip_of(sync: &SyncStatus) -> Result<SyncTip, ApiRouteError> {
     if sync.tip_block_hash.is_empty() {
         return Err(ApiError::initializing(
             "no block indexed yet (indexer still starting?)",
@@ -468,21 +469,34 @@ fn read_sync_tip(store: &CkbadgerStore) -> Result<SyncTip, ApiRouteError> {
     })
 }
 
-/// One pinned read view and ckbadger's sync tip as read under it. Every store
-/// and node-DB read of one snapshot happens while this is alive, so the whole
-/// chain section is one view.
+/// One pinned read view and ckbadger's sync status and tip as read under it.
+/// Every store and node-DB read of one snapshot happens while this is alive,
+/// so the whole chain section is one view; no node RPC is asked while it is
+/// (round 2 after the gate, N3: catch-up is exclusive with pinned views, so a
+/// node that accepts a call and does not answer would hold the whole API's
+/// view back for as long as the client waits).
 struct PinnedTip {
     tip: SyncTip,
+    /// The sync status the tip was read from: the cycles dispatch decides by
+    /// it after the view is released.
+    status: SyncStatus,
     _view: ReadViewGuard,
 }
 
-/// Pin a fresh read view and read the sync tip under it.
+/// Pin a fresh read view and read the sync status and tip under it.
 async fn pin_sync_tip(store: &Arc<CkbadgerStore>) -> Result<PinnedTip, ApiRouteError> {
     let store = store.clone();
     tokio::task::spawn_blocking(move || {
         let view = read_view::acquire_read();
-        let tip = read_sync_tip(&store)?;
-        Ok(PinnedTip { tip, _view: view })
+        let status = store
+            .get_sync_status()
+            .map_err(|e| ApiError::internal(format!("sync status unavailable: {e}")))?;
+        let tip = sync_tip_of(&status)?;
+        Ok(PinnedTip {
+            tip,
+            status,
+            _view: view,
+        })
     })
     .await
     .map_err(|e| ApiError::internal(format!("pipeline sync tip read panicked: {e}")))?
@@ -984,17 +998,38 @@ impl CellbaseReward {
     }
 }
 
+/// What one shown block's cellbase payment reads of the store and the node
+/// DB, read under the snapshot's view before the node is asked
+/// ([`read_pays`]); the node is asked with no view pinned ([`resolve_pays`]).
+enum PaysRead {
+    /// No finalization target: the cellbase pays nothing (checked: it has no
+    /// output).
+    Nothing,
+    /// Verified by an earlier snapshot (kept by the paying block's hash).
+    Kept(CellbasePays),
+    /// To ask the node: the target and, where the cellbase has no output,
+    /// the lock the target's cellbase witness names (C6's capacity test),
+    /// read from the node DB (a block by hash: its content is fixed).
+    Ask {
+        target: i64,
+        target_hash: [u8; 32],
+        reward_lock: Option<Result<packed::Script, String>>,
+    },
+}
+
 /// What block `X`'s cellbase pays: block `X - (farthest + 1)`'s reward (the
 /// finalization delay). Blocks whose target would be genesis or earlier pay
-/// nothing and have no reward output. C4: the node reports that target
-/// finalized AT `X`. C6: the cellbase pays the reported reward by CKB's rule.
-async fn resolve_pays(
-    state: &AppState,
+/// nothing and have no reward output. The store and node-DB part, under the
+/// snapshot's view: the target's hash (the loaded chain's, or the store's
+/// header), and the reward lock C6 may need.
+fn read_pays(
+    store: &CkbadgerStore,
     ckb: &CkbChainReader,
+    pays_cache: &PipelinePaysCache,
     window: ProposalWindow,
     chain: &LoadedChain,
     block: &LoadedBlock,
-) -> Result<Option<CellbasePays>, ApiRouteError> {
+) -> Result<PaysRead, ApiRouteError> {
     let Some(target) = cellbase_reward_target(window, block.number) else {
         // ckb `RewardVerifier`: without a finalization target the cellbase
         // creates no output.
@@ -1007,16 +1042,15 @@ async fn resolve_pays(
                 block.body.cellbase_capacities.len()
             )));
         }
-        return Ok(None);
+        return Ok(PaysRead::Nothing);
     };
-    if let Some(cached) = state.pipeline_pays.0.get(&block.hash) {
-        return Ok(Some(cached));
+    if let Some(cached) = pays_cache.0.get(&block.hash) {
+        return Ok(PaysRead::Kept(cached));
     }
     let target_hash = match chain.blocks.get(&target) {
         Some(loaded) => loaded.hash,
         None => {
-            let header = state
-                .store
+            let header = store
                 .get_block_header(target)
                 .map_err(|e| ApiError::internal(format!("block {target} header read failed: {e}")))?
                 .ok_or_else(|| {
@@ -1027,6 +1061,36 @@ async fn resolve_pays(
                 })?;
             hash32(&header.hash, &format!("block {target} hash"))?
         }
+    };
+    let reward_lock = block
+        .body
+        .cellbase_capacities
+        .is_empty()
+        .then(|| reward_lock(ckb, target, &target_hash));
+    Ok(PaysRead::Ask {
+        target,
+        target_hash,
+        reward_lock,
+    })
+}
+
+/// What block `block`'s cellbase pays, from what [`read_pays`] read: the node
+/// is asked for the target's reward (no view pinned). C4: the node reports
+/// that target finalized AT the paying block. C6: the cellbase pays the
+/// reported reward by CKB's rule.
+async fn resolve_pays(
+    state: &AppState,
+    block: &LoadedBlock,
+    read: PaysRead,
+) -> Result<Option<CellbasePays>, ApiRouteError> {
+    let (target, target_hash, reward_lock) = match read {
+        PaysRead::Nothing => return Ok(None),
+        PaysRead::Kept(pays) => return Ok(Some(pays)),
+        PaysRead::Ask {
+            target,
+            target_hash,
+            reward_lock,
+        } => (target, target_hash, reward_lock),
     };
     let economic_state = fetch_block_economic_state(&state.node_rpc, &target_hash)
         .await
@@ -1060,7 +1124,10 @@ async fn resolve_pays(
     }
     let total = economic_state.miner_reward_total;
     let paid = cellbase_pays_reward(&block.body.cellbase_capacities, total, || {
-        reward_cell_lacks_capacity(ckb, target, &target_hash, total)
+        let lock = reward_lock.ok_or_else(|| {
+            "the reward lock was not read for a cellbase with no output".to_string()
+        })??;
+        reward_cell_lacks_capacity(lock, total)
     })
     .map_err(|e| {
         ApiError::internal(format!(
@@ -1108,15 +1175,14 @@ fn cellbase_pays_reward(
     }
 }
 
-/// Whether a reward cell of `total` shannons under the lock the target's
-/// cellbase witness names lacks capacity for itself: the test ckb's
-/// `RewardVerifier` applies (`CellOutput::is_lack_of_capacity`, no data).
-fn reward_cell_lacks_capacity(
+/// The lock the target block's cellbase witness names, from the node DB (a
+/// block by hash: its content is fixed): the lock of the reward cell C6's
+/// capacity test builds.
+fn reward_lock(
     ckb: &CkbChainReader,
     target: i64,
     target_hash: &[u8; 32],
-    total: u64,
-) -> Result<bool, String> {
+) -> Result<packed::Script, String> {
     let block = ckb
         .get_block(target_hash)
         .map_err(|e| format!("its target block {target}: CKB node store read failed: {e:#}"))?
@@ -1131,11 +1197,18 @@ fn reward_cell_lacks_capacity(
         .first()
         .and_then(|cellbase| cellbase.witnesses().get(0))
         .ok_or_else(|| format!("target block {target} has no cellbase witness in the node DB"))?;
-    let lock = packed::CellbaseWitness::from_slice(&witness.raw_data())
+    Ok(packed::CellbaseWitness::from_slice(&witness.raw_data())
         .map_err(|e| {
             format!("target block {target}'s cellbase witness is not a CellbaseWitness: {e}")
         })?
-        .lock();
+        .lock())
+}
+
+/// Whether a reward cell of `total` shannons under `lock` (the target's
+/// cellbase witness's, [`reward_lock`]) lacks capacity for itself: the test
+/// ckb's `RewardVerifier` applies (`CellOutput::is_lack_of_capacity`, no
+/// data).
+fn reward_cell_lacks_capacity(lock: packed::Script, total: u64) -> Result<bool, String> {
     packed::CellOutput::new_builder()
         .capacity(Capacity::shannons(total).pack())
         .lock(lock)
@@ -1453,6 +1526,36 @@ enum PoolRead {
     Elsewhere { number: u64, hash: [u8; 32] },
 }
 
+impl PoolRead {
+    /// This read, made against ckbadger's sync tip `asked` (read under a pin
+    /// released before the node was asked), stated against `snapshot`, the
+    /// sync tip under the view the snapshot is built in. The same tip: the
+    /// read as it is. The store moved while the node answered: a pool read at
+    /// `asked` is one at another tip than the snapshot's (`Elsewhere` at
+    /// `asked`), a read elsewhere stays one, except where the store reached
+    /// exactly the node's tip, of which no pool was read: `None`, neither a
+    /// read at the snapshot's tip nor a mismatch (ask again).
+    fn against(self, asked: &SyncTip, snapshot: &SyncTip) -> Result<Option<Self>, ApiRouteError> {
+        if asked == snapshot {
+            return Ok(Some(self));
+        }
+        match self {
+            PoolRead::AtTip(_) => Ok(Some(PoolRead::Elsewhere {
+                number: u64::try_from(asked.number).map_err(|_| {
+                    ApiError::internal(format!("sync tip number {} is negative", asked.number))
+                })?,
+                hash: asked.hash,
+            })),
+            PoolRead::Elsewhere { number, hash }
+                if i64::try_from(number) == Ok(snapshot.number) && hash == snapshot.hash =>
+            {
+                Ok(None)
+            }
+            elsewhere => Ok(Some(elsewhere)),
+        }
+    }
+}
+
 /// Only reads at a tip are cached, for the mempool endpoints' 2 s, under that
 /// whole tip (number and hash): a hit is a pool read at exactly the tip the
 /// snapshot's chain ends at, never one from another block or fork. A read
@@ -1515,19 +1618,26 @@ async fn read_pool(
 
 /// Wait, at most [`PIPELINE_TIP_WAIT`], for ckbadger's sync tip and the
 /// node's pool tip to agree, then hand back the view to build the snapshot
-/// under and the pool read made against it.
+/// under and the pool read stated against it.
 ///
-/// Each attempt pins a fresh view, reads the sync tip under it and reads the
-/// pool against that tip. Tips that agree (number and hash) end the wait at
-/// once. Otherwise the attempt's view is dropped before sleeping, because a
-/// pinned view blocks the catch-up the wait is for, and the next attempt pins
-/// a new one. One loop covers every way the tips part: the node ahead of the
-/// store (the indexer has not written the block yet), the store ahead of the
-/// node (ckb updates its pool after attaching a block), and the same height on
-/// two forks (a reorg race). An attempt at the deadline that still disagrees
-/// is returned as it is: the snapshot is then built under its view, as a
-/// `poolTipMismatch`. The sleeps between attempts go through `wait`: they are
-/// the request's deliberate wait, not its work.
+/// Each attempt reads the sync tip under a pin of its own and releases it
+/// before the node is asked (round 2 after the gate, N3: no view is pinned
+/// while the node answers), reads the pool against that tip, then pins the
+/// view the snapshot would be built in and reads the sync tip again
+/// ([`PoolRead::against`]). Tips that agree (number and hash) under that
+/// view end the wait at once. Otherwise the view is dropped before sleeping,
+/// because a pinned view blocks the catch-up the wait is for, and the next
+/// attempt pins a new one. One loop covers every way the tips part: the node
+/// ahead of the store (the indexer has not written the block yet), the store
+/// ahead of the node (ckb updates its pool after attaching a block), the
+/// same height on two forks (a reorg race), and the store moving while the
+/// node answered. An attempt at the deadline that still disagrees is
+/// returned as it is: the snapshot is then built under its view, as a
+/// `poolTipMismatch`; one whose store reached exactly the node's tip during
+/// the read (no pool was read at it: neither a read at the tip nor a
+/// mismatch) is asked again at once, which only a new block in the store
+/// during each read can repeat. The sleeps between attempts go through
+/// `wait`: they are the request's deliberate wait, not its work.
 async fn await_pool_at_sync_tip(
     store: &Arc<CkbadgerStore>,
     mem_cache: &InMemoryCache,
@@ -1536,15 +1646,21 @@ async fn await_pool_at_sync_tip(
 ) -> Result<(PinnedTip, PoolRead), ApiRouteError> {
     let deadline = Instant::now() + PIPELINE_TIP_WAIT;
     loop {
+        let asked = pin_sync_tip(store).await?.tip;
+        let read = read_pool(source, mem_cache, &asked).await?;
         let pinned = pin_sync_tip(store).await?;
-        let read = read_pool(source, mem_cache, &pinned.tip).await?;
+        let read = read.against(&asked, &pinned.tip)?;
         let now = Instant::now();
-        if matches!(read, PoolRead::AtTip(_)) || now >= deadline {
-            return Ok((pinned, read));
+        match read {
+            Some(read @ PoolRead::AtTip(_)) => return Ok((pinned, read)),
+            Some(read) if now >= deadline => return Ok((pinned, read)),
+            _ => {}
         }
         drop(pinned);
-        wait.sleep_until(deadline.min(now + PIPELINE_TIP_POLL))
-            .await;
+        if now < deadline {
+            wait.sleep_until(deadline.min(now + PIPELINE_TIP_POLL))
+                .await;
+        }
     }
 }
 
@@ -1579,7 +1695,12 @@ async fn get_pipeline(
 }
 
 /// Build the snapshot at `pinned`'s sync tip, every store and node-DB read
-/// under its view, with the pool section from `pool_read`.
+/// under its view, with the pool section from `pool_read`. The view is
+/// released before the node is asked for the shown blocks' rewards (round 2
+/// after the gate, N3): what each payment needs of the store and the node DB
+/// is read first ([`read_pays`]), and the node's answers are checked against
+/// it alone ([`resolve_pays`]: keyed by the target's hash, checked against
+/// the paying block's), never against a later read.
 async fn build_snapshot(
     state: &AppState,
     consensus: &ConsensusParams,
@@ -1588,12 +1709,13 @@ async fn build_snapshot(
     pool_read: PoolRead,
 ) -> Result<PipelineSnapshot, ApiRouteError> {
     let window = consensus.tx_proposal_window;
-    let chain = {
+    let (chain, pays_reads) = {
         let store = state.store.clone();
         let ckb = ckb.clone();
         let mem_cache = state.mem_cache.clone();
         let zones = state.proposal_zones.clone();
         let commitments = state.pipeline_commitments.clone();
+        let pays_cache = state.pipeline_pays.clone();
         let tip = pinned.tip;
         tokio::task::spawn_blocking(move || {
             let caches = ChainCaches {
@@ -1601,26 +1723,38 @@ async fn build_snapshot(
                 zones: &zones,
                 commitments: &commitments,
             };
-            load_chain(&store, &ckb, caches, window, tip)
+            let chain = load_chain(&store, &ckb, caches, window, tip)?;
+            let pays_reads = chain
+                .shown()
+                .map(|block| read_pays(&store, &ckb, &pays_cache, window, &chain, block))
+                .collect::<Result<Vec<_>, ApiRouteError>>()?;
+            Ok::<_, ApiRouteError>((chain, pays_reads))
         })
         .await
         .map_err(|e| ApiError::internal(format!("pipeline chain load panicked: {e}")))??
     };
+    // Every store and node-DB read of the snapshot is now done: the view goes
+    // before the node is asked. The cycles dispatch below decides by the sync
+    // status read under it.
+    let PinnedTip {
+        status: sync_status,
+        _view: view,
+        ..
+    } = pinned;
+    drop(view);
 
     let mut pays = HashMap::new();
-    for block in chain.shown() {
-        pays.insert(
-            block.number,
-            resolve_pays(state, &ckb, window, &chain, block).await?,
-        );
+    for (block, read) in chain.shown().zip(pays_reads) {
+        pays.insert(block.number, resolve_pays(state, block, read).await?);
     }
     let mut blocks = build_chain(window, &chain, &pays).map_err(ApiError::internal)?;
 
     // Same contract as /blocks/{id}/fee-stats: a block whose cycles are not
-    // known yet asks the indexer's cycles worker to compute them.
+    // known yet asks the indexer's cycles worker to compute them. Dispatch
+    // decisions use the snapshot's own pinned sync status.
     if state.cycles_client.is_enabled() {
         for block in blocks.iter().filter(|b| b.cycles_pending) {
-            if cycles_replay_paused_by_deep_fork(state, block.number)
+            if paused_by_deep_fork_at(&sync_status, block.number)
                 .map_err(|error| ApiError::internal(error.to_string()))?
                 .is_some()
             {
@@ -1635,10 +1769,6 @@ async fn build_snapshot(
             });
         }
     }
-
-    // Dispatch decisions use the snapshot's same pinned sync status.
-    // Every store read of the snapshot is now done.
-    drop(pinned);
 
     let tip = BlockRef {
         number: chain.tip,
@@ -2218,6 +2348,165 @@ mod tests {
             "the snapshot is built at the tip both sides agree on"
         );
         assert!(matches!(read, PoolRead::AtTip(_)), "{read:?}");
+    }
+
+    /// Round 2 after the gate, N3: a pool read made against one sync tip and
+    /// stated against the tip of the view the snapshot is built in. The same
+    /// tip: as read. The store moved while the node answered: a read at the
+    /// asked tip is a mismatch at it, a read elsewhere stays one, and a read
+    /// elsewhere whose tip the store reached is neither (asked again).
+    #[test]
+    fn a_pool_read_is_stated_against_the_snapshots_tip() {
+        let at = |number: i64, byte: u8| SyncTip {
+            number,
+            hash: [byte; 32],
+        };
+        let (asked, moved) = (at(13, 0x13), at(14, 0x14));
+        let read_at_tip = || PoolRead::AtTip(vec![]);
+        let elsewhere = |number: u64, byte: u8| PoolRead::Elsewhere {
+            number,
+            hash: [byte; 32],
+        };
+        assert_eq!(
+            read_at_tip().against(&asked, &asked).unwrap(),
+            Some(read_at_tip())
+        );
+        assert_eq!(
+            elsewhere(14, 0x14).against(&asked, &asked).unwrap(),
+            Some(elsewhere(14, 0x14))
+        );
+        assert_eq!(
+            read_at_tip().against(&asked, &moved).unwrap(),
+            Some(elsewhere(13, 0x13)),
+            "the pool was read at 13, the snapshot is at 14"
+        );
+        assert_eq!(
+            elsewhere(12, 0x12).against(&asked, &moved).unwrap(),
+            Some(elsewhere(12, 0x12))
+        );
+        assert_eq!(
+            elsewhere(14, 0x14).against(&asked, &moved).unwrap(),
+            None,
+            "the store reached the node's tip while it answered: no pool was read at it"
+        );
+        assert_eq!(
+            elsewhere(14, 0x15).against(&asked, &moved).unwrap(),
+            Some(elsewhere(14, 0x15)),
+            "the same height on another fork is a mismatch"
+        );
+    }
+
+    /// A node answering while the indexer writes the next block: the store
+    /// moves to `then` during the first verbose pool read, and the node's
+    /// tip with it when `node_follows`.
+    struct StoreMovesDuringTheRead {
+        node: FakePoolSource,
+        store: Arc<CkbadgerStore>,
+        then: (i64, [u8; 32]),
+        node_follows: bool,
+        moved: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl PoolSource for StoreMovesDuringTheRead {
+        async fn tx_pool_info(&self) -> Result<TxPoolInfo, String> {
+            self.node.tx_pool_info().await
+        }
+
+        async fn raw_tx_pool_verbose(&self) -> Result<RawTxPool, String> {
+            if !self.moved.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                move_sync_tip(&self.store, self.then.0, self.then.1);
+                if self.node_follows {
+                    self.node
+                        .set_info(node_at(u64::try_from(self.then.0).unwrap(), self.then.1));
+                }
+            }
+            self.node.raw_tx_pool_verbose().await
+        }
+
+        async fn get_transaction(
+            &self,
+            tx_hash: &[u8; 32],
+        ) -> Result<Option<crate::pool::PoolTxLookup>, String> {
+            self.node.get_transaction(tx_hash).await
+        }
+
+        async fn get_header(
+            &self,
+            block_hash: &[u8; 32],
+        ) -> Result<Option<crate::pool::NodeHeader>, String> {
+            self.node.get_header(block_hash).await
+        }
+
+        async fn get_header_by_number(
+            &self,
+            number: u64,
+        ) -> Result<Option<crate::pool::NodeHeader>, String> {
+            self.node.get_header_by_number(number).await
+        }
+    }
+
+    fn moving_source(store: &Arc<CkbadgerStore>, node_follows: bool) -> StoreMovesDuringTheRead {
+        let node = FakePoolSource::new();
+        node.set_info(node_at(13, [0x13; 32]));
+        node.set_raw_pool(one_pending_tx());
+        StoreMovesDuringTheRead {
+            node,
+            store: store.clone(),
+            then: (14, [0x14; 32]),
+            node_follows,
+            moved: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// The store and the node at 13; while the node answers the verbose pool,
+    /// both move to 14. The first attempt's read is neither at the snapshot's
+    /// tip (14) nor a mismatch with it (the node is at 14 too, its pool not
+    /// read): the next attempt serves the pool at 14, one poll later.
+    #[tokio::test(start_paused = true)]
+    async fn tip_wait_asks_again_when_the_store_reaches_the_nodes_tip_during_the_read() {
+        let (_dir, store) = store_at(13, [0x13; 32]);
+        let source = moving_source(&store, true);
+        let wait = RequestWait::default();
+        let started = Instant::now();
+        let (pinned, read) = await_pool_at_sync_tip(&store, &InMemoryCache::new(), &source, &wait)
+            .await
+            .unwrap();
+        assert_eq!(started.elapsed(), PIPELINE_TIP_POLL);
+        assert_eq!(
+            pinned.tip,
+            SyncTip {
+                number: 14,
+                hash: [0x14; 32]
+            }
+        );
+        assert!(
+            matches!(read, PoolRead::AtTip(ref e) if e.len() == 1),
+            "{read:?}"
+        );
+    }
+
+    /// The store moves to 14 while the node, still at 13, answers its pool:
+    /// that read is at 13, not at the snapshot's tip, so the request waits as
+    /// for any store ahead of the node, and at the deadline serves the
+    /// snapshot at 14 with the node's pool tip 13 (`poolTipMismatch`), never
+    /// the pool read at 13 as 14's.
+    #[tokio::test(start_paused = true)]
+    async fn tip_wait_never_serves_a_pool_read_the_store_moved_past_as_at_its_tip() {
+        let (_dir, store) = store_at(13, [0x13; 32]);
+        let source = moving_source(&store, false);
+        let wait = RequestWait::default();
+        let (pinned, read) = await_pool_at_sync_tip(&store, &InMemoryCache::new(), &source, &wait)
+            .await
+            .unwrap();
+        assert_eq!(pinned.tip.number, 14);
+        assert_eq!(
+            read,
+            PoolRead::Elsewhere {
+                number: 13,
+                hash: [0x13; 32]
+            }
+        );
     }
 
     #[tokio::test]

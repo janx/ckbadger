@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use ckbadger_store::types::SyncStatus;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,8 +14,17 @@ pub(crate) fn cycles_replay_paused_by_deep_fork(
     state: &AppState,
     block_number: i64,
 ) -> Result<Option<u64>> {
-    let status = state.store.get_sync_status()?;
-    let Some(info) = deep_fork_info_if_consistent(&status)? else {
+    paused_by_deep_fork_at(&state.store.get_sync_status()?, block_number)
+}
+
+/// [`cycles_replay_paused_by_deep_fork`] by a sync status already read under
+/// the view of the block being dispatched (`/pipeline` reads it with the
+/// snapshot's chain section and decides after its view is released).
+pub(crate) fn paused_by_deep_fork_at(
+    status: &SyncStatus,
+    block_number: i64,
+) -> Result<Option<u64>> {
+    let Some(info) = deep_fork_info_if_consistent(status)? else {
         return Ok(None);
     };
     let fork_point = u64::try_from(info.fork_point).with_context(|| {
