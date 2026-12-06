@@ -2439,7 +2439,13 @@ export interface BitCellProtocol {
 export interface DotCellProtocol {
   name: string;
   label: string;
+  /** The data layout: the first byte's low seven bits (3 or 4). */
   layoutVersion: number;
+  /**
+   * The version's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`; lane V): its low
+   * seven bits are `layoutVersion`; its high bit is kept as stored, and nothing more is known of it.
+   */
+  firstByte: string;
   expiredAt: string;
   recordsHash: string;
   nextId: string;
@@ -3333,7 +3339,13 @@ interface DotCellItem {
   isLive: boolean;
   createdAtBlock: number;
   createdAtTx: string;
+  /** The data layout of the name's cell: its first byte's low seven bits (3 or 4). */
   layoutVersion: number;
+  /**
+   * The name's cell's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`; lane V): its
+   * low seven bits are `layoutVersion`; its high bit is kept as stored, and nothing more is known.
+   */
+  firstByte: string;
   namespaceArgs: string;
   expiredAt: number;
   state: DotCellState;

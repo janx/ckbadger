@@ -10,6 +10,7 @@ import {
   api,
   type DotbitWitnessRead,
   type DotCellItem,
+  type DotCellProtocol,
   type ItemProtocol,
   type ProtocolVersion,
 } from '@/lib/api';
@@ -32,15 +33,37 @@ function byteLength(hex: string, what: string) {
   return (hex.length - 2) / 2;
 }
 
+/**
+ * A `.cell` version's first byte and data layout as its title says them (lane V): the byte as the
+ * chain has it ("first byte 0x84"), then the layout its low seven bits are ("layout 4"). Its high
+ * bit is shown in the byte and nowhere named (the owner's ruling: kept and shown as it is, given
+ * no name). A byte that is no byte, or whose low seven bits are not the layout beside it, is the
+ * API contradicting itself.
+ */
+function dotcellFirstByteWords(version: ProtocolVersion<unknown>, at: string): string {
+  const { firstByte, layoutVersion } = version.decoded as Pick<
+    DotCellProtocol,
+    'firstByte' | 'layoutVersion'
+  >;
+  if (typeof firstByte !== 'string' || !/^0x[0-9a-f]{2}$/.test(firstByte))
+    throw new Error(`${at}: .cell version's firstByte ${JSON.stringify(firstByte)} is no byte`);
+  if ((parseInt(firstByte.slice(2), 16) & 0x7f) !== layoutVersion)
+    throw new Error(
+      `${at}: .cell version's first byte ${firstByte} is not data layout ${JSON.stringify(layoutVersion)}`
+    );
+  return `first byte ${firstByte} · layout ${layoutVersion}`;
+}
+
 /** The data map's title (ID-C9): what the cell is and its size, not the protocol slug. */
 export function identityDataTitle(standard: IdentityStandard) {
   return (version: ProtocolVersion<unknown>): string => {
-    const bytes = byteLength(version.dataHex, `${version.cell.txHash}:${version.cell.outputIndex}`);
+    const at = `${version.cell.txHash}:${version.cell.outputIndex}`;
+    const bytes = byteLength(version.dataHex, at);
     switch (standard) {
       case 'dotbit':
         return `Account cell data · ${formatCount(bytes, 'byte')}`;
       case 'dotcell':
-        return `Name cell data · layout v${(version.decoded as { layoutVersion: number }).layoutVersion} · ${formatCount(bytes, 'byte')}`;
+        return `Name cell data · ${dotcellFirstByteWords(version, at)} · ${formatCount(bytes, 'byte')}`;
       case 'bit_cell':
       case 'did_ckb':
         return `Cell data · ${formatCount(bytes, 'byte')}`;

@@ -16,6 +16,7 @@ import {
   dotcellProtocolProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { dotcellItem } from '@/__tests__/utils/item-read-fixtures';
+import layout4NameProtocol from '@/__tests__/fixtures/dotcell/layout-4-name-protocol.json';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,8 +35,51 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     const heading = screen.getByRole('heading', { name: 'Account cell data · 80 bytes' });
     expect(heading).toHaveClass('text-body');
     expect(screen.queryByText(/dotbit cell data/)).not.toBeInTheDocument();
+    // re-pinned (lane V, protocol drift round): a name's data says its first byte as the chain has
+    // it and the layout it is ("layout v3" stood here)
     expect(identityDataTitle('dotcell')(dotcellProtocolProducer.versions[0] as never)).toBe(
-      'Name cell data · layout v3 · 103\u00a0bytes'
+      'Name cell data · first byte 0x03 · layout 3 · 103\u00a0bytes'
+    );
+  });
+
+  // Lane V (protocol drift round): testnet's names are written in data layout 4 since 2026-11-28,
+  // and with the first byte's high bit set. A name's versions can mix both layouts; each version's
+  // title says its own first byte as the chain has it and its layout, and nothing of the high bit
+  // but the byte (the owner's ruling: kept and shown as it is, given no name). The versions are
+  // the API's answer for up1127consent.cell on a real test store (0x03, then 0x04 twice).
+  it('titles each .cell version by its own first byte and layout', () => {
+    const real = layout4NameProtocol as unknown as Extract<ItemProtocol, { kind: 'dotcell' }>;
+    const title = identityDataTitle('dotcell');
+    expect(real.versions.map((v) => title(v as never))).toEqual([
+      'Name cell data · first byte 0x03 · layout 3 · 111\u00a0bytes',
+      'Name cell data · first byte 0x04 · layout 4 · 135\u00a0bytes',
+      'Name cell data · first byte 0x04 · layout 4 · 135\u00a0bytes',
+    ]);
+    // the byte with its high bit (deedctl1128.cell's 0x84, v3-first-name.cell's 0x83): the byte as
+    // stored, the layout its low seven bits are, no word for the bit
+    const withByte = (i: number, firstByte: string) => {
+      const v = structuredClone(real.versions[i]);
+      v.decoded.firstByte = firstByte;
+      v.dataHex = `0x${firstByte.slice(2)}${v.dataHex.slice(4)}`;
+      return v;
+    };
+    expect(title(withByte(1, '0x84') as never)).toBe(
+      'Name cell data · first byte 0x84 · layout 4 · 135\u00a0bytes'
+    );
+    expect(title(withByte(0, '0x83') as never)).toBe(
+      'Name cell data · first byte 0x83 · layout 3 · 111\u00a0bytes'
+    );
+    // an answer whose byte is not its layout, or no byte, contradicts itself: refused by its cell
+    const at = `${real.versions[1].cell.txHash}:0`;
+    expect(() => title(withByte(1, '0x83') as never)).toThrow(
+      `${at}: .cell version's first byte 0x83 is not data layout 4`
+    );
+    const without = structuredClone(real.versions[1]) as unknown as {
+      decoded: Record<string, unknown>;
+    };
+    delete without.decoded.firstByte;
+    expect(() => title(without as never)).toThrow(
+      `${at}: .cell version's firstByte undefined is no byte`
     );
   });
 

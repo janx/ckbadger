@@ -578,6 +578,7 @@ describe('renderRawPage', () => {
       createdAtBlock: 18_000_000,
       createdAtTx: `0x${'7'.repeat(64)}`,
       layoutVersion: 3,
+      firstByte: '0x03',
       namespaceArgs: `0x${'5'.repeat(64)}`,
       expiredAt: 1_821_507_678,
       state: 'active',

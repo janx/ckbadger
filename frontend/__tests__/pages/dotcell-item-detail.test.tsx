@@ -113,7 +113,8 @@ it('shows current name state, exact protocol, physical cell history and both fee
   expect(api.getDotCellItemDetail).toHaveBeenCalledWith('alice.cell');
   expect(await screen.findByRole('region', { name: 'Owner and manager' })).toBeInTheDocument();
   expect(await screen.findByLabelText('Raw item evidence')).toHaveTextContent(
-    'Name cell data · layout v3 · 103 bytes'
+    // re-pinned (lane V, protocol drift round): the first byte as the chain has it and its layout
+    'Name cell data · first byte 0x03 · layout 3 · 103 bytes'
   );
   expect(screen.getByRole('tab', { name: 'activities' })).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'transactions' })).toBeInTheDocument();
