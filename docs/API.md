@@ -835,8 +835,11 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     `deploymentDataHash`.
   - `codeCell.typeIdVersions[]` — the Type ID lineage of the code cell's binary: each code cell of
     each Type ID the binary was deployed under, with its version, block and `registered`, whether
-    the registry names that version (`utils::is_registered_version`, the one decision; `false` for
-    a binary the chain delivered under the Type ID that the registry does not list).
+    the registry lists that version for the Type ID's family (a registered Type ID's family is its
+    registration's, an unregistered one's the version's own; listed AND a version of that family:
+    `utils::is_registered_for_reference`, the one decision since the protocol drift round's lane
+    X; `false` for a binary the chain delivered under the Type ID that the registry does not list,
+    and for one it lists only under another family).
 - `AddressResponse` — lock_script_hash, balance, used_capacity, lock_script (`ScriptResponse`) + `lock_script_info: LockScriptInfo`, the name of the code the lock's pair (code hash, hash type) runs, with its `nameBy`: a lock whose pair runs no code the registry names has none, whatever another hash type of its code hash is named (`deprecated` reflects the pair's label, e.g. an address on a superseded ACP deployment reports `true`).
   `address` is always the canonical lowercase RFC-0021 encoding of the lock script on the serving
   network — never the raw input echoed back. Every address route and the search take an address
@@ -1870,9 +1873,9 @@ disabled or empty state. A point lookup still returns not found.
   (registry 14, fix round P1).
   Every deployment-scoped field describes **the queried pair**, never a sibling deployment
   that happens to share the same bytecode, nor the code hash by another hash type:
-  `registered` is whether the registry names the binary the pair resolves to (`codeHash`, by the
-  one decision of the family detail's versions, below), `null` where the pair resolves to no one
-  binary.
+  `registered` is whether the registry lists the binary the pair resolves to (`codeHash`) for
+  the pair's family (`familyId`, above), by the one decision of the family detail's versions,
+  below; `null` where the pair resolves to no one binary.
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose
   lock or type script is exactly the pair, as lock plus as type) and `scriptKind` come from the
   pair's own `script_reference_info` row (zero when the pair has no indexed usage), and `codeCellTxHash`/`codeCellOutputIndex`/`codeCellsLiveCount`/`codeCellsTotal`
@@ -1882,11 +1885,28 @@ disabled or empty state. A point lookup still returns not found.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
 - `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). Each version's
-  `registered` is whether the registry names it (`utils::is_registered_version`, the one decision:
-  it is registered under a hash type, the list `/hardforks` states as a marker's `hashTypes`):
-  `false` for a binary the chain delivered under the family's Type ID that the registry does not
-  list, a version of the family by its Type ID lineage (`apply_type_id_lineage`: its family, its
-  code cell, its block, no registered reference), observed on chain and not in the registry. `category` is the
+  `registered` is whether the registry lists it for this family: it is registered under a hash
+  type (the list `/hardforks` states as a marker's `hashTypes`) AND it is a version of this
+  family (`utils::is_registered_for_reference`, the one decision since the protocol drift round's
+  lane X; for a family's own versions the second half always holds). `false` for a binary the
+  chain delivered under the family's Type ID that the registry does not list, a version of the
+  family by its Type ID lineage (`apply_type_id_lineage`: its family, its code cell, its block, no
+  registered reference), observed on chain and not in the registry. `versions` lists the family's
+  own binaries only. `binariesOfOtherFamilies` lists the binaries the family's registered Type IDs
+  ran that are another family's versions (or of no family), in chain order per binary, each
+  `{versionHash, familyId, familyName, typeScriptHash, blockNumber}`: the binary, its own family
+  (the registry's, or the first registered Type ID's to deploy it; `null` for none), the Type ID
+  of this family that ran it and the block whose code cell under that Type ID held it; such a
+  binary is no version of this family, and the Type ID is counted and named in this family
+  whatever it runs (lane X). Empty for most families; on testnet USDI Asset's answers
+  `[{"versionHash":"0x50bd8d66…1b95","familyId":"xudt","familyName":"xUDT","typeScriptHash":"0xcc9dc33e…7037","blockNumber":15069956}]`.
+  Each version also carries `deployedUnderOtherFamilies`: the registered Type IDs of other
+  families that deployed this binary, in chain order, each `{typeScriptHash, familyId,
+familyName, blockNumber}` (the Type ID; its family, the registration's, and that family's name;
+  the block whose code cell under it held the binary); the binary stays this family's version (on testnet xUDT's
+  binary answers `[{"typeScriptHash":"0xcc9dc33e…7037","familyId":"usdi-asset","familyName":"USDI
+Asset","blockNumber":15069956}]`), `[]` for a binary no other family's registered Type ID
+  deployed. `category` is the
   family's category as the store holds it: the label label import wrote, from the bundled registry
   (`docs/metadata/scripts/`) with the operator's overlay over it
   (`<work_dir>/metadata/scripts/*.toml`); always sent, `null` for a family that has none. The
@@ -1941,8 +1961,12 @@ disabled or empty state. A point lookup still returns not found.
   registry registers for it there (`codeHash`, `hashType`; `type` first, then by hash type in VM
   order and by code hash), each with the `binary` it runs:
   - by `type`: the binary the indexer binds the Type ID to (`script_reference_to_version`, written
-    only from Type ID lineage), with `registered` (`utils::is_registered_version`, the one decision
-    the family detail's versions read), its `familyId` (its version row's) and its `codeCell`
+    only from Type ID lineage), with `registered` (whether the registry lists the binary for the
+    protocol's family: listed AND a version of that family, `utils::is_registered_for_reference`,
+    the one decision the family detail's versions read; `false` for a binary the registry lists
+    nowhere and for another family's binary), its `familyId` (its version row's: the protocol's
+    for a binary the registry lists nowhere, another family's for that family's binary) and its
+    `codeCell`
     (`txHash`, `outputIndex`: the live code cell under the Type ID that holds it; `blockNumber`: the
     block that created that cell, the version's last `type_id_deployments` entry under the
     reference). `binary` is `null` where the Type ID is bound to nothing (no live code cell under it
@@ -1956,9 +1980,10 @@ disabled or empty state. A point lookup still returns not found.
 null`).
 
   A Type ID reference running a binary the registry does not list is one the chain upgraded after
-  the registry was written: this explorer's reading of the protocol's cells was written against
-  the registered binaries and has not been checked against it (`ckbadger verify` F11
-  `protocol_binaries_registered`). Read only, from existing rows; the request's read view is
+  the registry was written, and one running another family's binary runs code the protocol's
+  registry entry does not name: either way this explorer's reading of the protocol's cells was
+  written against the registered binaries and has not been checked against it (`ckbadger verify`
+  F11 `protocol_binaries_registered`, whose finding says which of the two). Read only, from existing rows; the request's read view is
   pinned as every store route's.
 
   Each protocol also answers (protocol drift round, lane U) `unreadableCells`, the cells under its
