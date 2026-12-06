@@ -52,6 +52,7 @@ import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { transfersOf } from '@/lib/version-change';
 import { mnftItemName, mnftTokenName, mnftTokenNumber } from '@/lib/mnft-name';
+import { ITEM_PROTOCOL_FAMILY } from '@/components/asset/protocol-read-note';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -236,6 +237,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           kind: 'object',
           identifier: objectId,
           checkedEndpoint: `/assets/objects/items/${encodeURIComponent(objectId)}`,
+          itemProtocols: [ITEM_PROTOCOL_FAMILY.mnftToken],
         }}
       />
     );

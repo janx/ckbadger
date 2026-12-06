@@ -19,6 +19,22 @@ export const protocolReadsQuery = () =>
 export const DOTCELL_FAMILY_ID = 'dotcell-account';
 
 /**
+ * The item protocols' script families (registry file stems, `/protocol-reads`' `familyId`), by the
+ * item a page shows: what an item page names when it asks what the read could not read of its
+ * protocol (a not-found item may be in a cell the read refused).
+ */
+export const ITEM_PROTOCOL_FAMILY = {
+  spore: 'spore',
+  cluster: 'spore-cluster',
+  mnftToken: 'm-nft',
+  mnftClass: 'm-nft-class',
+  dotbit: 'bit-account',
+  bitCell: 'bit-cell',
+  didCkb: 'did-ckb',
+  dotcell: DOTCELL_FAMILY_ID,
+} as const;
+
+/**
  * Protocol drift round, lane U (BRIEF-2 step 6): a protocol whose cells this explorer could not
  * read says so on its pages, in the status note's frame: how many such cells the chain has made
  * and how many are live now, since which block, why (each reason in the read's own words, with its
