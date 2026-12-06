@@ -15,7 +15,9 @@ use crate::api_layout_pins::{
     hex32, lock_hash, node_block, plain, typed, Chain, DID_CKB_CODE_HASH, FUND, GENESIS_C,
     GENESIS_CELLBASE, SECONDARY_EPOCH_REWARD,
 };
-use crate::api_unreadable_protocol_cells::{type_script, BIT_CELL_ARGS, BIT_CELL_DATA};
+use crate::api_unreadable_protocol_cells::{
+    class_data, class_id, token_data, token_id, type_script, BIT_CELL_ARGS, BIT_CELL_DATA,
+};
 use crate::common::*;
 use ckbadger_indexer::rpc::{BlockResponseWithCycles, CellOutput, Script};
 use ckbadger_indexer::sync::live_test_support::{restart, write_live_batch};
@@ -39,6 +41,9 @@ enum Standard {
     DidCkb,
     BitCell,
     DotBit,
+    /// The m-NFT token: the specification the identities' neighbour shapes
+    /// are read against (round 3 after the gate, A3, item 2).
+    MnftToken,
 }
 
 const STANDARDS: [Standard; 3] = [Standard::DidCkb, Standard::BitCell, Standard::DotBit];
@@ -49,6 +54,7 @@ impl Standard {
             Standard::DidCkb => IdentityStandard::DidCkb,
             Standard::BitCell => IdentityStandard::BitCell,
             Standard::DotBit => IdentityStandard::DotBit,
+            Standard::MnftToken => unreachable!("the m-NFT token is no identity"),
         }
     }
 
@@ -57,6 +63,7 @@ impl Standard {
             Standard::DidCkb => DID_ID.to_vec(),
             Standard::BitCell => hex::decode(BIT_CELL_ARGS).unwrap(),
             Standard::DotBit => ACCOUNT_ID.to_vec(),
+            Standard::MnftToken => token_id(),
         }
     }
 
@@ -81,6 +88,15 @@ impl Standard {
                     &hex::decode(BIT_CELL_ARGS).unwrap(),
                 ),
                 &hex::decode(BIT_CELL_DATA).unwrap(),
+            ),
+            Standard::MnftToken => typed(
+                ITEM_CKB,
+                owner,
+                type_script(
+                    ckbadger_indexer::parser::mnft::MNFT_TOKEN_CODE_HASH,
+                    &token_id(),
+                ),
+                &token_data(),
             ),
             Standard::DotBit => {
                 // An AccountCell's data: the account hash (no witness: 32
@@ -109,17 +125,25 @@ impl Standard {
             Standard::DidCkb => "did",
             Standard::BitCell => "bit-cell",
             Standard::DotBit => "dotbit",
+            Standard::MnftToken => return format!("/assets/objects/items/{}", self.id()),
         };
         format!("/assets/identities/{slug}/items/{}", self.id())
     }
 
     fn list_path(self) -> String {
+        format!("{}/items?limit=100", self.collection_path())
+    }
+
+    fn collection_path(self) -> String {
         let collection = match self {
             Standard::DidCkb => "did_ckb",
             Standard::BitCell => "bit-cell",
             Standard::DotBit => "dotbit",
+            Standard::MnftToken => {
+                return format!("/assets/objects/0x{}", hex::encode(class_id(0)))
+            }
         };
-        format!("/assets/identities/{collection}/items?limit=100")
+        format!("/assets/identities/{collection}")
     }
 }
 
@@ -135,6 +159,10 @@ struct Step {
 fn step_tag(step: u64) -> u16 {
     0x0100 * step as u16 + 1
 }
+
+/// The transaction that creates the m-NFT token's class, in block 1 before
+/// the token's first cell.
+const CLASS_TAG: u16 = 0x00f1;
 
 /// A cell of the chain: the step that created it, its output index, its
 /// holder.
@@ -163,12 +191,33 @@ fn chain_of(
             .iter()
             .map(|owner| standard.cell(*owner))
             .collect();
+        let mut txs = Vec::new();
+        if number == 1 && standard == Standard::MnftToken {
+            // The token's class, in its own transaction before the token.
+            let funding = c.input(GENESIS_CELLBASE, 7);
+            txs.push(c.tx(
+                CLASS_TAG,
+                vec![funding],
+                vec![
+                    typed(
+                        ITEM_CKB,
+                        FIRST,
+                        type_script(
+                            ckbadger_indexer::parser::mnft::MNFT_CLASS_CODE_HASH,
+                            &class_id(0),
+                        ),
+                        &class_data("Class of a token with two cells"),
+                    ),
+                    plain(FUND - ITEM_CKB - 1, 0x27),
+                ],
+            ));
+        }
         let spent = ITEM_CKB * step.spends.len() as u64;
         let created = ITEM_CKB * outputs.len() as u64;
         let given_up = if number == 2 { 1 + salt } else { 1 };
         outputs.push(plain(FUND + spent - created - given_up, 0x20 + n as u8));
-        let tx = c.tx(step_tag(number), inputs, outputs);
-        blocks.push(c.block(number, 0, vec![tx]));
+        txs.push(c.tx(step_tag(number), inputs, outputs));
+        blocks.push(c.block(number, 0, txs));
     }
     (c, blocks)
 }
@@ -609,6 +658,271 @@ async fn an_identitys_live_cell_is_the_one_created_last_at_every_block() {
                         ),
                     )
                     .await,
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Round 3 after the gate, lane A3, item 2: N1's neighbour shapes, read by the
+// token's rule
+// ---------------------------------------------------------------------------
+
+/// The shapes N1 left as neighbours: one address holding two cells of one
+/// id, one transaction creating two, one transaction consuming two (into a
+/// cell of a third holder, and into one of the first cell's holder).
+const NEIGHBOUR_SHAPES: &[Shape] = &[
+    Shape {
+        name: "A and B held by one address",
+        steps: &[
+            Step {
+                spends: &[],
+                creates: &[FIRST],
+            },
+            Step {
+                spends: &[],
+                creates: &[FIRST],
+            },
+        ],
+    },
+    Shape {
+        name: "A and B in one transaction",
+        steps: &[Step {
+            spends: &[],
+            creates: &[FIRST, SECOND],
+        }],
+    },
+    Shape {
+        name: "A and B spent in one transaction into C of another holder",
+        steps: &[
+            Step {
+                spends: &[],
+                creates: &[FIRST],
+            },
+            Step {
+                spends: &[],
+                creates: &[SECOND],
+            },
+            Step {
+                spends: &[(1, 0), (2, 0)],
+                creates: &[LAST],
+            },
+        ],
+    },
+    Shape {
+        name: "A and B spent in one transaction into C of A's holder",
+        steps: &[
+            Step {
+                spends: &[],
+                creates: &[FIRST],
+            },
+            Step {
+                spends: &[],
+                creates: &[SECOND],
+            },
+            Step {
+                spends: &[(1, 0), (2, 0)],
+                creates: &[FIRST],
+            },
+        ],
+    },
+];
+
+/// `blocks` synced by the bulk sync and, apart, by the live path a block a
+/// batch: the API over each store at the chain's end.
+/// The node database the routes read, kept as long as the stores.
+struct SyncedAtTheEnd {
+    apps: Vec<(
+        &'static str,
+        axum::Router,
+        (tempfile::TempDir, tempfile::TempDir),
+    )>,
+    _node: TestCkbChain,
+}
+
+async fn synced_at_the_end(blocks: &[BlockResponseWithCycles], name: &str) -> SyncedAtTheEnd {
+    let mut apps = Vec::new();
+    let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
+    let (bulk_domain, bulk_append, bulk_dirs) = stores();
+    ckbadger_indexer::sync::bulk_build_node_blocks_into_stores_for_test(
+        &bulk_domain,
+        &bulk_append,
+        blocks,
+    )
+    .unwrap_or_else(|e| panic!("{name}: the bulk sync: {e:#}"));
+    let (live_domain, live_append, live_dirs) = stores();
+    let indexer = restart(live_domain.clone(), live_append.clone(), "mainnet").unwrap();
+    for (number, block) in blocks.iter().enumerate() {
+        write_live_batch(&indexer, vec![block.clone()])
+            .await
+            .unwrap_or_else(|e| panic!("{name}: live block {number}: {e:#}"));
+    }
+    drop(indexer);
+    for (path, domain, append, dirs) in [
+        ("bulk", bulk_domain, bulk_append, bulk_dirs),
+        ("live", live_domain, live_append, live_dirs),
+    ] {
+        let app = create_router(test_config_with_ckb_db_path(
+            domain,
+            append,
+            node.path.clone(),
+            Some(node.cleanup.clone()),
+        ))
+        .await;
+        apps.push((path, app, dirs));
+    }
+    SyncedAtTheEnd { apps, _node: node }
+}
+
+/// What one synced store answers for the item of `standard` after `shape`:
+/// every route of the item, its collection and its holders, with the facts
+/// the token's rule fixes: what did not answer, or answered otherwise.
+async fn neighbour_answers(
+    app: &axum::Router,
+    standard: Standard,
+    shape: &Shape,
+    chain: &Chain,
+    what: &str,
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let mut paths = vec![
+        standard.detail_path(),
+        format!("{}/activities", standard.detail_path()),
+        format!("{}/activity-feed", standard.detail_path()),
+        format!("{}/cell-versions", standard.detail_path()),
+        standard.list_path(),
+        standard.collection_path(),
+        format!("{}/activities", standard.collection_path()),
+    ];
+    for holder in [FIRST, SECOND, LAST] {
+        paths.push(format!("/addresses/{}/cells", lock_hash(holder)));
+        paths.push(format!("/addresses/{}/holdings", lock_hash(holder)));
+    }
+    for path in &paths {
+        let (status, json) = get_json(app, path).await;
+        if status != StatusCode::OK {
+            wrong.push(format!("{what}: {path}: {status} {json}"));
+        }
+    }
+
+    // One address's holdings count each id once (rule M): the holder of A
+    // and B holds one item.
+    let last = shape.steps.len() as u64;
+    let class = if standard == Standard::MnftToken {
+        "object"
+    } else {
+        "identity"
+    };
+    for holder in [FIRST, SECOND, LAST] {
+        let holds = live_at(shape.steps, last)
+            .iter()
+            .any(|cell| cell.2 == holder);
+        let (status, json) =
+            get_json(app, &format!("/addresses/{}/holdings", lock_hash(holder))).await;
+        if status == StatusCode::OK && json["holdings"][class] != i64::from(holds) {
+            wrong.push(format!(
+                "{what}: holder 0x{holder:02x} holds {} items of the {class} class, not {}: {}",
+                json["holdings"][class],
+                i64::from(holds),
+                json["holdings"]
+            ));
+        }
+    }
+
+    // The item's feed lists each of its transactions once.
+    let (status, feed) = get_json(
+        app,
+        &format!("{}/activities?limit=100", standard.detail_path()),
+    )
+    .await;
+    if status == StatusCode::OK {
+        let rows = feed["data"].as_array().cloned().unwrap_or_default();
+        let mut hashes: Vec<String> = rows
+            .iter()
+            .map(|row| row["txHash"].as_str().unwrap_or_default().to_string())
+            .collect();
+        hashes.sort();
+        hashes.dedup();
+        if hashes.len() != rows.len() || rows.len() != shape.steps.len() {
+            wrong.push(format!(
+                "{what}: the item feed lists {} rows of {} transactions, the chain {}: {feed}",
+                rows.len(),
+                hashes.len(),
+                shape.steps.len()
+            ));
+        }
+    }
+
+    // An identity cell's held-since history (identities only: a token cell
+    // has none) follows its creating transaction's consumed cell of its own
+    // holder: none, then it is held since its own creation.
+    if standard != Standard::MnftToken {
+        for cell in live_at(shape.steps, last) {
+            let since = shape.steps[cell.0 as usize - 1]
+                .spends
+                .iter()
+                .filter(|spent| {
+                    cells_of(shape.steps)
+                        .iter()
+                        .any(|c| (c.0, c.1) == **spent && c.2 == cell.2)
+                })
+                .map(|spent| spent.0)
+                .min()
+                .unwrap_or(cell.0);
+            let (status, cells) = get_json(
+                app,
+                &format!("/addresses/{}/cells?limit=100", lock_hash(cell.2)),
+            )
+            .await;
+            if status != StatusCode::OK {
+                continue;
+            }
+            let tx = hex32(chain.tx_hash(step_tag(cell.0)));
+            let row = cells["data"].as_array().and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["txHash"] == tx.as_str() && row["outputIndex"] == cell.1)
+            });
+            match row {
+                Some(row) if row["heldSinceBlock"] == since => {}
+                _ => wrong.push(format!(
+                    "{what}: cell {cell:?} is held since {:?}, not {since}",
+                    row.map(|row| row["heldSinceBlock"].clone())
+                )),
+            }
+        }
+    }
+    wrong
+}
+
+/// Round 3 after the gate, A3, item 2 (the owner: "2 按你的建议"): N1's
+/// neighbour shapes answer by the token's rule, from the one list
+/// `several_live_cells_an_id`. Each shape is synced for the m-NFT token (the
+/// specification: every route of it answers) and for did:ckb, the `.bit
+/// Cell` and the `.bit` account, on both sync paths, and each answers as the
+/// token does: one address holding two cells of one id holds one item; a
+/// transaction creating two cells of one id, or consuming two, is one row of
+/// the item's feed; a cell created by a transaction that consumed two cells
+/// of its id is held since its own creation, or since the consumed cell of
+/// its own holder.
+#[tokio::test]
+async fn the_neighbour_shapes_answer_as_the_token_does() {
+    let mut wrong = Vec::new();
+    for shape in NEIGHBOUR_SHAPES {
+        for standard in [
+            Standard::MnftToken,
+            Standard::DidCkb,
+            Standard::BitCell,
+            Standard::DotBit,
+        ] {
+            let name = format!("{standard:?}, {}", shape.name);
+            let (chain, blocks) = chain_of(standard, shape.steps, 0);
+            let synced = synced_at_the_end(&blocks, &name).await;
+            for (path, app, _dirs) in &synced.apps {
+                wrong.extend(
+                    neighbour_answers(app, standard, shape, &chain, &format!("{name}, {path}"))
+                        .await,
                 );
             }
         }
