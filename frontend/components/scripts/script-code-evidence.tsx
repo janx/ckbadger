@@ -80,10 +80,14 @@ export const DEPRECATED_TITLE =
 
 /**
  * The words of a script version the registry does not list (protocol drift round, lane W): the
- * API's `registered: false`, one decision (`utils::is_registered_version`). The chain delivered
- * the binary, its code cell is on chain, and the registry this explorer reads does not name it. A
- * state, not a warning (on testnet it is the usual case): a default tag, its title the whole
- * sentence.
+ * API's `registered: false`. One decision (`utils::is_registered_for_reference`, lane X): the
+ * registry lists the binary AND it is a version of the family in question; so `false` is also a
+ * binary the registry lists under another family, which a code cell's Type ID lineage can show.
+ * These words do not fit that case and are not drawn for it: where the answer says whose binary it
+ * is (`otherFamily`), the place says so (`OtherFamilyBinary`, `otherFamilyTitle`; lane U's third
+ * follow-up); a family's own versions are never it. The chain delivered the binary, its code cell
+ * is on chain, and the registry this explorer reads does not name it. A state, not a warning (on
+ * testnet it is the usual case): a default tag, its title the whole sentence.
  */
 export const NOT_IN_REGISTRY = 'not in the registry';
 
