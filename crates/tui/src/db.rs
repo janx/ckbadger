@@ -1029,7 +1029,14 @@ pub struct ProtocolReferenceSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ProtocolBinarySummary {
     pub version_hash: String,
+    /// Whether the registry lists the binary for the protocol's family (lane
+    /// X: `registered` is for the reference's family).
     pub registered: bool,
+    /// The binary's own family (its version row's): the protocol's for a
+    /// binary the registry lists nowhere (its Type ID lineage gave it the
+    /// family), another family's for a binary of that family; `null` for a
+    /// binary with no row.
+    pub family_id: Option<String>,
     pub code_cell: Option<ProtocolCodeCellSummary>,
 }
 
@@ -1058,8 +1065,11 @@ pub struct UnreadableCellAtSummary {
 /// THE lines the TUI and `ckbadger status` say of the protocols this
 /// explorer reads as items: one naming, by protocol, how many cells the read
 /// refused (how many live) and the block of the first; one naming each item
-/// protocol's Type ID that runs a binary the registry does not list. None
-/// when there is neither.
+/// protocol's Type ID that runs a binary the registry does not list; one
+/// naming each that runs another family's binary (the binary's own family is
+/// not the protocol's: the registry, or the binary's first registered
+/// deployer, makes it that family's; lane X). None when there is none of
+/// these.
 pub fn protocol_read_lines(answer: &ProtocolReadsSummary) -> Vec<String> {
     let mut lines = Vec::new();
     let unreadable: Vec<String> = answer
@@ -1080,40 +1090,56 @@ pub fn protocol_read_lines(answer: &ProtocolReadsSummary) -> Vec<String> {
             unreadable.join("; ")
         ));
     }
-    let unregistered: Vec<String> = answer
-        .protocols
-        .iter()
-        .flat_map(|protocol| {
-            protocol
-                .references
-                .iter()
-                .filter(|reference| reference.hash_type == "type")
-                .filter_map(move |reference| {
-                    let binary = reference
-                        .binary
-                        .as_ref()
-                        .filter(|binary| !binary.registered)?;
-                    Some(format!(
-                        "{} Type ID {} runs {}{}",
-                        protocol.family_id,
-                        reference.code_hash,
-                        binary.version_hash,
-                        binary
-                            .code_cell
-                            .as_ref()
-                            .map(|cell| format!(
-                                " (code cell created at block {})",
-                                cell.block_number
-                            ))
-                            .unwrap_or_default()
-                    ))
-                })
-        })
-        .collect();
-    if !unregistered.is_empty() {
+    // A Type ID's binary the registry does not list for the protocol's
+    // family is one of two things, told apart by the binary's own family: the
+    // protocol's (or none), a binary the registry lists nowhere; another
+    // family's, that family's binary.
+    let mut unlisted: Vec<String> = Vec::new();
+    let mut other_family: Vec<String> = Vec::new();
+    for protocol in &answer.protocols {
+        for reference in protocol
+            .references
+            .iter()
+            .filter(|reference| reference.hash_type == "type")
+        {
+            let Some(binary) = reference
+                .binary
+                .as_ref()
+                .filter(|binary| !binary.registered)
+            else {
+                continue;
+            };
+            let created = binary
+                .code_cell
+                .as_ref()
+                .map(|cell| format!(" (code cell created at block {})", cell.block_number))
+                .unwrap_or_default();
+            match binary
+                .family_id
+                .as_deref()
+                .filter(|family| *family != protocol.family_id)
+            {
+                None => unlisted.push(format!(
+                    "{} Type ID {} runs {}{created}",
+                    protocol.family_id, reference.code_hash, binary.version_hash
+                )),
+                Some(family) => other_family.push(format!(
+                    "{} Type ID {} runs {family}'s binary {}{created}",
+                    protocol.family_id, reference.code_hash, binary.version_hash
+                )),
+            }
+        }
+    }
+    if !unlisted.is_empty() {
         lines.push(format!(
             "Binaries the registry does not list: {}",
-            unregistered.join("; ")
+            unlisted.join("; ")
+        ));
+    }
+    if !other_family.is_empty() {
+        lines.push(format!(
+            "Binaries of another family: {}",
+            other_family.join("; ")
         ));
     }
     lines
