@@ -14545,16 +14545,19 @@ mod tests {
 
     /// Answers the two node calls the records-parity check makes with the
     /// real creating transaction of mainnet name `support` (M2, output 1).
-    struct DotCellNodeResponder;
+    /// The node's answers for one real name cell: output `index` of `tx`.
+    struct DotCellNodeResponder {
+        tx: &'static crate::parser::dotcell_fixtures::TxFixture,
+        index: usize,
+    }
 
     impl Respond for DotCellNodeResponder {
         fn respond(&self, request: &Request) -> ResponseTemplate {
-            use crate::parser::test_helpers::real_dotcell as fixture;
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
-            let tx = &fixture::M2_REGISTER_SUPPORT;
+            let tx = self.tx;
             let result = match body["method"].as_str().unwrap_or_default() {
                 "get_live_cell" => json!({
-                    "cell": {"data": {"content": tx.outputs[1].data}},
+                    "cell": {"data": {"content": tx.outputs[self.index].data}},
                     "status": "live",
                 }),
                 "get_transaction" => json!({
@@ -14572,8 +14575,18 @@ mod tests {
     /// name, served by every route the four checks read.
     fn mount_dotcell_single_name(runtime: &tokio::runtime::Runtime, server: &MockServer) {
         use crate::parser::test_helpers::real_dotcell as fixture;
-        let tx = &fixture::M2_REGISTER_SUPPORT;
-        let data = hex::decode(tx.outputs[1].data.trim_start_matches("0x")).unwrap();
+        mount_dotcell_name(runtime, server, &fixture::M2_REGISTER_SUPPORT, 1);
+    }
+
+    /// [`mount_dotcell_single_name`] for output `index` of `tx`, a real name
+    /// cell of any first byte the read knows.
+    fn mount_dotcell_name(
+        runtime: &tokio::runtime::Runtime,
+        server: &MockServer,
+        tx: &'static crate::parser::dotcell_fixtures::TxFixture,
+        index: usize,
+    ) {
+        let data = hex::decode(tx.outputs[index].data.trim_start_matches("0x")).unwrap();
         let name = crate::parser::DotCellParser::parse_name_data(&data).unwrap();
         let id = format!("0x{}", hex::encode(name.id));
         let item = json!({
@@ -14619,7 +14632,7 @@ mod tests {
                     "isLive": true,
                     "nextId": format!("0x{}", "00".repeat(20)),
                     "recordsHash": format!("0x{}", hex::encode(name.records_hash)),
-                    "liveOutPoint": {"txHash": tx.tx_hash, "index": 1},
+                    "liveOutPoint": {"txHash": tx.tx_hash, "index": index},
                 }),
             )
             .mount(server)
@@ -14650,7 +14663,7 @@ mod tests {
             .await;
             Mock::given(method("POST"))
                 .and(path("/"))
-                .respond_with(DotCellNodeResponder)
+                .respond_with(DotCellNodeResponder { tx, index })
                 .mount(server)
                 .await;
         });
@@ -14721,6 +14734,44 @@ mod tests {
                 result.findings
             );
             assert_eq!(result.items_checked, 1, "{name}");
+        }
+    }
+
+    /// Lane "protocol drift", V: the four `.cell` checks hold on names of data
+    /// layout 4 and on first bytes with the high bit: their ids, `next`, the
+    /// records hash at `[1..33]` and the owner's 20-byte prefix the holders
+    /// and name-list routes key by are where they are under layout 3. Real
+    /// cells: `up1127consent` in layout 4 (T10, 0x04), `deedctl1128` (T21,
+    /// 0x84) and `v3-first-name` (T22, 0x83).
+    #[test]
+    fn dotcell_checks_pass_on_names_of_layout_4_and_with_the_first_bytes_high_bit() {
+        use crate::parser::test_helpers::real_dotcell as fixture;
+        for (tx, index) in [
+            (&fixture::T10_EDIT_INTO_LAYOUT_4, 0),
+            (&fixture::T21_EDIT_RECORDS_04_TO_84, 0),
+            (&fixture::T22_EDIT_RECORDS_BY_MANAGER_03_TO_83, 0),
+        ] {
+            for name in DOTCELL_CHECK_NAMES {
+                let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+                let server = runtime.block_on(MockServer::start());
+                mount_dotcell_name(&runtime, &server, tx, index);
+                let check = registered_check(name);
+                let completed = execute_check(
+                    check.as_ref(),
+                    &dotcell_ctx(&server),
+                    &ProgressReporter::new(None),
+                );
+                let result = completed.result.expect("a completed run has a result");
+                assert_eq!(
+                    completed.status,
+                    CheckStatus::Pass,
+                    "{}, {name}: {:?} {:?}",
+                    tx.label,
+                    completed.status_reason,
+                    result.findings
+                );
+                assert_eq!(result.items_checked, 1, "{}, {name}", tx.label);
+            }
         }
     }
 
