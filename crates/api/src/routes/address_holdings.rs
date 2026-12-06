@@ -24,6 +24,8 @@ use std::{
     sync::Arc,
 };
 
+use super::asset_history::several_live_cells_an_id;
+use super::assets::NftLifecycleStandard;
 use super::{dao, transaction_cells, transaction_structure};
 use crate::{
     response::{
@@ -675,7 +677,12 @@ fn classify(
         // An m-NFT token id can have two live cells (re-sync round C, round
         // 2, R1: the token binary beside the `type` pair, two class cells of
         // one id) and keeps ONE row, its last event's: what must hold there
-        // is that the row exists (read above).
+        // is that the row exists (read above). So for did:ckb, the `.bit
+        // Cell` and the `.bit` account, whose "one live cell an id" is a rule
+        // of a contract a Type ID references and its holder can replace
+        // (`asset_history::several_live_cells_an_id`, the one list; round 2
+        // after the gate, N1): a cell of the id whose holder the row does
+        // not name, or beside a row a consume left not live, is the chain's.
         Item::Object(entry) => {
             if entry.standard != ObjectStandard::MnftToken {
                 ensure!(
@@ -686,12 +693,14 @@ fn classify(
             result.class = Class::Object;
         }
         Item::Identity(entry) => {
-            ensure!(entry.is_live, "indexed identity is not live");
-            if entry.standard != IdentityStandard::DotCell {
-                ensure!(
-                    entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
-                    "indexed identity owner contradicts current cell"
-                );
+            if !several_live_cells_an_id(NftLifecycleStandard::of_identity(entry.standard)) {
+                ensure!(entry.is_live, "indexed identity is not live");
+                if entry.standard != IdentityStandard::DotCell {
+                    ensure!(
+                        entry.owner_lock_hash.as_deref() == Some(lock_hash.as_slice()),
+                        "indexed identity owner contradicts current cell"
+                    );
+                }
             }
             result.class = Class::Identity;
         }
@@ -1459,13 +1468,9 @@ fn identity_predecessors(
 ) -> Result<Vec<(Vec<u8>, i16, ckbadger_store::ConsumedCellInfo)>> {
     // Each standard's reverse index by id is its own (re-sync round D, round
     // 2, R5): another standard's item of this id is never in the history.
-    let outpoints = match ckbadger_store::ItemById::of_identity(standard) {
-        Some(item) => state.store.list_item_outpoints_by_id(item, id)?,
-        // `.bit`'s by-id rows are its own codec's.
-        None => state
-            .store
-            .list_dotbit_account_outpoints_by_account_id(id)?,
-    };
+    let lifecycle = NftLifecycleStandard::of_identity(standard);
+    let outpoints = super::asset_history::item_outpoints(&state.store, id, lifecycle)?;
+    let several = several_live_cells_an_id(lifecycle);
     ensure!(
         outpoints.iter().any(|(h, i)| h == hash && *i == index),
         "identity reverse history lacks current outpoint"
@@ -1491,7 +1496,7 @@ fn identity_predecessors(
                 hex::encode(&h)
             );
             consumed.push((h, i, previous));
-        } else {
+        } else if !several {
             ensure!(
                 state
                     .store
@@ -1502,6 +1507,8 @@ fn identity_predecessors(
             // Reverted immutable payloads may remain; without a canonical marker
             // they prove no step in the current ownership history.
         }
+        // An id that can have two live cells (`several`): another live
+        // out point of it is its other cell, no step of this cell's history.
     }
     Ok(consumed)
 }

@@ -2384,6 +2384,18 @@ pub(super) enum NftLifecycleStandard {
     Spore,
 }
 
+impl NftLifecycleStandard {
+    /// The lifecycle standard of an identity standard's items.
+    pub(super) const fn of_identity(standard: IdentityStandard) -> Self {
+        match standard {
+            IdentityStandard::DotBit => NftLifecycleStandard::DotBit,
+            IdentityStandard::BitCell => NftLifecycleStandard::BitCell,
+            IdentityStandard::DidCkb => NftLifecycleStandard::DidCkb,
+            IdentityStandard::DotCell => NftLifecycleStandard::DotCell,
+        }
+    }
+}
+
 fn asset_action_name(action: ckbadger_store::AssetAction) -> &'static str {
     use ckbadger_store::AssetAction::*;
     match action {
@@ -3476,27 +3488,42 @@ fn fetch_identity_collection_entries_by_ids(
     Ok(out)
 }
 
-/// The live cell of each of `identity_ids`, items of ONE standard (`item`:
-/// `.bit Cell` or `.cell`), from that item's reverse index.
+/// THE live cell each of `identity_ids`, items of ONE identity standard,
+/// answers: of the id's live out points (its by-id rows,
+/// [`super::asset_history::item_outpoints`]; liveness by `live_cells`), the
+/// one created last by the chain's order: block, then transaction index (the
+/// creating transaction's `get_tx_location`), then output index. Round 2
+/// after the gate, N1, the ruling: "取最后创建的那个 cell，即 token 已经在用的规则"
+/// (the store's token lookup, `get_live_mnft_token_outpoints_by_token_ids`,
+/// answers the token's so). A standard whose ids can have two live cells
+/// ([`super::asset_history::several_live_cells_an_id`]: did:ckb, the `.bit
+/// Cell`, the `.bit` account) keeps ONE row an id, its last event's: a live
+/// row's last event is a creation, written from the cell created last, which
+/// is live, so the cell answered is the one whose holder the row names. Any
+/// other standard (a `.cell` name) has one live cell an id: a second is
+/// refused, naming both. An id with no live out point is absent; the
+/// creating transaction's location is read only for an id with more than one
+/// live out point, and a live out point whose transaction has no location is
+/// the store contradicting itself.
 pub(super) fn get_live_item_outpoints_by_ids(
     store: &CkbadgerStore,
     append_only_store: &CkbadgerStore,
-    item: ItemById,
+    standard: IdentityStandard,
     identity_ids: &[Vec<u8>],
 ) -> Result<LiveItemOutpoints, ApiRouteError> {
+    let lifecycle = NftLifecycleStandard::of_identity(standard);
+    let item = standard.as_str();
     let mut identity_by_outpoint: HashMap<CellOutpoint, Vec<u8>> = HashMap::new();
     for identity_id in identity_ids {
-        let outpoints = store
-            .list_item_outpoints_by_id(item, identity_id)
-            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let outpoints = super::asset_history::item_outpoints(store, identity_id, lifecycle)
+            .map_err(|e| ApiError::internal(format!("{e:#}")))?;
         for outpoint in outpoints {
             if identity_by_outpoint
                 .insert(outpoint.clone(), identity_id.clone())
                 .is_some()
             {
                 return Err(ApiError::internal(format!(
-                    "{} outpoint belongs to multiple items: outpoint=0x{}:{}",
-                    item.as_str(),
+                    "{item} outpoint belongs to multiple items: outpoint=0x{}:{}",
                     hex::encode(&outpoint.0),
                     outpoint.1
                 )));
@@ -3511,30 +3538,85 @@ pub(super) fn get_live_item_outpoints_by_ids(
     let live_cells = store
         .get_cells_batch(&outpoint_refs, append_only_store)
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    let mut result = HashMap::with_capacity(identity_ids.len());
+    let mut live: HashMap<Vec<u8>, Vec<CellOutpoint>> = HashMap::with_capacity(identity_ids.len());
     for ((tx_hash, output_index), _cell) in live_cells {
         let identity_id = identity_by_outpoint
             .get(&(tx_hash.clone(), output_index))
             .ok_or_else(|| {
                 ApiError::internal(format!(
-                    "live {} outpoint missing reverse lookup: outpoint=0x{}:{}",
-                    item.as_str(),
+                    "live {item} outpoint missing reverse lookup: outpoint=0x{}:{}",
                     hex::encode(&tx_hash),
                     output_index
                 ))
             })?;
-        if let Some(previous) = result.insert(identity_id.clone(), (tx_hash, output_index)) {
+        live.entry(identity_id.clone())
+            .or_default()
+            .push((tx_hash, output_index));
+    }
+
+    let several = super::asset_history::several_live_cells_an_id(lifecycle);
+    let mut result = HashMap::with_capacity(live.len());
+    for (identity_id, outpoints) in live {
+        let answered = if outpoints.len() == 1 || several {
+            created_last(store, item, &identity_id, outpoints)?
+        } else {
+            let (first, second) = (&outpoints[0], &outpoints[1]);
             return Err(ApiError::internal(format!(
-                "{} item has multiple live outpoints: id=0x{}, first=0x{}:{}, second_output_index={}",
-                item.as_str(),
-                hex::encode(identity_id),
-                hex::encode(previous.0),
-                previous.1,
-                output_index
+                "{item} item has multiple live outpoints: id=0x{}, first=0x{}:{}, \
+                 second=0x{}:{}",
+                hex::encode(&identity_id),
+                hex::encode(&first.0),
+                first.1,
+                hex::encode(&second.0),
+                second.1
             )));
-        }
+        };
+        result.insert(identity_id, answered);
     }
     Ok(result)
+}
+
+/// Of an item's live out points, the one created last: block, then
+/// transaction index, then output index. One out point is the answer as it
+/// is (no location read: one live cell an id costs no extra read).
+fn created_last(
+    store: &CkbadgerStore,
+    item: &str,
+    identity_id: &[u8],
+    outpoints: Vec<CellOutpoint>,
+) -> Result<CellOutpoint, ApiRouteError> {
+    if let [one] = outpoints.as_slice() {
+        return Ok(one.clone());
+    }
+    let mut last: Option<((i64, i32, i16), CellOutpoint)> = None;
+    for outpoint in outpoints {
+        let (block, tx_index) = store
+            .get_tx_location(&outpoint.0)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "live {item} out point 0x{}:{} of id 0x{} has no transaction location: \
+                     the store contradicts itself",
+                    hex::encode(&outpoint.0),
+                    outpoint.1,
+                    hex::encode(identity_id)
+                ))
+            })?;
+        let place = (block, tx_index, outpoint.1);
+        let later = match &last {
+            Some((at, _)) => place > *at,
+            None => true,
+        };
+        if later {
+            last = Some((place, outpoint));
+        }
+    }
+    last.map(|(_, outpoint)| outpoint).ok_or_else(|| {
+        ApiError::internal(format!(
+            "{item} id 0x{} has no live out point to answer",
+            hex::encode(identity_id)
+        ))
+    })
 }
 
 fn fetch_nft_collection_entries_by_ids(
@@ -3693,9 +3775,12 @@ pub(crate) fn list_identity_items_inner(
             })
             .map(|(nft_id, _)| nft_id.clone())
             .collect();
-        let live_outpoints = store
-            .get_live_dotbit_outpoints_by_account_ids(&live_account_ids, append_only_store)
-            .map_err(|e| ApiError::internal(e.to_string()))?;
+        let live_outpoints = get_live_item_outpoints_by_ids(
+            store,
+            append_only_store,
+            IdentityStandard::DotBit,
+            &live_account_ids,
+        )?;
 
         for (nft_id, entry) in &page_items {
             let (expired_at, registered_at, status) = match &entry.extra {
@@ -3760,7 +3845,7 @@ pub(crate) fn list_identity_items_inner(
         let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
-            ItemById::BitCell,
+            IdentityStandard::BitCell,
             &live_identity_ids,
         )?;
 
@@ -3826,7 +3911,7 @@ pub(crate) fn list_identity_items_inner(
         let live_outpoints = get_live_item_outpoints_by_ids(
             store,
             append_only_store,
-            ItemById::DotCell,
+            IdentityStandard::DotCell,
             &live_identity_ids,
         )?;
 
@@ -5612,5 +5697,199 @@ mod tests {
         assert_eq!(through, fresh.complete_through);
         assert_eq!(weekly[1].burn_transactions, 1);
         assert_eq!(anchor["blockNumber"], 5);
+    }
+
+    /// A live item cell of `id` at `tx:index`, created at `block`, its
+    /// transaction at `tx_index` there; `.bit`'s by-id rows are its own.
+    fn put_live_identity_cell(
+        batch: &mut StoreBatch,
+        standard: IdentityStandard,
+        id: &[u8],
+        tx: [u8; 32],
+        index: i16,
+        (block, tx_index): (i64, i32),
+    ) {
+        match ItemById::of_identity(standard) {
+            Some(item) => batch.put_item_outpoint(item, &tx, index, id),
+            None => batch.put_dotbit_outpoint_by_account_id(id, &tx, index, AssetAction::Mint),
+        }
+        batch.put_cell(
+            &tx,
+            index,
+            &ckbadger_store::types::LiveCellInfo {
+                capacity: 500_00000000,
+                lock_code_hash: [0x02; 32],
+                lock_hash_type: 1,
+                lock_args: vec![],
+                type_code_hash: Some([0x04; 32]),
+                type_hash_type: Some(1),
+                type_args: Some(id.to_vec()),
+                data_size: 0,
+                udt_amount: None,
+                data_hash: None,
+            },
+            block,
+        );
+        batch.put_tx_hash_map(&tx, block, tx_index);
+    }
+
+    /// Round 2 after the gate, N1: of an identity id's two live cells the
+    /// live cell answered is the one created last (block, transaction index,
+    /// output index), in either key order of their transactions, for every
+    /// standard whose ids can have two live cells; a `.cell` name keeps its
+    /// one live cell an id, a second refused with both out points named.
+    #[test]
+    fn an_identitys_live_cell_is_the_one_created_last_and_a_dotcell_name_has_one() {
+        let id = vec![0x5c; 20];
+        let other = vec![0x5d; 20];
+        for standard in [
+            IdentityStandard::DidCkb,
+            IdentityStandard::BitCell,
+            IdentityStandard::DotBit,
+        ] {
+            for (earlier_tx, later_tx) in [([0x81u8; 32], [0x82u8; 32]), ([0x82; 32], [0x81; 32])] {
+                for (earlier_at, later_at, earlier_index, later_index) in [
+                    ((10i64, 1i32), (11i64, 0i32), 1i16, 0i16),
+                    ((10, 1), (10, 2), 1, 0),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+                    let mut batch = StoreBatch::new(&store);
+                    put_live_identity_cell(
+                        &mut batch,
+                        standard,
+                        &id,
+                        earlier_tx,
+                        earlier_index,
+                        earlier_at,
+                    );
+                    put_live_identity_cell(
+                        &mut batch,
+                        standard,
+                        &id,
+                        later_tx,
+                        later_index,
+                        later_at,
+                    );
+                    put_live_identity_cell(&mut batch, standard, &other, [0x90; 32], 0, (12, 0));
+                    batch.commit().unwrap();
+                    let answered = get_live_item_outpoints_by_ids(
+                        &store,
+                        &store,
+                        standard,
+                        &[id.clone(), other.clone(), vec![0x5e; 20]],
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        answered.get(&id),
+                        Some(&(later_tx.to_vec(), later_index)),
+                        "{standard:?}: earlier {earlier_at:?}, later {later_at:?}"
+                    );
+                    assert_eq!(answered.get(&other), Some(&(vec![0x90; 32], 0)));
+                    assert_eq!(answered.len(), 2, "an id with no live cell is absent");
+                }
+            }
+            // Two outputs of one transaction: the higher output index.
+            let dir = tempfile::tempdir().unwrap();
+            let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+            let mut batch = StoreBatch::new(&store);
+            put_live_identity_cell(&mut batch, standard, &id, [0x83; 32], 1, (12, 1));
+            put_live_identity_cell(&mut batch, standard, &id, [0x83; 32], 2, (12, 1));
+            batch.commit().unwrap();
+            let answered =
+                get_live_item_outpoints_by_ids(&store, &store, standard, std::slice::from_ref(&id))
+                    .unwrap();
+            assert_eq!(
+                answered.get(&id),
+                Some(&(vec![0x83; 32], 2)),
+                "{standard:?}"
+            );
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let mut batch = StoreBatch::new(&store);
+        put_live_identity_cell(
+            &mut batch,
+            IdentityStandard::DotCell,
+            &id,
+            [0x81; 32],
+            0,
+            (10, 1),
+        );
+        put_live_identity_cell(
+            &mut batch,
+            IdentityStandard::DotCell,
+            &id,
+            [0x82; 32],
+            0,
+            (11, 0),
+        );
+        batch.commit().unwrap();
+        let (status, error) = get_live_item_outpoints_by_ids(
+            &store,
+            &store,
+            IdentityStandard::DotCell,
+            std::slice::from_ref(&id),
+        )
+        .unwrap_err();
+        assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        let message = &error.0.message;
+        assert!(
+            message.contains("dotcell item has multiple live outpoints")
+                && message.contains(&hex::encode([0x81; 32]))
+                && message.contains(&hex::encode([0x82; 32])),
+            "{message}"
+        );
+    }
+
+    /// A live identity cell whose transaction has no location is the store
+    /// contradicting itself: refused, naming the out point and the id.
+    #[test]
+    fn a_live_identity_cell_with_no_transaction_location_is_refused() {
+        let id = vec![0x5c; 20];
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let mut batch = StoreBatch::new(&store);
+        put_live_identity_cell(
+            &mut batch,
+            IdentityStandard::BitCell,
+            &id,
+            [0x81; 32],
+            0,
+            (10, 1),
+        );
+        batch.put_item_outpoint(ItemById::BitCell, &[0x82; 32], 0, &id);
+        batch.put_cell(
+            &[0x82; 32],
+            0,
+            &ckbadger_store::types::LiveCellInfo {
+                capacity: 500_00000000,
+                lock_code_hash: [0x02; 32],
+                lock_hash_type: 1,
+                lock_args: vec![],
+                type_code_hash: Some([0x04; 32]),
+                type_hash_type: Some(1),
+                type_args: Some(id.clone()),
+                data_size: 0,
+                udt_amount: None,
+                data_hash: None,
+            },
+            11,
+        );
+        batch.commit().unwrap();
+        let (_, error) = get_live_item_outpoints_by_ids(
+            &store,
+            &store,
+            IdentityStandard::BitCell,
+            std::slice::from_ref(&id),
+        )
+        .unwrap_err();
+        assert!(
+            error.0.message.contains("has no transaction location")
+                && error.0.message.contains(&hex::encode([0x82; 32])),
+            "{}",
+            error.0.message
+        );
     }
 }
