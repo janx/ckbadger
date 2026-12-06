@@ -1,0 +1,52 @@
+{
+  "_source": "testnet test store: the API's whole answer to GET /assets/identities/dotcell/items/up1127consent.cell (first byte 0x04, after a 0x03 version) on the test store of crates/api/tests/api_dotcell_layouts.rs (lane V, protocol drift round: seven real testnet transactions rebuilt, their outputs, data, locks and witnesses the chain's own, and three the test builds), written by the_hand_backs_examples_are_answered_alike_by_both_paths with CKBADGER_WRITE_DOTCELL_LAYOUT_EXAMPLES on 2026-12-06 (the bulk store's answer; the live store answers it alike); the store holds no code cell of the .cell scripts, so their names are null; ownerNameCount 4 counts the test's constructed neighbour.cell, whose owner shares this owner's first 20 bytes (on a chain it would be 3)",
+  "children": [],
+  "childrenHasMore": false,
+  "childrenNextCursor": null,
+  "createdAtBlock": 1,
+  "createdAtTx": "0xa076897ec73a69b208f837dbd7b95e8796ea67d6904a18261b43e9cc0a9595be",
+  "expiredAt": 1827322769,
+  "firstByte": "0x04",
+  "graceEndsAt": 1829914769,
+  "identityId": "0xac6a428172e92e0def5062bd3bdb130370d70040",
+  "isLive": true,
+  "label": "up1127consent",
+  "layoutVersion": 4,
+  "liveOutPoint": {
+    "index": 0,
+    "txHash": "0xd4a381adcc31bc14b663aea76979ab08fb7fb82d871ebf33ca422c7858a60c9e"
+  },
+  "manager": {
+    "address": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv8596vksa3v8yagv5l6p888u5fgdthygq43tf4k",
+    "hashPrefix": "0x58e6c6f873af57732daae458be3c56c2c847b141",
+    "lockHash": "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42",
+    "lockScriptName": "Default Lock",
+    "lockScriptNameBy": null
+  },
+  "name": "up1127consent.cell",
+  "namespaceArgs": "0x2510c78057479c9b023fe6e98ce43979e92a1353",
+  "nextId": "0xae096547eb6cd8907e7bb4902727882f0ba1e5e5",
+  "owner": {
+    "address": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv8596vksa3v8yagv5l6p888u5fgdthygq43tf4k",
+    "hashPrefix": "0x58e6c6f873af57732daae458be3c56c2c847b141",
+    "lockHash": "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42",
+    "lockScriptName": "Default Lock",
+    "lockScriptNameBy": null
+  },
+  "ownerNameCount": 4,
+  "parent": null,
+  "records": [
+    {
+      "decodedAddress": null,
+      "key": "profile.website",
+      "label": "",
+      "ttl": 300,
+      "valueHex": "0x746573746e65742e63656c6c756c612e6964",
+      "valueUtf8": "testnet.cellula.id"
+    }
+  ],
+  "recordsHash": "0x131bde6dcef6ae34ceb9f00b15575ed8604d788cd086e6b51d79a27f33284ac6",
+  "sale": null,
+  "state": "active",
+  "unread": null
+}

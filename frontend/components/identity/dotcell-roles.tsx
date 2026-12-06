@@ -15,7 +15,8 @@ type DotcellProtocol = Extract<ItemProtocol, { kind: 'dotcell' }>;
 /**
  * A named party in a line or an owner's step: its address (else its lock hash) at the row size
  * (U-09, PB-19: the role cards, the owners and the metrics of a name write it at one length), or
- * the 20-byte prefix whole when no lock was resolved.
+ * the 20-byte prefix whole when a layout 3 party's bytes begin no one known lock (a layout 4 party
+ * always carries its whole lock hash, lane V).
  */
 function partyShort(party: DotCellPartyRef): string {
   if (!party.lockHash) return party.hashPrefix;
@@ -23,9 +24,11 @@ function partyShort(party: DotCellPartyRef): string {
 }
 
 /**
- * "Owner and manager" (ID-DC4): the two roles a `.cell` name stores as 20-byte lock-hash
- * prefixes in its data, each from when it took over, and every owner so far. A prefix the API
- * could not resolve to exactly one lock stays a prefix, never an address.
+ * "Owner and manager" (ID-DC4): the two roles a `.cell` name stores in its data (20-byte lock-hash
+ * prefixes under data layout 3, whole lock hashes under layout 4, lane V), each from when it took
+ * over, and every owner so far. A prefix the API could not resolve to exactly one lock stays a
+ * prefix, never an address. Who is the same party is read on the 20 bytes, which a layout 3 → 4
+ * rewrite keeps.
  */
 /** Round 3 (R-5): the manager card's sub-line from `/protocol` `recordEdits` (ID-DC4). */
 function recordEditsLine(protocol: DotcellProtocol, manager: DotCellPartyRef): string {

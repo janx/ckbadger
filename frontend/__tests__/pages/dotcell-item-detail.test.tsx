@@ -10,6 +10,9 @@ import {
   type ItemCellVersions,
 } from '@/lib/api';
 import ownerUnderSaleLockCodeNoSale from '@/__tests__/fixtures/dotcell/owner-under-sale-lock-code-no-sale.json';
+import layout4NameDetail from '@/__tests__/fixtures/dotcell/layout-4-name-detail.json';
+import layout4NameProtocol from '@/__tests__/fixtures/dotcell/layout-4-name-protocol.json';
+import layout4NameCellVersions from '@/__tests__/fixtures/dotcell/layout-4-name-cell-versions.json';
 import { mockItemReads, dotcellItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import { dotcellProtocolProducer as evidence } from '@/__tests__/msw/fixtures/item-producer';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
@@ -21,7 +24,7 @@ import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import { shortChars } from '@/lib/list-bounds';
-import { SHORT_FORMS } from '@/lib/shorten';
+import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -736,5 +739,92 @@ describe('the records as stored, at a phone’s width (lane U)', () => {
     expect(value.className.split(/\s+/)).toEqual(
       expect.arrayContaining(['col-span-2', 'sm:col-span-1'])
     );
+  });
+});
+
+// Lane V (protocol drift round): testnet's names are written in data layout 4 since 2026-11-28: a
+// layout 4 name stores its owner and manager as WHOLE lock hashes. The API answers such a party by
+// its stored hash (`lockHash`) and that lock's exact address; `hashPrefix` is only its first 20
+// bytes. The page shows it by its lock, never as a prefix and never "resolved". The answers are the
+// API's for up1127consent.cell on a real test store (a 0x03 version, then two of 0x04, one owner
+// throughout; each fixture's `_source`).
+describe('a .cell name of data layout 4 (lane V)', () => {
+  const detail = layout4NameDetail as unknown as DotCellItem;
+  const protocol = layout4NameProtocol as unknown as ItemProtocol;
+  const versions = layout4NameCellVersions as unknown as ItemCellVersions;
+  const OWNER = detail.owner.address!;
+  const serve = (d: DotCellItem, p: ItemProtocol) => {
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue(d);
+    vi.mocked(api.getItemProtocol).mockResolvedValue(p);
+    vi.mocked(api.getItemCellVersions).mockResolvedValue(versions);
+  };
+  const factOf = (label: string) =>
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText(label, { selector: 'dt' })
+      .parentElement!;
+  it('shows its owner and manager by their exact address, and its first byte with its layout', async () => {
+    serve(detail, protocol);
+    render(<Page identityId="up1127consent.cell" />);
+    await screen.findByRole('region', { name: 'Owner and manager' });
+    // one lock owns and manages it: the Owner fact says so, and no Manager fact stands
+    expect(within(factOf('Owner')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/mainnet/address/${OWNER}`
+    );
+    expect(factOf('Owner')).toHaveTextContent('owner and manager are the same lock');
+    // the summary, the facts and the roles say nothing of a prefix or of resolving
+    const tier1 = screen.getByRole('region', { name: 'Metrics' }).closest('[data-tier="1"]')!;
+    expect(tier1).not.toHaveTextContent(/prefix|resolved/i);
+    // the same-party comparisons stay on the 20 bytes (lane V: right across a 3 → 4 rewrite): the
+    // owner of the 0x03 version and of the 0x04 ones is one owner (the words of tier 2 and one
+    // owner's step), the editor of both record edits is the manager
+    expect(document.body).toHaveTextContent('Its owner has never changed.');
+    const rights = screen.getByRole('region', { name: 'Owner and manager' });
+    expect(within(rights).getByLabelText('Manager · edits its records')).toHaveTextContent(
+      'made the last 2 record edits'
+    );
+    expect(rights.querySelectorAll('[data-owner-step]')).toHaveLength(1);
+    // the evidence tier names the current version's first byte and layout
+    expect(await screen.findByLabelText('Raw item evidence')).toHaveTextContent(
+      'Name cell data · first byte 0x04 · layout 4 · 135 bytes'
+    );
+  });
+  // A layout 4 party whose lock no cell is under: the API answers its whole hash and no address
+  // (`address: null` only then; no prefix resolve). The page says what is known, the lock hash, in
+  // the words a lock hash with no address already has ("not indexed"): not a prefix, nothing
+  // "resolved". The real answer, its owner made such a lock (the 0x04 versions' owner bytes too).
+  it('shows a whole lock hash no cell is under by that hash, linked, and "not indexed"', async () => {
+    const LOCK = '0x' + '3c'.repeat(32);
+    const STORED = detail.owner.lockHash!;
+    const party = {
+      hashPrefix: LOCK.slice(0, 42),
+      lockHash: LOCK,
+      address: null,
+      lockScriptName: null,
+      lockScriptNameBy: null,
+    };
+    const p = structuredClone(protocol);
+    if (p.kind !== 'dotcell') throw new Error('fixture');
+    for (const v of p.versions.slice(1)) {
+      v.decoded.owner = party;
+      v.dataHex = v.dataHex.replace(STORED.slice(2), LOCK.slice(2));
+      v.fields.find((f) => f.name === 'owner')!.valueHex = LOCK;
+    }
+    serve({ ...detail, owner: party }, p);
+    render(<Page identityId="up1127consent.cell" />);
+    await screen.findByRole('region', { name: 'Owner and manager' });
+    const owner = factOf('Owner');
+    const link = within(owner).getByRole('link');
+    expect(link).toHaveAttribute('href', `/mainnet/address/${LOCK}`);
+    // the site's one short form of a hash at the row size
+    expect(link).toHaveTextContent(shortenHash(LOCK, 'row'));
+    expect(owner).toHaveTextContent('not indexed');
+    const tier1 = screen.getByRole('region', { name: 'Metrics' }).closest('[data-tier="1"]')!;
+    expect(tier1).not.toHaveTextContent(/prefix|resolved/i);
+    // the owners so far: the first owner by its address, then this lock by its hash
+    const now = screen
+      .getByRole('region', { name: 'Owner and manager' })
+      .querySelector('[data-owner-step="now"]') as HTMLElement;
+    expect(now).toHaveTextContent(shortenHash(LOCK, 'row'));
+    expect(now).toHaveTextContent('not indexed');
   });
 });

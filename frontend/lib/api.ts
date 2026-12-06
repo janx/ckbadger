@@ -3180,7 +3180,11 @@ interface CollectionItem {
   // F2 identities (round 2) — R3 / R4 (contracts.md, ID-COL-2 / ID-COL-3):
   /** The owner lock's address; null only when there is no owner or its script is not indexed. */
   ownerAddress: string | null;
-  /** `.cell` rows only: the owner prefix in the name's data (`ownerLockHash` is what it resolves to). */
+  /**
+   * `.cell` rows only: the owner's first 20 bytes. Under data layout 3 they are what the name stores
+   * (`ownerLockHash` is the one known lock they begin); under layout 4 the name stores the whole
+   * hash, `ownerLockHash` (lane V).
+   */
   ownerHashPrefix?: string;
   /** did:ckb rows only (R2b-b-22): the DID string, the protocol view's one encoder. */
   did?: string;
@@ -3281,10 +3285,14 @@ interface CollectionHolder {
 
 // ── `.cell` (DotCell) names ────────────────────────────────────────────────
 //
-// A `.cell` name stores its owner and manager as the FIRST 20 BYTES of a lock
-// script hash. The API reports that prefix verbatim and resolves it to a full
-// lock hash/address only when exactly one known lock matches, so an
-// unresolved prefix must never be displayed as an address.
+// A `.cell` name of data layout 3 stores its owner and manager as the FIRST 20
+// BYTES of a lock script hash. The API reports that prefix verbatim and
+// resolves it to a full lock hash/address only when exactly one known lock
+// matches, so an unresolved prefix must never be displayed as an address. A
+// name of data layout 4 stores the WHOLE lock hash (lane V): `lockHash` is the
+// stored hash, `address` its lock's exact address (null only when no cell
+// under it is indexed), `hashPrefix` its first 20 bytes (the owner index's key,
+// and what a page compares parties by across a 3 → 4 rewrite).
 
 interface DotCellPartyRef {
   hashPrefix: string;
