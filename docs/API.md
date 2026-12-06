@@ -1743,6 +1743,31 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
 
 ---
 
+### pipeline (crates/api/src/routes/pipeline.rs)
+
+| Method | Path               | Handler        | Purpose                                                                                             |
+| ------ | ------------------ | -------------- | --------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/pipeline` | `get_pipeline` | One snapshot of the transaction pipeline: the last 24 blocks as CKB structures them, the pool, NEXT |
+
+**Responses**
+
+- `PipelineSnapshot` — `{status, consensus, tip, poolTip, blocks, pool, next}`: `tip` is the
+  store's sync tip, `poolTip` the node's tip as `tx_pool_info` reports it. The node has a block a
+  moment before the indexer writes it, so the request waits, at most 3 s (polling every 250 ms),
+  for the two tips to agree (number and hash): `status` `ok` is a pool read at the snapshot's own
+  tip (its stages derived from the chain the snapshot shows; `pool` and `next` set), and
+  `poolTipMismatch` a pool at another tip once the wait ran out (`pool` and `next` `null`). A pool
+  read the store moved past while the node answered is never served as one at the snapshot's tip.
+- Read consistency (round 2 after the gate, N3): the chain section (store and node DB) is read
+  under one pinned view, the one whose tip ended the wait, and no view is pinned while the node
+  answers (`tx_pool_info`, the verbose pool, each shown block's reward target
+  `get_block_economic_state`): catch-up is exclusive with pinned views, so a node that accepts a
+  call and does not answer would hold back every secondary's catch-up for as long as the client
+  waits. The node's answers are checked only against what that view read (a reward's
+  `finalized_at` against the paying block's hash, C4).
+
+---
+
 ### network (crates/api/src/routes/network.rs)
 
 These endpoints read the optional, non-chain network store written solely by

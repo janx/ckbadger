@@ -28,8 +28,11 @@
 //!   data (cycles long-poll, `/pipeline`'s wait for the node's pool tip) — they
 //!   release the pin before waiting, because their whole purpose is to observe
 //!   the *next* view. Pinning them would block the catch-up they are waiting
-//!   for. `/pipeline` then pins one fresh view per attempt and builds its
-//!   snapshot under the last one, holding none while it sleeps.
+//!   for. `/pipeline` then pins a fresh view for each attempt's store reads and
+//!   builds its snapshot's store and node-DB reads under the attempt's view,
+//!   holding none while it sleeps or while the node answers (a node that
+//!   accepts a call and does not answer would hold catch-up back for as long
+//!   as the client waits).
 //! - Deliberately not pinned: background full-store scans (asset/address/script
 //!   cache warmup). They interleave external I/O and minutes-long scans with
 //!   store reads; pinning them would freeze catch-up for that long.
