@@ -15086,6 +15086,71 @@ mod tests {
         }
     }
 
+    /// F11 (lane U, fourth dispatch): `registered: false` is a binary the
+    /// registry lists nowhere (the binary's own family is the protocol's) or
+    /// another family's binary; each is said by a sentence true of it, and
+    /// the detail counts the two apart. Both leave the check inconclusive.
+    #[test]
+    fn f11_counts_an_unlisted_binary_and_another_familys_binary_apart() {
+        let reference = |code: &str, binary: &str, family: &str| {
+            json!({
+                "codeHash": code,
+                "hashType": "type",
+                "binary": {
+                    "versionHash": binary,
+                    "registered": false,
+                    "familyId": family,
+                    "codeCell": {"txHash": "0xb1", "outputIndex": 0, "blockNumber": 7},
+                },
+            })
+        };
+        let quiet = json!({"total": 0, "live": 0, "byReason": []});
+        let answer: ProtocolReadsAnswer = serde_json::from_value(json!({
+            "network": "testnet",
+            "protocols": [
+                {
+                    "familyId": "dotcell-account",
+                    "references": [reference("0xe070", "0x4e4e", "dotcell-account")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+                {
+                    "familyId": "m-nft",
+                    "references": [reference("0x2a2a", "0x50bd", "xudt")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+            ],
+        }))
+        .unwrap();
+        let verdict = protocol_binaries_verdict(&answer).unwrap();
+        assert_eq!(verdict.status, CheckStatus::Inconclusive, "{verdict:?}");
+        assert_eq!((verdict.items_checked, verdict.items_failed), (2, 0));
+        assert_eq!(
+            verdict.detail.as_deref(),
+            Some(
+                "1 of 2 item-protocol Type ID references run a binary the registry does not \
+                 list and 1 another family's binary; this explorer's reading of their cells \
+                 was not checked against it"
+            )
+        );
+        let details: Vec<&str> = verdict
+            .findings
+            .iter()
+            .map(|finding| finding.details[0].as_str())
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                "runs the binary 0x4e4e (code cell 0xb1:0, created at block 7), which the \
+                 registry does not list: this explorer's reading of dotcell-account cells was \
+                 not checked against it",
+                "runs xudt's binary 0x50bd (code cell 0xb1:0, created at block 7): this \
+                 explorer's reading of m-nft cells was not checked against it",
+            ]
+        );
+    }
+
     /// F12: no live cell the read refuses passes; a live one fails, one
     /// finding per (protocol, reason) with how many are live and the first
     /// live one; an answer whose counts do not add up is refused.
