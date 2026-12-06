@@ -3301,6 +3301,16 @@ beside an unreadable cell
 (`a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input`) and the frozen
 holder taken from the row.
 
+**Later (lane "protocol drift", V, the same store layout)**: the read knows data layouts 3 and 4,
+with and without the first byte's high bit (first bytes 0x03, 0x04, 0x83, 0x84; any other first
+byte is still an ordinary cell, that byte the marker's detail), so testnet's names no longer
+freeze: the incident is an `edit_records` whose changes name the layout, its owner unchanged (a
+layout 3 owner is the first 20 bytes of the layout 4 one, and `ParticipantId::is_same_party`
+says so), and `v3-first-name`'s 0x83 then 0x03 are an edit and a renew. The freeze and the way
+back stand for every first byte the read does not know: their real-transaction tests change
+T10's output's first byte to 0x05 (`sync::unread_tests`), and the real bytes are asserted as the
+read reads them (`sync::dotcell_real_shapes`).
+
 ## Category: Tx-Pool Mirror
 
 ### POOL-001: `data2` mapped to 3, and a unit test enshrined it
