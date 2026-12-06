@@ -647,15 +647,21 @@ async fn a_frozen_item_read_back_beside_its_live_second_cell_is_read_as_recorded
 /// ordinary consume, which leaves the row's mark), then the frozen cell spent
 /// into the item: the item is still frozen there, and the way back reads it
 /// with its consumed side. Blocks: 1 A, 2 B, 3 A frozen, 4 B spent, 5 the
-/// frozen cell spent into the item for [`LAST`]. The m-NFT token only: on
-/// this chain the bulk sync stops at block 5 for a `.bit Cell` ("identity
-/// action missing prior owner": the item is re-created after its second
-/// live cell's consume left its row with no owner, lane S's STOP of an
-/// identity re-created over a row already consumed), so there is no store
-/// to answer from.
+/// frozen cell spent into the item for [`LAST`]. The token's block 5 is a
+/// transfer (its consumed side, the frozen state, moves to [`LAST`]); the
+/// `.bit Cell`'s is a Mint: its re-creation comes after its second live
+/// cell's consume left its row not live, and a consume of a row already
+/// consumed records no consumed state (lane S, round 2, R7: the owner's
+/// ruling, the row view), while the frozen holder still gives the frozen
+/// cell up. Before R7 the bulk sync stopped there for a `.bit Cell`
+/// ("identity action missing prior owner").
 #[tokio::test]
 async fn a_frozen_item_whose_second_cell_is_spent_alone_is_read_back_as_recorded() {
-    for item in [Item::MnftToken] {
+    for item in ITEMS {
+        let reread = match item {
+            Item::MnftToken => "transfer",
+            Item::BitCell => "mint",
+        };
         let (chain, blocks) = chain_of(
             item,
             &[
@@ -686,7 +692,7 @@ async fn a_frozen_item_whose_second_cell_is_spent_alone_is_read_back_as_recorded
             &blocks,
             item,
             &[
-                (5, "transfer"),
+                (5, reread),
                 (4, "burn"),
                 (3, "unread"),
                 (2, RECORDED),

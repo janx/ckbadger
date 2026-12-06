@@ -17813,3 +17813,202 @@ async fn every_named_party_counts_the_rows_its_list_pages_through_on_every_path(
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// An identity re-created by the transaction that spends its second live cell
+// (lane "protocol drift", S, round 2, R7: the owner's ruling "merge to main,
+// 都按照你的推荐做", the gate's recommendation, lane S's alternative (a))
+// ---------------------------------------------------------------------------
+
+/// The item action recorded on the out point `tag:0` of `item`'s id.
+fn identity_action_at(
+    store: &CkbadgerStore,
+    item: SecondSpendItem,
+    id: &[u8],
+    tag: u16,
+) -> ckbadger_store::types::AssetAction {
+    match item {
+        SecondSpendItem::Item(UnreadItem::DotbitAccount) => {
+            store.get_dotbit_item_action(id, &tx_hash(tag), 0).unwrap()
+        }
+        SecondSpendItem::Item(UnreadItem::BitCell) => store
+            .get_identity_item_action(keys::ItemById::BitCell, id, &tx_hash(tag), 0)
+            .unwrap(),
+        SecondSpendItem::DidCkb => store
+            .get_identity_item_action(keys::ItemById::DidCkb, id, &tx_hash(tag), 0)
+            .unwrap(),
+        other => panic!("{other:?} records no identity action"),
+    }
+}
+
+/// The actions of every collection activity row of block `block`.
+fn collection_actions_of_block(
+    store: &CkbadgerStore,
+    block: i64,
+) -> Vec<Vec<ckbadger_store::types::AssetAction>> {
+    collection_rows_of_block(store, block)
+        .into_iter()
+        .map(|(_, value)| bincode::deserialize(&value).unwrap())
+        .collect()
+}
+
+/// The identities whose consume of a row already consumed is no stop.
+const RE_CREATED_IDENTITIES: [SecondSpendItem; 3] = [
+    SecondSpendItem::Item(UnreadItem::BitCell),
+    SecondSpendItem::Item(UnreadItem::DotbitAccount),
+    SecondSpendItem::DidCkb,
+];
+
+/// An identity re-created by the transaction that spends its second live
+/// cell after the first was consumed ([`two_live_cells_spent_chain`] with
+/// the re-creation: 1 A, 2 B, 3 A spent, 4 B spent and the item created for
+/// 0x63) is a Mint on all three ways, by the row view: a consume of a row
+/// already consumed records no consumed state, so the re-creation finds the
+/// row not live and no input of it (`IdentityActionState::for_output`: "a dead
+/// historical entry with no matching input is a new mint"). The item's
+/// action, block 4's collection row, the item's row and counts and the
+/// activity are one store on the three ways, and the rollback of each block
+/// is byte-equal. Red on 639d293a (as merged in main 47161f99): the bulk sync
+/// and the live path stopped at "identity action missing prior owner" (the
+/// consumed state recorded from a row already consumed has no owner).
+#[tokio::test]
+async fn an_identity_re_created_by_the_spend_of_its_second_live_cell_is_a_mint_on_both_sync_paths()
+{
+    use ckbadger_store::types::AssetAction;
+    let mut failures = Vec::new();
+    for item in RE_CREATED_IDENTITIES {
+        let chain = two_live_cells_spent_chain(item, true);
+        let id = match item {
+            SecondSpendItem::Item(item) => unread_shape(item).id,
+            SecondSpendItem::DidCkb => [0x31u8; 32].to_vec(),
+        };
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 4)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+            for (path, store) in [
+                ("bulk", &bulk.domain),
+                ("live, a block a batch", &per_block.domain),
+                ("live, one batch", &one_batch.domain),
+            ] {
+                assert_eq!(
+                    identity_action_at(store, item, &id, 0x7401),
+                    AssetAction::Mint,
+                    "{item:?}, {path}: the re-creation's action"
+                );
+                assert_eq!(
+                    collection_actions_of_block(store, 4),
+                    vec![vec![AssetAction::Mint]],
+                    "{item:?}, {path}: block 4's collection row"
+                );
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+            let tip = chain.len() - 1;
+            assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[2, 3]).await;
+            assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[2, 3]).await;
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Lane U's chain (its third hand-back, STOP 4): a frozen identity whose
+/// second live cell is spent alone, then the frozen cell spent into the item
+/// (1 A for 0x61, 2 B for 0x62, 3 A spent into a cell the read refuses: frozen,
+/// 4 B spent with nothing under the item's type script, 5 the unreadable cell
+/// spent and the item created for 0x63). The way back reads the frozen state
+/// with its consumed side (the frozen holder gives the frozen cell up), and
+/// the re-creation is a Mint by the row view (B's consume left the row not
+/// live; the late consume of a row already consumed records nothing): one
+/// store on the three ways, the rollback of each block byte-equal. The
+/// identities that freeze (`.bit Cell`, `.bit` AccountCell; did:ckb never
+/// freezes). Red on 639d293a: the bulk sync stopped at block 5, "identity
+/// action missing prior owner".
+fn frozen_identity_second_cell_spent_alone_chain(item: UnreadItem) -> Vec<BlockResponseWithCycles> {
+    let mut chain = two_live_cells_chain(item, false);
+    chain.truncate(4);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut builder = ChainBuilder::new();
+    builder.blocks = chain;
+    builder.push(
+        t(4),
+        vec![tx(
+            0x7401,
+            vec![input(tx_hash(0x7102), 0), funding(3)],
+            vec![plain(FUND, 0x23)],
+            vec!["0x".to_string(); 2],
+        )],
+    );
+    builder.push(
+        t(5),
+        vec![tx(
+            0x7501,
+            vec![input(tx_hash(0x7301), 0), funding(4)],
+            vec![readable_item_cell(item, 0x63), plain(FUND - 1_500, 0x24)],
+            reread_witnesses(item),
+        )],
+    );
+    builder.blocks
+}
+
+#[tokio::test]
+async fn a_frozen_identity_whose_second_cell_is_spent_alone_is_read_back_as_a_mint_on_both_sync_paths(
+) {
+    use ckbadger_store::types::AssetAction;
+    let mut failures = Vec::new();
+    for item in [UnreadItem::BitCell, UnreadItem::DotbitAccount] {
+        let chain = frozen_identity_second_cell_spent_alone_chain(item);
+        let id = unread_shape(item).id;
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, 5)
+                .await
+                .unwrap_or_else(|stops| panic!("{item:?}: {stops}"));
+            for (path, store) in [
+                ("bulk", &bulk.domain),
+                ("live, a block a batch", &per_block.domain),
+                ("live, one batch", &one_batch.domain),
+            ] {
+                assert_eq!(
+                    identity_action_at(store, SecondSpendItem::Item(item), &id, 0x7501),
+                    AssetAction::Mint,
+                    "{item:?}, {path}: the re-creation's action"
+                );
+                assert_eq!(
+                    unread_count_of(store, item),
+                    Some(0),
+                    "{item:?}, {path}: read again, nothing frozen"
+                );
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{item:?}: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+            let tip = chain.len() - 1;
+            assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &[3, 4]).await;
+            assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[3, 4]).await;
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
