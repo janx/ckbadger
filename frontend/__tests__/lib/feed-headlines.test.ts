@@ -610,3 +610,44 @@ describe('a transaction that made an item’s cell one this explorer could not r
     ).toBe('Unreadable to this explorer');
   });
 });
+
+// Lane V (protocol drift round): the indexer records a `.cell` name whose cell's first byte alone
+// was rewritten, every other field the same, as its own action `first_byte_change` (collection
+// action Update). The word tables are closed sets, and the two headlines threw on it ("event
+// words: unknown .cell action"). The action as the API answers it on a real test store
+// (lane-v/examples/row-first-byte-change.json: `held20.cell`'s first byte 0x03 → 0x83).
+describe('a .cell name whose first byte alone was rewritten (lane V)', () => {
+  const firstByteChange: ActivityProtocolAction = {
+    action: 'first_byte_change',
+    metadata: {
+      changes: ['high_bit'],
+      id: '0x61cb3f6262646504cb0eaa6e6a19fb7d730208c5',
+      label: 'held20',
+      name: 'held20.cell',
+    },
+    protocol: 'dotcell',
+    protocolName: '.cell',
+  };
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
+  it('heads the name’s feed row with what changed, and says the action there', () => {
+    const { headline, said } = itemFeedHeadlineSaying(
+      itemCtx({ action: 'update', protocolActions: ['first_byte_change'] }),
+      [firstByteChange],
+      TX,
+      cell
+    );
+    expect(headline).toEqual({ text: 'First byte changed', neighbour: false });
+    expect([...said]).toEqual(['dotcell:first_byte_change']);
+  });
+  it('heads the collection’s row by its count, the action read without a throw', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({ action: 'update', updated: 1, items: items('updated', 1) }),
+      TX,
+      'dotcell',
+      [firstByteChange]
+    );
+    expect(built.text).toBe('Updated 1');
+    // its word is not the headline's: the row's line names it
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map() });
+  });
+});
