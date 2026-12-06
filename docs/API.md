@@ -37,6 +37,28 @@ output_index`; activity cursors encode `block_num:tx_idx`; spore/cluster list cu
   are flagged in the inventory below.
 - **WebSocket.** Real-time subscriptions live under `crates/api/src/ws/` and are not part of this
   REST inventory.
+- **Read consistency.** A request's store reads share one pinned read view, and no request holds a
+  view while the CKB node answers (round 3 after the gate, A3): every node call goes through
+  `crate::ask_node`, which lets the request's pin go before the call and pins a fresh view after
+  the answer. So a route that asks the node reads the store before it asks, or says what holds
+  the reads on either side of the answer together:
+  - every route that reads the consensus parameters asks for them before its first store read
+    (their first load is the node's `get_consensus`) and keeps the outcome: the parameters, or
+    the error, are used only where the answer uses them, so an answer that needs none (a block or
+    a transaction the store lacks, the detail of a transaction that is no cellbase, an empty
+    block list, a cached chart) answers the same with the node down;
+  - a block's detail and the block list read each row's store and node-DB data first, then ask
+    each row's reward (`get_block_economic_state`); the paying cellbase is read after the answer
+    by the finalizing block's hash the node named, which fixes its ancestors;
+  - `/statistics/network` reads every store row before it asks the node's tip;
+  - after `get_transaction`, the graph and a transaction's lifecycle read nothing of the store;
+    `/search`'s results after it are each read whole in one view (independent matches for the
+    query); a transaction's detail of a transaction the store lacks reads the genesis baseline
+    (fixed once derived) after it, then lets the request's view go for the rest of its answer, as
+    before (its parents and the cells it spends are the node's and the pool's);
+  - `/hardforks` and `/hardforks/events` ask the node before they read the store;
+  - `/mempool/info`, `/mempool/transactions` and `/mempool/blocks` read no store row;
+  - `/pipeline`: its section below.
 - **Page-level routes.** `/llms.txt`, `/llms-full.txt`, `/capabilities`, and
   network-scoped `.md`/`.raw` page suffixes are served by the frontend layer (see
   `frontend/public/llms.txt`), not by either API base path.

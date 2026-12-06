@@ -811,6 +811,15 @@ async fn get_transaction(
     Path(hash): Path<String>,
 ) -> ApiResult<TransactionResponse> {
     let hash_bytes = parse_hash32(&hash, "transaction hash")?;
+    // Asked before the first store read: the consensus parameters' first load
+    // asks the node with no view pinned (`crate::ask_node`), and the view
+    // pinned after it is the one every store read below shares. The outcome is
+    // kept for where it is used: a transaction the store lacks answers without
+    // it, as before.
+    let reward_window = state
+        .consensus()
+        .await
+        .map(|consensus| consensus.tx_proposal_window);
 
     let store = state.store.clone();
     let hash_c = hash_bytes.clone();
@@ -822,7 +831,7 @@ async fn get_transaction(
     match tx_result {
         Some((block_num, tx_idx, entry)) => {
             let block_hash = required_tx_block_hash(&state, block_num)?;
-            let reward_window = state.consensus().await?.tx_proposal_window;
+            let reward_window = reward_window?;
             let tx = ResolvedTx {
                 block_number: block_num,
                 tx_index: tx_idx,
@@ -1704,6 +1713,15 @@ async fn get_transaction_detail(
     let network = state.network();
     let hash_bytes = parse_hash32(&hash, "transaction hash")?;
     let with_activity = params.activity()?;
+    // Asked before the first store read: the consensus parameters' first load
+    // asks the node with no view pinned (`crate::ask_node`), and the view
+    // pinned after it is the one the committed branch's store reads share. The
+    // outcome is kept for where it is used, a cellbase's `pays`: every other
+    // detail answers without it, as before.
+    let window = state
+        .consensus()
+        .await
+        .map(|consensus| consensus.tx_proposal_window);
 
     let store = state.store.clone();
     let hash_c = hash_bytes.clone();
@@ -1924,8 +1942,7 @@ async fn get_transaction_detail(
         // so the target's hash is the node's canonical header at that height.
         let pays = match (pool_is_cellbase, tx_lookup.block_number) {
             (true, Some(number)) => {
-                let window = state.consensus().await?.tx_proposal_window;
-                node_cellbase_pays(&pool_source, window, number, &hash).await?
+                node_cellbase_pays(&pool_source, window?, number, &hash).await?
             }
             _ => None,
         };
@@ -2177,8 +2194,7 @@ async fn get_transaction_detail(
     let output_data_slices: Vec<&[u8]> = outputs_data.iter().map(|data| data.as_ref()).collect();
     identify_code_cells(&state, &mut outputs, &output_data_slices, &tx_hash_hex)?;
     let pays = if is_cellbase {
-        let window = state.consensus().await?.tx_proposal_window;
-        super::blocks::cellbase_pays(&state.store, window, block_number)?
+        super::blocks::cellbase_pays(&state.store, window?, block_number)?
     } else {
         None
     };

@@ -218,7 +218,17 @@ impl HttpPoolSource {
         Self { node }
     }
 
+    /// Through [`crate::ask_node`]: no read view pinned while the node
+    /// answers.
     async fn call<P: Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        method: &'static str,
+        params: P,
+    ) -> Result<Option<T>, String> {
+        crate::ask_node(self.ask(method, params)).await
+    }
+
+    async fn ask<P: Serialize, T: serde::de::DeserializeOwned>(
         &self,
         method: &'static str,
         params: P,
