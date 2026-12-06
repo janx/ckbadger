@@ -2041,9 +2041,13 @@ pub struct CodeCellTypeIdVersion {
     pub observed_at_block: i64,
     pub reactivation: bool,
     pub this_binary: bool,
-    /// Whether the registry names this version (`utils::is_registered_version`,
-    /// the one decision): `false` for a binary the chain delivered under the
-    /// Type ID that the registry does not list.
+    /// Whether the registry lists this version for the Type ID's family (a
+    /// registered Type ID's family is its registration's, an unregistered
+    /// one's the version's own): listed AND a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X).
+    /// `false` for a binary the chain delivered under the Type ID that the
+    /// registry does not list, and for another family's binary
+    /// (`otherFamily` says whose).
     pub registered: bool,
     /// The binary's family where it is another family's than the Type ID's
     /// (a registered Type ID running another family's binary: lane X's rule,

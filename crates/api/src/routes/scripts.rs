@@ -205,10 +205,12 @@ pub struct ScriptLookupInfo {
     pub deployment_data_hash: Option<String>,
     pub code_cell_tx_hash: Option<String>,
     pub code_cell_output_index: Option<i32>,
-    /// Whether the registry names the binary the pair resolves to
-    /// (`utils::is_registered_version`, the one decision, of the resolved
-    /// version, not of the pair); `null` where the pair resolves to no one
-    /// binary (`resolutionState` `ambiguous` or `unresolved`).
+    /// Whether the registry lists the binary the pair resolves to for the
+    /// pair's family (`familyId`): listed AND a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X;
+    /// `false` also for another family's binary, `otherFamily` saying whose);
+    /// `null` where the pair resolves to no one binary (`resolutionState`
+    /// `ambiguous` or `unresolved`).
     pub registered: Option<bool>,
     /// The resolved binary's family where it is another family's than the
     /// pair's (a registered Type ID running another family's binary: lane
