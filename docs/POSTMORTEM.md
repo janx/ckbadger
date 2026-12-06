@@ -3309,7 +3309,9 @@ layout 3 owner is the first 20 bytes of the layout 4 one, and `ParticipantId::is
 says so), and `v3-first-name`'s 0x83 then 0x03 are an edit and a renew. The freeze and the way
 back stand for every first byte the read does not know: their real-transaction tests change
 T10's output's first byte to 0x05 (`sync::unread_tests`), and the real bytes are asserted as the
-read reads them (`sync::dotcell_real_shapes`).
+read reads them (`sync::dotcell_real_shapes`). A store whose names froze under the read that knew
+layout 3 alone is not a way-back case: store layout 15 is a re-sync from genesis, and a store
+synced with this read never froze them.
 
 ## Category: Tx-Pool Mirror
 

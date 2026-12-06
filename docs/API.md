@@ -187,6 +187,12 @@ drawn party (`GlobalActivityResponse.participants`) is described this way, besid
   `lockHashPrefix`. `address` and `lockHash` are filled in when exactly one known lock script
   starts with that prefix, and are `null` when none does — an unresolved party is reported as its
   prefix, never as a fabricated address. Two matching lock scripts is a `500`, not a guess.
+- A party a protocol NAMED by its whole lock hash (a `.cell` name of data layout 4, lane
+  "protocol drift", V) carries that `lockHash` and its lock's exact `address` (no prefix resolve;
+  `null` only when no lock script is known for it), and `lockHashPrefix` is `null`. A holder named
+  by 20 bytes and by its whole hash in one transaction is one party (the indexer merges them). The
+  action's metadata (`dotcell` `from`, `to`, `manager`, `seller`, `buyer`, `managerFrom`,
+  `managerTo`) names a layout 3 party by `0x` and 40 hex digits, a layout 4 party by 64.
 - `roles` lists what the protocol said the party did (`owner_from`, `owner_to`, `manager_to`);
   empty for a plain cell participant.
 - A named party that held no cell has `ckbDelta` and `usedDelta` of exactly `"0"` — that zero is
@@ -432,11 +438,30 @@ A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/geneti
   page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`.
   `sale` is set when the owner prefix is a Sale Lock instance's (the indexer's rule: a lock with
   the Sale Lock's code whose args are `seller32 ‖ price`), null otherwise; a lock with that code
-  and args that are no sale is not a listing, and `owner` is that lock as it is
+  and args that are no sale is not a listing, and `owner` is that lock as it is.
+  `layoutVersion` is the name's data layout (3 or 4) and `firstByte` the name cell's first byte as
+  the chain has it (`0x03`, `0x04`, `0x83`, `0x84`): its low seven bits are the layout, its high
+  bit is kept as the chain has it, what it means not known (lane "protocol drift", V; additive:
+  every other field answers a layout 3 name as before)
 - `PartyRef` (a `.cell` name's owner, manager and sale seller) — `hashPrefix`, `lockHash`,
   `address`, and `lockScriptName`, the registry's name for the party's lock code hash, the one
   name every route gives a lock's registry name (it was `scriptName`, the word a type call and a
-  code cell keep)
+  code cell keep). A party is answered at the width the name's data stores it: under data layout
+  3 the first 20 bytes of its lock hash (`hashPrefix`), with `lockHash` and `address` the one
+  known lock they begin (`null` when none is); under layout 4 the whole lock hash (`lockHash`),
+  `address` its lock's exact address (`null` only when no lock script is known for it) and
+  `hashPrefix` its first 20 bytes, the owner index's key under both layouts. The same holds for
+  the names list's `ownerLockHash` / `ownerAddress` / `ownerHashPrefix`. A holder row of
+  `…/holders` is keyed by the 20 bytes under both layouts and resolves them to the one known
+  lock they begin
+- `…/protocol` of a `.cell` name: each version's `fields` are the parser's table of that
+  version's layout (`DotCellLayout::table`): `firstByte` [0,1) (it was `layoutVersion` while the
+  read knew layout 3 alone), `recordsHash`, `nextId`, `expiredAt`, `owner` and `manager`
+  ([58,78) and [78,98) under layout 3, [58,90) and [90,122) under layout 4), `label`; `decoded`
+  carries `layoutVersion`, `firstByte` and `owner` / `manager` as `PartyRef`s; `recordEdits`'
+  `last.editor` is the manager of the version the newest edit consumed, at that version's width,
+  and `editorRun` counts a layout 3 manager and the layout 4 manager its 20 bytes begin as one
+  party
 - `CursorPaginatedResponse<DotCellNameRef>` — `…/children`: `identityId`, `label`, `name`
 
 **`.cell` sub-names**
@@ -676,21 +701,21 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
 
 ### cells (crates/api/src/routes/cells.rs)
 
-| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                                                                                                                                                                          |
-| ------ | ------------------------------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                                                                                                                                                                             |
-| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                                                                                                                                                                          |
-| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                                                                                                                                                                                |
-| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                                                                                                                                                                                |
-| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                                                                                                                                                                          |
-| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                                                                                                                                                                            |
-| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                                                                                                                                                                     |
-| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                                                                                                                                                                 |
-| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself                                                                                                                                                  |
-| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                                                                                                                                                                      |
-| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                                                                                                                                                                          |
-| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                                                                                                                                                                    |
-| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor). A name's owner is the first 20 bytes of its owner's lock hash, so this is a prefix seek on the address's own lock hash. Each row carries `unread`, the name's unread mark in the row form every list row carries (`{blockNumber, txIndex}`), `null` for a name the read reads |
+| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                                                                                                                                                                 |
+| ------ | ------------------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                                                                                                                                                                    |
+| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                                                                                                                                                                 |
+| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                                                                                                                                                                       |
+| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                                                                                                                                                                       |
+| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                                                                                                                                                                 |
+| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                                                                                                                                                                   |
+| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                                                                                                                                                            |
+| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                                                                                                                                                        |
+| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself                                                                                                                                         |
+| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                                                                                                                                                             |
+| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                                                                                                                                                                 |
+| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                                                                                                                                                           |
+| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor): the owner index seeked by its first 20 bytes, a layout 4 name kept only when its whole owner is the address's lock hash. Each row carries `unread`, the name's unread mark in the row form every list row carries (`{blockNumber, txIndex}`), `null` for a read name |
 
 **Params**
 
@@ -819,6 +844,14 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     whose data names no file has no display either. `dataAnalysis.deterministic` decodes such a
     cell by no protocol (the `.bit` AccountCell's byte map excepted, which says the cell names
     no account).
+  - A `.cell` name cell the read reads: `dataAnalysis.deterministic.kind` is `dotcell_name`
+    (`dotcell_ring_root` for the ring root), its segments the parser's table of the cell's layout
+    (`DotCellLayout::table`, lane "protocol drift", V): `first_byte` [0,1), whose value says the
+    byte, its layout and its high bit as they are (`0x84: layout 4, high bit 1`; it was
+    `layout_version`, `3`), `records_hash`, `next_id`, `expired_at`, then under layout 3
+    `owner_hash20` [58,78) and `manager_hash20` [78,98), under layout 4 `owner_lock_hash` [58,90)
+    and `manager_lock_hash` [90,122), then `label`. A cell under the Cells Account type script
+    whose first byte the read does not know is an ordinary cell with its `unreadable` answer.
   - A Nervos DAO cell: `dataAnalysis.deterministic.kind` is `dao_deposit_cell` (8 zero bytes),
     `dao_withdraw_request_cell` (8 bytes naming its deposit's block) or `dao_unspendable_cell`
     (any other length, lane X7: one `data` segment over its bytes, none when it holds none), the
@@ -991,7 +1024,8 @@ outpoint history. Broken index targets, inconsistent balance aggregates, or
 contradictory item evidence are errors, not partial totals. No store is written.
 
 These physical counts deliberately exclude protocol-named `.cell` rights held
-through an owner/manager lock-hash prefix. Keep `/addresses/{addr}/dotcell-names`
+through the owner/manager a name's data names (the first 20 bytes of a lock hash
+under data layout 3, the whole lock hash under layout 4). Keep `/addresses/{addr}/dotcell-names`
 as a separate named-rights view; do not add its cells/capacity to this partition.
 
 Address transaction rows expose required `cycles: number|null` and

@@ -511,6 +511,16 @@ byte's changes never decide the action while a field changed (a renew from
 still its registration's ring link); a rewrite of the first byte alone is
 `first_byte_change`.
 
+What the API answers of them (lane "protocol drift", V, second dispatch): a
+party's metadata (`to`, `from`, `manager`, `seller`, `buyer`, `managerFrom`,
+`managerTo`) is the stored id in hex, 40 digits under layout 3 and 64 under
+layout 4; each row's participants answer a whole-hash party by that hash and its
+lock's exact address, a prefix party by the one known lock it begins, and the
+merged holder once. The API keeps no closed set of `dotcell` actions or change
+words of its own: `first_byte_change`, `layout` and `high_bit` pass through the
+transaction's activity, the name's and the collection's feeds and the tx-pool
+mirror as the indexer recorded them (`api_dotcell_layouts`).
+
 The collection feed entry is derived from the `dotcell:*` actions already
 written to `CF_TX_ACTIONS`, by `build_dotcell_tx_activity_entry`, in both sync
 paths — never from a create/consume pair, which would read a re-created name as

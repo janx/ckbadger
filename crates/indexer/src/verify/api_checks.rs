@@ -2097,8 +2097,10 @@ impl Check for StoreLayoutMatchesBuild {
 /// protocol's), leaves the check `inconclusive`, naming each (protocol,
 /// reference, binary, block) and, for the second, the binary's family: the
 /// reading was not checked against that binary, which proves no row wrong.
-/// Not `fail`: on testnet it is the standing state (the registry lists one
-/// `.cell` binary there), and a check that is always red is not read. With no
+/// Not `fail`: a Type ID upgrade the registry has not listed yet is a standing
+/// state for as long as nobody lists it (testnet's `.cell` Type ID was one
+/// until lane "protocol drift", V listed its binaries of 2026-11), and a check
+/// that is always red is not read. With no
 /// item protocol's Type ID reference running a binary on the network (none
 /// deployed, or every one retired) it is `notApplicable`.
 pub struct ProtocolBinariesRegistered;

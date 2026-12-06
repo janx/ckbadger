@@ -664,7 +664,9 @@ frozen ring root keeps its row with the mark. Both paths write these rows in the
 scope (the live path through the journal, so a rollback restores them).
 
 **The way back** (store layout 15). A transaction that creates a readable cell of a frozen item
-reads it again: first the late consume of the frozen state, then the ordinary insert. The late
+reads it again (a store whose `.cell` names froze under a read that knew data layout 3 alone is not
+read back by a later read: store layout 15 is a re-sync from genesis, and a store synced with the
+read of lane "protocol drift", V never froze them): first the late consume of the frozen state, then the ordinary insert. The late
 consume is what consuming the frozen cell would have done, done by this transaction, from the item's
 row and its mark alone (never from the unreadable cell it may consume): the ordinary consume of the
 row (its owner index, holder and collection counts, tiers), the item dailies debited by the capacity
