@@ -287,6 +287,11 @@ describe('copy gates (U-15)', () => {
       why: 'the script by name, its retired lineage: "JoyID cells under its type id point at …"',
     },
     {
+      file: 'components/scripts/script-family-page.tsx',
+      text: '${familyName} cells was written again',
+      why: 'the script by name, its reading not checked (protocol drift, lane W): "This explorer\'s reading of Cells Account cells was written against …"',
+    },
+    {
       file: 'components/ui/cell-bar.tsx',
       text: '${key} bytes',
       why: 'a reading context, the part by its key: "capacity bytes"',
