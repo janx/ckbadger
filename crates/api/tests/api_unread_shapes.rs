@@ -798,12 +798,8 @@ async fn every_route_of_these_shapes_answers() {
         for (shape, steps) in shapes.iter().enumerate() {
             // The third shape leaves two live readable cells of the item, no
             // freeze: a `.bit Cell`'s detail and its collection's item list
-            // refuse that ("item has multiple live outpoints"), as they did
-            // before this round for any two live `.bit Cell` cells of one id.
-            // Not a frozen item's answer: lane U's third hand-back, STOP.
-            if item == Item::BitCell && shape == 2 {
-                continue;
-            }
+            // answer the cell created last (round 2 after the gate, N1; they
+            // refused it, "item has multiple live outpoints").
             let (_, blocks) = chain_of(item, steps);
             let node = node_of(&blocks);
             for synced in both_paths(&blocks, &node).await {
