@@ -2286,6 +2286,15 @@ impl ObjectOwner {
                 );
             }
         }
+        // The tier the class's live tokens are counted under, by the one rule
+        // their inserts and consumes read (`resolve_mnft_token_tier`): the
+        // class row's, or `Unknown` while the class has no row. A token
+        // created before its class (earlier in the class's creating
+        // transaction, or while the class cell was unreadable) was counted
+        // under `Unknown`; when the class's row then takes another tier, its
+        // live tokens move with it, as at a renderer change (lane "protocol
+        // drift", S, round 2, R11: the count made right where it is written).
+        let counted_tier = self.resolve_mnft_token_tier(&class_id);
 
         self.mnft_entries.insert(
             class_id.clone(),
@@ -2321,12 +2330,6 @@ impl ObjectOwner {
 
         let new_tier =
             crate::parser::media_source::analyze_renderer_tier(class.renderer.as_deref());
-        let old_tier = existing.as_ref().and_then(|e| match &e.extra {
-            ObjectExtra::MnftClass {
-                composition_tier, ..
-            } => Some(*composition_tier),
-            _ => None,
-        });
 
         let agg = self
             .object_collection_aggs
@@ -2334,15 +2337,18 @@ impl ObjectOwner {
             .or_default();
         agg.name = class.name.clone();
         agg.standard = ObjectStandard::MnftClass;
-        // If renderer changed, recompute tier counts: shift all live tokens from old tier to new
-        if let Some(old) = old_tier {
-            if old != new_tier && agg.live_count > 0 {
-                let count = agg.live_count;
-                Self::adjust_object_collection_tier_count(agg, old, -count, &class_id, &class_id)?;
-                Self::adjust_object_collection_tier_count(
-                    agg, new_tier, count, &class_id, &class_id,
-                )?;
-            }
+        // The class's tier changed (a renderer change, or its first row):
+        // shift all live tokens from the tier they were counted under to it.
+        if counted_tier != new_tier && agg.live_count > 0 {
+            let count = agg.live_count;
+            Self::adjust_object_collection_tier_count(
+                agg,
+                counted_tier,
+                -count,
+                &class_id,
+                &class_id,
+            )?;
+            Self::adjust_object_collection_tier_count(agg, new_tier, count, &class_id, &class_id)?;
         }
 
         let output_index = Self::as_i16_outpoint_index(&cell.outpoint, "mNFT class")?;

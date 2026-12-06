@@ -339,12 +339,15 @@ impl BatchWriter {
     ) -> Result<()> {
         let existing = state.get_token(self.store.as_ref(), &class.class_id)?;
         let new_tier = analyze_renderer_tier(class.renderer.as_deref());
-        let old_tier = existing.as_ref().and_then(|e| match &e.extra {
-            ObjectExtra::MnftClass {
-                composition_tier, ..
-            } => Some(*composition_tier),
-            _ => None,
-        });
+        // The tier the class's live tokens are counted under, by the one rule
+        // their inserts and consumes read (`resolve_mnft_token_tier`): the
+        // class row's, or `Unknown` while the class has no row (a token
+        // created before its class, earlier in the class's creating
+        // transaction or while its cell was unreadable); when the class's
+        // row takes another tier, its live tokens move with it, as at a
+        // renderer change (lane "protocol drift", S, round 2, R11). The bulk
+        // sync's `ObjectOwner::insert_mnft_class` alike.
+        let counted_tier = self.resolve_mnft_token_tier(&class.class_id, state)?;
         let entry = ObjectEntry {
             unread: None,
             standard: ObjectStandard::MnftClass,
@@ -380,25 +383,24 @@ impl BatchWriter {
             .unwrap_or_default();
         agg.name = class.name.clone();
         agg.standard = ObjectStandard::MnftClass;
-        // If renderer changed, recompute tier counts: shift all live tokens from old tier to new
-        if let Some(old) = old_tier {
-            if old != new_tier && agg.live_count > 0 {
-                let count = agg.live_count;
-                Self::adjust_collection_tier_count(
-                    &class.class_id,
-                    &mut agg,
-                    old,
-                    -count,
-                    "mnft class renderer changed (old)",
-                )?;
-                Self::adjust_collection_tier_count(
-                    &class.class_id,
-                    &mut agg,
-                    new_tier,
-                    count,
-                    "mnft class renderer changed (new)",
-                )?;
-            }
+        // The class's tier changed (a renderer change, or its first row):
+        // shift all live tokens from the tier they were counted under to it.
+        if counted_tier != new_tier && agg.live_count > 0 {
+            let count = agg.live_count;
+            Self::adjust_collection_tier_count(
+                &class.class_id,
+                &mut agg,
+                counted_tier,
+                -count,
+                "mnft class tier changed (old)",
+            )?;
+            Self::adjust_collection_tier_count(
+                &class.class_id,
+                &mut agg,
+                new_tier,
+                count,
+                "mnft class tier changed (new)",
+            )?;
         }
         state.put_collection_aggregate(&class.class_id, agg, batch);
         self.put_mnft_outpoint_row(
