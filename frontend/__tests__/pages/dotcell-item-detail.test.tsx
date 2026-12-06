@@ -19,6 +19,9 @@ import { pagedRead } from '@/__tests__/utils/paged-read';
 import { itemActivityFeedProducer } from '@/__tests__/msw/fixtures/item-producer';
 import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
+import { fontPx, textPx } from '@/lib/type-metrics';
+import { shortChars } from '@/lib/list-bounds';
+import { SHORT_FORMS } from '@/lib/shorten';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -685,6 +688,52 @@ describe('a .cell name this explorer has not read since a block (lane U)', () =>
     const note = await screen.findByTestId('protocol-read-note');
     expect(note).toHaveTextContent(
       'This explorer could not read 176 cells under the .cell name type script (176 live now), the first at block #23,206,788. Why: dotcell layout version 4 unsupported (expected 3). 12 of its items are at the last state this explorer read.'
+    );
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-5 item 4; there before this round): at 375 px the records
+// rows ran the page sideways: the grid's key (to 160 px) and ttl (70 px) columns and their two
+// 12 px gaps left the value 89 px of a 343 px row, and its short id (one unbreakable token, 17
+// characters at the small step) ran from 270 to 403 px. Below sm the value now takes its own line
+// across the row; from sm the three columns stand as before. jsdom lays nothing out: the budgets
+// are held here by the type metrics (lib/type-metrics.ts), and the row's form by its classes.
+describe('the records as stored, at a phone’s width (lane U)', () => {
+  const ID_PX = textPx(shortChars(SHORT_FORMS.row.hash), fontPx('small'));
+  const OLD_VALUE_AT = (row: number) => row - 160 - 70 - 2 * 12;
+  it('budgets: the old third column could not hold the id at a phone’s width, the new line can', () => {
+    expect(ID_PX).toBeCloseTo(132.6, 1);
+    // the content widths of docs/RESPONSIVE_LAYOUT.md: 375 → 343, 360 → 328 (the minimum)
+    expect(OLD_VALUE_AT(343)).toBeLessThan(ID_PX);
+    expect(ID_PX).toBeLessThanOrEqual(328);
+    // from sm (a 608 px column, or a 468 px tier-2 half at 1024) the third column holds it
+    expect(OLD_VALUE_AT(468)).toBeGreaterThanOrEqual(ID_PX);
+  });
+  it('lays a record’s value on its own line below sm and in the third column from sm', async () => {
+    const protocol: ItemProtocol = structuredClone(evidence);
+    protocol.versions[0].decoded.records = [
+      {
+        key: 'address.ckb',
+        label: 'CKB address',
+        valueHex: '0x' + 'ab'.repeat(40),
+        valueUtf8: null,
+        ttl: 300,
+        decodedAddress: null,
+      },
+    ];
+    vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+    render(<Page identityId="alice" />);
+    const stored = await screen.findByRole('region', { name: 'Records as stored · witness' });
+    const row = stored.querySelector('[data-record-row]') as HTMLElement;
+    const classes = row.className.split(/\s+/);
+    // no 160 px key column below sm: the key and its ttl, then the value across the row
+    expect(classes).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(classes).not.toContain('grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    expect(classes).toContain('sm:grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    const value = row.children[2] as HTMLElement;
+    expect(value).toHaveTextContent('0xabababab…ababab');
+    expect(value.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['col-span-2', 'sm:col-span-1'])
     );
   });
 });
