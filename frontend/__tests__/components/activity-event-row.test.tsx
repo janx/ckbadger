@@ -12,6 +12,7 @@ import { MINUS } from '@/lib/chart-ticks';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import type { GlobalActivity } from '@/lib/api';
 import { Dotted } from '@/components/ui/phone-row';
+import { UNREAD_WORDS } from '@/lib/event-words';
 import { activityRead, ITEM_TYPE, type Written } from '@/__tests__/utils/activity-read';
 
 function makeGlobal(overrides: Partial<Written<GlobalActivity>> = {}): GlobalActivity {
@@ -128,6 +129,27 @@ describe('activityHeadline — the Layer-3 narrative from the classifier', () =>
         })
       )
     ).toBe('.cell \u00B7 First byte changed');
+  });
+
+  // The gate's D1 (2026-12-06): a transaction that made a .cell name's cell one this explorer
+  // could not read carries the indexer's action `unread`; its headline (the transaction page, the
+  // global feed) read ".cell · Unreadable to this explorer", as if the transaction were
+  // unreadable. It says what the transaction did; the name's own feed keeps the item's words.
+  it('names a transaction that left a .cell name in a cell it could not read by what it did', () => {
+    const headline = activityHeadline(
+      makeGlobal({
+        protocolActions: [
+          {
+            action: 'unread',
+            metadata: { id: '0x' + '5c'.repeat(20), label: 'held20', name: 'held20.cell' },
+            protocol: 'dotcell',
+            protocolName: '.cell',
+          },
+        ],
+      })
+    );
+    expect(headline).not.toBe(`.cell \u00B7 ${UNREAD_WORDS}`);
+    expect(headline).toBe('.cell \u00B7 Created a cell this explorer could not read');
   });
 
   it('falls to the item layer, then calls, then CKB', () => {
