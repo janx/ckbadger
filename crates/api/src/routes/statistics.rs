@@ -2850,7 +2850,12 @@ async fn get_average_block_time_chart(
     ok(response)
 }
 
+/// Through [`crate::ask_node`]: no read view pinned while the node answers.
 async fn fetch_tip_block_from_ckb(ckb_rpc_url: &str) -> Result<u64, String> {
+    crate::ask_node(ask_tip_block(ckb_rpc_url)).await
+}
+
+async fn ask_tip_block(ckb_rpc_url: &str) -> Result<u64, String> {
     #[derive(Serialize)]
     struct RpcRequest {
         jsonrpc: &'static str,
@@ -2996,6 +3001,29 @@ async fn fetch_network_stats_from_db(
         ApiError::internal(format!("transaction rate at block {latest_block}: {e}"))
     })?;
 
+    // Every other store row the answer reads, under the request's one view,
+    // before the node is asked for its tip (round 3 after the gate, A3: no
+    // view is pinned while the node answers; the store's tip is read before
+    // the node's, as the sync status always compared them): the sync row and
+    // the rows the sync status reads, the latest DAO snapshot with the genesis
+    // baseline it is read against, the store layout.
+    let store_sync = store
+        .get_sync_status()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let sync_rows = crate::sync_status::read_sync_status_rows(store)
+        .map_err(|e| ApiError::internal(format!("sync status at block {latest_block}: {e:#}")))?;
+    let dao_snapshot = store
+        .get_latest_dao_daily_snapshot()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let genesis_baseline = dao_snapshot
+        .as_ref()
+        .map(|_| state.genesis_baseline())
+        .transpose()?;
+    let store_layout = state
+        .store
+        .get_store_layout()
+        .map_err(|e| ApiError::internal(format!("store layout: {e:#}")))?;
+
     // Fetch tip block from CKB node
     let tip_block_u64 = require_node_tip(fetch_tip_block_from_ckb(state.node_rpc.url()).await)?;
     let tip_block = i64::try_from(tip_block_u64).map_err(|_| {
@@ -3058,11 +3086,6 @@ async fn fetch_network_stats_from_db(
     // the window is still filling after a rebuild), contradicting perMinute.
     let (tps, tx_per_minute, tx_per_day) = format_transaction_rates(tx_window, latest_block)?;
 
-    // Get sync status from store (single source of truth)
-    let store_sync = store
-        .get_sync_status()
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
     let (
         deep_fork_detected,
         deep_fork_at,
@@ -3089,9 +3112,9 @@ async fn fetch_network_stats_from_db(
 
     // How far behind the node the store is and whether its indexer writes: the one builder the
     // realtime push of a new block reads too (crate::sync_status).
-    let sync_status = crate::sync_status::build_sync_status(
-        store,
+    let sync_status = crate::sync_status::sync_status_from(
         &store_sync,
+        sync_rows,
         tip_block,
         Utc::now().timestamp(),
     )
@@ -3113,25 +3136,19 @@ async fn fetch_network_stats_from_db(
     // (that semantic is correct). No rate exists until the window spans time.
     let hash_rate = estimate_hash_rate_from_window(&window_headers)?;
 
-    // Hero metrics from latest DAO daily snapshot
-    let dao_snapshot = store
-        .get_latest_dao_daily_snapshot()
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let knowledge_size = match dao_snapshot.as_ref() {
-        Some(s) => {
-            let virtual_occupied = state.genesis_baseline()?.virtual_occupied;
-            Some(common_knowledge_size(s, virtual_occupied)?.to_string())
+    // Hero metrics from latest DAO daily snapshot (read above, with the
+    // genesis baseline it is read against).
+    let knowledge_size = match (dao_snapshot.as_ref(), genesis_baseline.as_ref()) {
+        (Some(s), Some(baseline)) => {
+            Some(common_knowledge_size(s, baseline.virtual_occupied)?.to_string())
         }
-        None => None,
+        _ => None,
     };
-    let circulating_supply = match dao_snapshot.as_ref() {
-        Some(s) => {
-            let genesis_burnt = state.genesis_baseline()?.burnt;
-            dao_supply(s, genesis_burnt)
-                .map_err(|e| ApiError::internal(e.to_string()))?
-                .map(|supply| supply.circulating.to_string())
-        }
-        None => None,
+    let circulating_supply = match (dao_snapshot.as_ref(), genesis_baseline.as_ref()) {
+        (Some(s), Some(baseline)) => dao_supply(s, baseline.burnt)
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map(|supply| supply.circulating.to_string()),
+        _ => None,
     };
     let dao_locked = dao_snapshot.as_ref().map(|s| s.total_deposited.to_string());
 
@@ -3153,10 +3170,7 @@ async fn fetch_network_stats_from_db(
         circulating_supply,
         dao_locked,
         api_background_tasks: None,
-        store_layout: state
-            .store
-            .get_store_layout()
-            .map_err(|e| ApiError::internal(format!("store layout: {e:#}")))?,
+        store_layout,
     })
 }
 
@@ -3312,6 +3326,9 @@ pub struct UncleRateDayCounts {
 async fn get_uncle_rate_chart(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<UncleRateChartResponse> {
+    // Before the first store read: the consensus parameters' first load asks
+    // the node with no view pinned (`crate::ask_node`).
+    let target = state.consensus().await?.orphan_rate_target;
     let chain = load_chain_time(&state.store).await?;
     let cache_key = complete_days_cache_key("chart:uncle-rate:v3", chain)?;
     let cache_key = cache_key.as_str();
@@ -3321,7 +3338,6 @@ async fn get_uncle_rate_chart(
         return ok(cached);
     }
 
-    let target = state.consensus().await?.orphan_rate_target;
     let daily_block_stats = load_daily_block_stats(&state).await?;
 
     let mut data: Vec<ChartDataPoint> = Vec::with_capacity(daily_block_stats.len());

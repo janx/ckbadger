@@ -82,10 +82,44 @@ pub fn sync_mode(blocks_behind: i64, indexer: &IndexerActivity) -> SyncMode {
 }
 
 /// `syncStatus` of `store` (its `sync`, read by the caller in the same view) against the node's
-/// tip `tip_block`, at Unix second `now`.
+/// tip `tip_block`, at Unix second `now`: [`read_sync_status_rows`], then
+/// [`sync_status_from`].
 pub fn build_sync_status(
     store: &CkbadgerStore,
     sync: &SyncStatus,
+    tip_block: i64,
+    now: i64,
+) -> anyhow::Result<SyncStatusResponse> {
+    sync_status_from(sync, read_sync_status_rows(store)?, tip_block, now)
+}
+
+/// The rows `syncStatus` reads of the store besides the sync row: the
+/// indexer's runtime row and its last progress row. Read in the view the
+/// caller read the sync row in; a caller that asks the node for its tip reads
+/// them before it asks (round 3 after the gate, A3: no view is pinned while
+/// the node answers).
+pub struct SyncStatusRows {
+    runtime: ckbadger_store::types::RuntimeStatus,
+    progress: Option<SyncProgressData>,
+}
+
+pub fn read_sync_status_rows(store: &CkbadgerStore) -> anyhow::Result<SyncStatusRows> {
+    let runtime = store
+        .get_runtime_status()
+        .context("failed to read runtime status")?;
+    let progress = store
+        .get_sync_progress()
+        .context("failed to read sync progress")?
+        .map(|bytes| serde_json::from_slice(&bytes).context("invalid sync progress"))
+        .transpose()?;
+    Ok(SyncStatusRows { runtime, progress })
+}
+
+/// `syncStatus` from the store's rows (`sync`, `rows`) against the node's tip
+/// `tip_block`, at Unix second `now`: no store read.
+pub fn sync_status_from(
+    sync: &SyncStatus,
+    rows: SyncStatusRows,
     tip_block: i64,
     now: i64,
 ) -> anyhow::Result<SyncStatusResponse> {
@@ -93,10 +127,7 @@ pub fn build_sync_status(
     let blocks_behind = tip_block
         .checked_sub(synced_block)
         .with_context(|| format!("node tip {tip_block} less store tip {synced_block}"))?;
-    let indexer = store
-        .get_runtime_status()
-        .context("failed to read runtime status")?
-        .indexer_activity(now)?;
+    let indexer = rows.runtime.indexer_activity(now)?;
     let mode = sync_mode(blocks_behind, &indexer);
     let is_syncing = mode.is_syncing();
 
@@ -114,11 +145,7 @@ pub fn build_sync_status(
         .zip(sync.bulk_sync_completed_at)
         .map(|(started, completed)| format_duration_smart((completed - started) as f64));
 
-    let progress_row: Option<SyncProgressData> = store
-        .get_sync_progress()
-        .context("failed to read sync progress")?
-        .map(|bytes| serde_json::from_slice(&bytes).context("invalid sync progress"))
-        .transpose()?;
+    let progress_row = rows.progress;
     // The indexer's own figures, from the progress row its last tick wrote (in the heartbeat's
     // batch, so under the heartbeat's bound), only while it writes and is behind.
     let figures =

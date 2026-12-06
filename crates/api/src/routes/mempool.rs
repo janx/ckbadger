@@ -141,7 +141,12 @@ fn parse_hex(hex_str: &str) -> Result<u64, ApiRouteError> {
         .map_err(|_| ApiError::internal(format!("invalid hex value: {}", hex_str)))
 }
 
+/// Through [`crate::ask_node`]: no read view pinned while the node answers.
 async fn fetch_tx_pool_info(node: &crate::utils::NodeRpc) -> Result<RpcTxPoolInfo, String> {
+    crate::ask_node(ask_tx_pool_info(node)).await
+}
+
+async fn ask_tx_pool_info(node: &crate::utils::NodeRpc) -> Result<RpcTxPoolInfo, String> {
     let client = node.client();
     let request = RpcRequest {
         jsonrpc: "2.0",
@@ -167,9 +172,14 @@ async fn fetch_tx_pool_info(node: &crate::utils::NodeRpc) -> Result<RpcTxPoolInf
     response.result.ok_or_else(|| "Empty response".to_string())
 }
 
+/// Through [`crate::ask_node`]: no read view pinned while the node answers.
 async fn fetch_raw_tx_pool_verbose(
     node: &crate::utils::NodeRpc,
 ) -> Result<RpcTxPoolVerbose, String> {
+    crate::ask_node(ask_raw_tx_pool_verbose(node)).await
+}
+
+async fn ask_raw_tx_pool_verbose(node: &crate::utils::NodeRpc) -> Result<RpcTxPoolVerbose, String> {
     let client = node.client();
     let request = RpcRequest {
         jsonrpc: "2.0",

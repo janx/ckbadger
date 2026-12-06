@@ -2738,7 +2738,7 @@ async fn assert_no_view_pinned_while_the_node_answers(
     while ckbadger_store::read_view::pinned_read_scopes() != 0 {
         assert!(
             started.elapsed() < Duration::from_secs(1),
-            "/pipeline keeps a read view pinned while the node answers {asked} ({} pinned)",
+            "the request keeps a read view pinned while the node answers {asked} ({} pinned)",
             ckbadger_store::read_view::pinned_read_scopes()
         );
         tokio::time::sleep(Duration::from_millis(1)).await;

@@ -284,6 +284,10 @@ async fn list_blocks(
         }
     }
 
+    // Before the first store read: the consensus parameters' first load asks
+    // the node with no view pinned (`crate::ask_node`), and the view pinned
+    // after it is the one every store read below shares.
+    let consensus = state.consensus().await?.clone();
     let sync = state
         .store
         .get_sync_status()
@@ -317,17 +321,18 @@ async fn list_blocks(
         None
     };
 
-    let mut blocks = Vec::with_capacity(rows.len());
-    for (block_num, header) in rows {
-        blocks.push(
-            build_block_response(
-                &state,
-                block_num,
-                header,
-                hardfork_activation_by_block.get(&block_num).cloned(),
-            )
-            .await?,
-        );
+    // Every row's store and node-DB reads under the request's one view, then
+    // each row's reward from the node (no view pinned while it answers).
+    let rows = rows
+        .into_iter()
+        .map(|(block_num, header)| {
+            let activation = hardfork_activation_by_block.get(&block_num).cloned();
+            (block_num, header, activation)
+        })
+        .collect();
+    let mut blocks = Vec::new();
+    for reads in read_blocks(&state, &consensus, rows).await? {
+        blocks.push(answer_block(&state, reads).await?);
     }
 
     let response = CursorPaginatedResponse::new(blocks, total, limit, next_cursor);
@@ -606,14 +611,33 @@ fn resolve_hardfork_activation(
     Ok(None)
 }
 
+/// What a block's answer reads of the store and the node DB, all under the
+/// request's one view: its evidence, the block its cellbase pays, and whether
+/// its cycles are asked for. Read before the node is asked for its reward
+/// (round 3 after the gate, A3: no view is pinned while the node answers).
+struct BlockReads {
+    block_num: i64,
+    header: ckbadger_store::CachedBlockHeader,
+    hash: [u8; 32],
+    hardfork_activation: Option<HardforkActivationResponse>,
+    info: ckb_store_reader::BlockHeaderInfo,
+    metrics: BlockMetricsResponse,
+    miner: Option<CellbaseMiner>,
+    reward_finalizes_at: Option<i64>,
+    cellbase_pays: Option<BlockRefResponse>,
+    ask_cycles: bool,
+}
+
 /// Both list and detail read the same block evidence. Nothing is written by
 /// this path; the node owns serialized bytes and the indexer owns metadata.
-async fn build_block_response(
-    state: &Arc<AppState>,
+/// The store and node-DB part ([`BlockReads`]), blocking.
+fn read_block(
+    state: &AppState,
+    consensus: &crate::consensus::ConsensusParams,
     block_num: i64,
     header: ckbadger_store::CachedBlockHeader,
     hardfork_activation: Option<HardforkActivationResponse>,
-) -> Result<BlockResponse, ApiRouteError> {
+) -> Result<BlockReads, ApiRouteError> {
     let node = state.ckb_store.clone().ok_or_else(|| {
         ApiError::internal(format!(
             "block {block_num} requires the node DB; configure ckb_db_path"
@@ -625,21 +649,14 @@ async fn build_block_response(
             header.hash.len()
         ))
     })?;
-    let store = state.store.clone();
-    let network = state.ckb_network.clone();
-    let pools = state.pool_labels.clone();
-    let cached = header.clone();
-    let consensus = state.consensus().await?;
-    let limits = consensus.clone();
-    let (info, metrics, miner) = tokio::task::spawn_blocking(move || {
-        let miners = MinerNaming {
-            network: &network,
-            pools: &pools,
-        };
-        read_block_evidence(&node, &store, block_num, &cached, miners, &limits)
-    })
-    .await
-    .map_err(|e| ApiError::internal(format!("block {block_num} evidence task: {e}")))??;
+    let (info, metrics, miner) = read_block_evidence(
+        &node,
+        &state.store,
+        block_num,
+        &header,
+        state.miner_naming(),
+        consensus,
+    )?;
     let reward_finalizes_at = if block_num == 0 {
         None
     } else {
@@ -655,6 +672,74 @@ async fn build_block_response(
         )
     };
     let cellbase_pays = cellbase_pays(&state.store, consensus.tx_proposal_window, block_num)?;
+    let ask_cycles = metrics.cycles_status == BlockCyclesStatus::Pending
+        && state.cycles_client.is_enabled()
+        && cycles_replay_paused_by_deep_fork(state, block_num)
+            .map_err(|error| ApiError::internal(error.to_string()))?
+            .is_none();
+    Ok(BlockReads {
+        block_num,
+        header,
+        hash,
+        hardfork_activation,
+        info,
+        metrics,
+        miner,
+        reward_finalizes_at,
+        cellbase_pays,
+        ask_cycles,
+    })
+}
+
+/// [`read_block`] for each of `rows` in one blocking task: one view for every
+/// row of a list.
+async fn read_blocks(
+    state: &Arc<AppState>,
+    consensus: &crate::consensus::ConsensusParams,
+    rows: Vec<(
+        i64,
+        ckbadger_store::CachedBlockHeader,
+        Option<HardforkActivationResponse>,
+    )>,
+) -> Result<Vec<BlockReads>, ApiRouteError> {
+    let state = state.clone();
+    let consensus = consensus.clone();
+    tokio::task::spawn_blocking(move || {
+        rows.into_iter()
+            .map(|(block_num, header, activation)| {
+                read_block(&state, &consensus, block_num, header, activation)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("block evidence task: {e}")))?
+}
+
+/// A block's answer from what [`read_block`] read, and its reward: the kept
+/// answer, or the node's `get_block_economic_state` (asked with no view
+/// pinned, `crate::ask_node`) and the paying cellbase the store holds under
+/// the finalizing block's hash the node named, read in the fresh view pinned
+/// after the node answers. What holds the two views together is that hash:
+/// a block hash fixes its ancestors, so the block that finalizes this one's
+/// reward on the node's chain finalizes it on any view that holds that block
+/// (`get_mining_reward` checks the store's canonical header at its number is
+/// that hash, else no paying cellbase is named).
+async fn answer_block(
+    state: &Arc<AppState>,
+    reads: BlockReads,
+) -> Result<BlockResponse, ApiRouteError> {
+    let BlockReads {
+        block_num,
+        header,
+        hash,
+        hardfork_activation,
+        info,
+        metrics,
+        miner,
+        reward_finalizes_at,
+        cellbase_pays,
+        ask_cycles,
+    } = reads;
     let reward = if block_num == 0 {
         None
     } else {
@@ -670,12 +755,7 @@ async fn build_block_response(
             ),
             None => (None, None, None, None),
         };
-    if metrics.cycles_status == BlockCyclesStatus::Pending
-        && state.cycles_client.is_enabled()
-        && cycles_replay_paused_by_deep_fork(state, block_num)
-            .map_err(|error| ApiError::internal(error.to_string()))?
-            .is_none()
-    {
+    if ask_cycles {
         let client = state.cycles_client.clone();
         tokio::spawn(async move {
             if let Err(error) = client.enqueue_block(block_num).await {
@@ -1079,6 +1159,8 @@ async fn get_block(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> ApiResult<BlockResponse> {
+    // Before the first store read (the list's reason).
+    let consensus = state.consensus().await?.clone();
     match resolve_canonical_block(&state, &id).await? {
         Some((block_num, header)) => {
             let activation = {
@@ -1101,7 +1183,12 @@ async fn get_block(
                 .map_err(|e| ApiError::internal(e.to_string()))?
             };
 
-            ok(build_block_response(&state, block_num, header, activation).await?)
+            let mut reads =
+                read_blocks(&state, &consensus, vec![(block_num, header, activation)]).await?;
+            let reads = reads.pop().ok_or_else(|| {
+                ApiError::internal(format!("block {block_num}: its evidence was not read"))
+            })?;
+            ok(answer_block(&state, reads).await?)
         }
         None => Err(ApiError::not_found("Block not found")),
     }
@@ -1374,7 +1461,16 @@ fn parse_hex_u128(hex: &str, field_name: &str) -> Result<u128, String> {
 /// `Ok(None)` means exactly one thing: the node answered `null`, i.e. the block
 /// is not finalized yet. A transport failure, an RPC error and a malformed
 /// field are errors naming the block.
+///
+/// Through [`crate::ask_node`]: no read view pinned while the node answers.
 pub(crate) async fn fetch_block_economic_state(
+    node: &crate::utils::NodeRpc,
+    block_hash: &[u8; 32],
+) -> Result<Option<BlockEconomicState>, ApiRouteError> {
+    crate::ask_node(ask_block_economic_state(node, block_hash)).await
+}
+
+async fn ask_block_economic_state(
     node: &crate::utils::NodeRpc,
     block_hash: &[u8; 32],
 ) -> Result<Option<BlockEconomicState>, ApiRouteError> {
@@ -1788,6 +1884,8 @@ async fn get_block_proposals(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> ApiResult<BlockProposalsResponse> {
+    // Before the first store read (the proposal fees' reason).
+    let window = state.consensus().await?.tx_proposal_window;
     let store = state.store.clone();
 
     let block_number: i64 = if id.starts_with("0x") {
@@ -1822,7 +1920,6 @@ async fn get_block_proposals(
             header.hash.len()
         ))
     })?;
-    let window = state.consensus().await?.tx_proposal_window;
     let zones = state.proposal_zones.clone();
     let proposals = tokio::task::spawn_blocking(move || {
         read_block_proposals(&ckb_store, &store, &zones, window, block_number, hash)
@@ -1965,6 +2062,10 @@ async fn get_block_proposal_fees(
     // read-view middleware.
     read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<ProposalFeesResponse> {
+    // The consensus parameters before the first store read: their first load
+    // asks the node, with no view pinned (`crate::ask_node`), and the view
+    // pinned after it is the one every store read below shares.
+    let consensus = state.consensus().await?;
     let (block_num, header) = resolve_canonical_block(&state, &id)
         .await?
         .ok_or_else(|| ApiError::not_found("Block not found"))?;
@@ -1973,7 +2074,6 @@ async fn get_block_proposal_fees(
             "block {block_num} proposal fees are read from the node DB; configure ckb_db_path"
         ))
     })?;
-    let consensus = state.consensus().await?;
     let (window, ratio) = (
         consensus.tx_proposal_window,
         consensus.proposer_reward_ratio,
