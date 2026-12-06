@@ -630,7 +630,7 @@ describe('what this explorer could not read, on an identity collection (lane U)'
     render(<Page collectionId="dotcell" />);
     const note = await screen.findByTestId('protocol-read-note');
     expect(note).toHaveTextContent(
-      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell layout version 4 unsupported \(expected 3\)\./
+      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell first byte 0x05 unsupported \(the read knows 0x03, 0x04, 0x83, 0x84\)\./
     );
     expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
       'href',

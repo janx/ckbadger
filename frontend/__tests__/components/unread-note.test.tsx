@@ -29,13 +29,17 @@ describe('UnreadNote', () => {
       txHash: TX,
       cells: [
         cell(0, 'Spore', 'data (8 bytes) is not a SporeData table'),
-        cell(3, '.cell name', 'dotcell layout version 4 unsupported (expected 3)'),
+        cell(
+          3,
+          '.cell name',
+          'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
+        ),
       ],
     };
     render(<UnreadNote mark={mark} />);
     const note = screen.getByTestId('unread-note');
     expect(note).toHaveTextContent(
-      'Not read since block #2: what this page shows is the last state this explorer read. Transaction 0xa1a1a1a1…a1a1a1 consumed its cell and created 2 cells this explorer could not read: 0xa1a1a1a1…a1a1a1:0 (Spore): data (8 bytes) is not a SporeData table; 0xa1a1a1a1…a1a1a1:3 (.cell name): dotcell layout version 4 unsupported (expected 3).'
+      'Not read since block #2: what this page shows is the last state this explorer read. Transaction 0xa1a1a1a1…a1a1a1 consumed its cell and created 2 cells this explorer could not read: 0xa1a1a1a1…a1a1a1:0 (Spore): data (8 bytes) is not a SporeData table; 0xa1a1a1a1…a1a1a1:3 (.cell name): dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84).'
     );
     expect(
       within(note)
@@ -101,7 +105,7 @@ describe('ProtocolReadNote', () => {
                 ...one,
                 reasonCode: 21,
                 detail: 97,
-                reason: 'dotcell name data too short: len=97 need>=98',
+                reason: 'dotcell name data too short: len=97',
                 total: 97,
                 live: 97,
               },
@@ -112,7 +116,7 @@ describe('ProtocolReadNote', () => {
     );
     const note = screen.getByTestId('protocol-read-note');
     expect(note).toHaveTextContent(
-      'Why: dotcell layout version 4 unsupported (expected 3) (79 cells); dotcell name data too short: len=97 need>=98 (97 cells).'
+      'Why: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84) (79 cells); dotcell name data too short: len=97 (97 cells).'
     );
     const units = [...note.querySelectorAll('[data-nobreak]')].map((unit) => unit.textContent);
     expect(units).toEqual(expect.arrayContaining(['(79 cells)', '(97 cells)']));

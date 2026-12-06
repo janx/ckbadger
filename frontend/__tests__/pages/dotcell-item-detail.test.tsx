@@ -604,8 +604,9 @@ it('refuses by name a party an API older than this page sends', async () => {
 // transaction, the cell (its out point's text links to its cell page) and why. The mark is the
 // detail form the API answers (`utils::unread::mark_response`), its values the testnet case: the
 // first `.cell` name cell in data layout 4 (block 23,206,788, transaction index 1, output 0,
-// evidence/testnet-tx-13a8b53a-first-v4-output.json; the reason the API's words for it, lane U's
-// first hand-back).
+// evidence/testnet-tx-13a8b53a-first-v4-output.json; lane U's first hand-back). Its reason
+// re-pinned (lane V): the read knows layout 4 since, so the freeze is a first byte it does not
+// know, 0x05, in the words the API answers for it.
 const FREEZE_TX = '0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671';
 const LAYOUT_4_MARK = {
   blockNumber: 23206788,
@@ -618,8 +619,8 @@ const LAYOUT_4_MARK = {
       protocolCode: 9,
       protocol: '.cell name',
       reasonCode: 22,
-      detail: 4,
-      reason: 'dotcell layout version 4 unsupported (expected 3)',
+      detail: 5,
+      reason: 'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
     },
   ],
 };
@@ -634,7 +635,7 @@ describe('a .cell name this explorer has not read since a block (lane U)', () =>
     const note = await screen.findByTestId('unread-note');
     expect(note).toHaveAttribute('role', 'status');
     expect(note).toHaveTextContent(
-      'Not read since block #23,206,788: what this page shows is the last state this explorer read. Transaction 0x13a8b53a…88e671 consumed its cell and created a cell this explorer could not read: 0x13a8b53a…88e671:0 (.cell name): dotcell layout version 4 unsupported (expected 3).'
+      'Not read since block #23,206,788: what this page shows is the last state this explorer read. Transaction 0x13a8b53a…88e671 consumed its cell and created a cell this explorer could not read: 0x13a8b53a…88e671:0 (.cell name): dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84).'
     );
     expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
       'href',
@@ -691,7 +692,7 @@ describe('a .cell name this explorer has not read since a block (lane U)', () =>
     render(<Page identityId={evidence.itemId} />);
     const note = await screen.findByTestId('protocol-read-note');
     expect(note).toHaveTextContent(
-      'This explorer could not read 176 cells under the .cell name type script (176 live now), the first at block #23,206,788. Why: dotcell layout version 4 unsupported (expected 3). 12 of its items are at the last state this explorer read.'
+      'This explorer could not read 176 cells under the .cell name type script (176 live now), the first at block #23,206,788. Why: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84). 12 of its items are at the last state this explorer read.'
     );
   });
 });

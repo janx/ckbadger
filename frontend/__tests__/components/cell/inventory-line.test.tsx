@@ -595,7 +595,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
     ],
     [
       // the testnet case (block 23,206,788): the same cell with the API's `unreadable` for a name
-      // cell in data layout 4, copied from lane U's hand-back (`api_unread_items`, real answer)
+      // cell in a data layout the read does not know (lane U's hand-back, `api_unread_items`); its
+      // reason re-pinned (lane V): the read knows layout 4 since, so the case is a first byte it
+      // does not know, 0x05, in the words the API answers for it
       'a .cell name in a data layout the read does not know',
       {
         ...dotcellNoWitness,
@@ -603,13 +605,13 @@ describe('CellInventoryLine (lane U, U6)', () => {
           protocolCode: 9,
           protocol: '.cell name',
           reasonCode: 22,
-          detail: 4,
-          reason: 'dotcell layout version 4 unsupported (expected 3)',
+          detail: 5,
+          reason: 'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
           infrastructure: false,
         },
       },
       'Cells Account',
-      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: dotcell layout version 4 unsupported (expected 3)',
+      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
     ],
   ])(
     'says %s is under its protocol, was not read as its item, and why',
