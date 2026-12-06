@@ -353,6 +353,8 @@ it('links actual same-transaction Type ID upgrades without treating unchanged by
           // the API's answer since the protocol drift round (lane W): whether the registry lists
           // the version
           registered: true,
+          // and whose binary it is when another family's (lane U, BRIEF-7's contract): none here
+          otherFamily: null,
         },
       ],
       upgradeCohort: [
