@@ -2161,6 +2161,12 @@ pub struct CellDetailResponse {
     /// [`super::transaction_cells::from_parts`] as the transaction detail
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
+    /// Set when the cell is under an item protocol's type script and the
+    /// protocol's one read refused it (its `display` is then `null`: an
+    /// ordinary cell, ruling A): the protocol and why, by code and in words,
+    /// from the read the route runs, held to the store's record of it
+    /// (`utils::unread::unreadable_cell`). `null` otherwise.
+    pub unreadable: Option<crate::utils::unread::UnreadableCellResponse>,
     pub lock_script_hash: String,
     /// The cell's owner address: every lock has one.
     pub address: String,
@@ -2822,6 +2828,19 @@ fn code_cell_type_id_versions(
     references.dedup();
     let mut result = Vec::new();
     let this_hash = format!("0x{}", hex::encode(binary_hash));
+    // Each Type ID's family by the family rule (lane X), for "registered".
+    let versions = state.store.list_script_versions().map_err(|error| {
+        ApiError::internal(format!("cell {outpoint} script versions read: {error}"))
+    })?;
+    let families = state.store.list_script_families().map_err(|error| {
+        ApiError::internal(format!("cell {outpoint} script families read: {error}"))
+    })?;
+    let membership = crate::utils::script_membership(
+        &state.store,
+        &versions,
+        families.iter().map(|(_, family)| family),
+    )
+    .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
     for reference in references {
         let history = super::scripts::script_type_id_history(state, &reference)?;
         let mut first_appearance = HashMap::<String, usize>::new();
@@ -2833,7 +2852,12 @@ fn code_cell_type_id_versions(
                 ))
             })?;
             let (ordinal, reactivation) = version_ordinal(&mut first_appearance, marker_version);
-            let registered = type_id_version_registered(state, marker_version, outpoint)?;
+            let registered = type_id_version_registered(
+                state,
+                marker_version,
+                membership.registered_type_id_family(&reference),
+                outpoint,
+            )?;
             result.push(CodeCellTypeIdVersion {
                 type_script_hash: format!("0x{}", hex::encode(&reference)),
                 ordinal,
@@ -2851,12 +2875,16 @@ fn code_cell_type_id_versions(
 }
 
 /// Whether the registry names the version `version_hex` (`0x` + its hash) a
-/// Type ID history marker names ([`crate::utils::is_registered_version`]). The
-/// history is read from the version rows, so a marker's version has one; a
-/// marker naming a version with no row is the store contradicting itself.
+/// Type ID history marker names for the Type ID's family
+/// ([`crate::utils::is_registered_for_reference`], lane X): a registered Type
+/// ID's is its registration's (`registered_type_id_family`), an unregistered
+/// one's the family of what it ran, the version's own. The history is read
+/// from the version rows, so a marker's version has one; a marker naming a
+/// version with no row is the store contradicting itself.
 fn type_id_version_registered(
     state: &AppState,
     version_hex: &str,
+    registered_type_id_family: Option<&str>,
     outpoint: &str,
 ) -> Result<bool, ApiRouteError> {
     let version_hash = hex::decode(version_hex.trim_start_matches("0x")).map_err(|error| {
@@ -2878,7 +2906,8 @@ fn type_id_version_registered(
                  script_versions row"
             ))
         })?;
-    crate::utils::is_registered_version(&version_hash, &info)
+    let family = registered_type_id_family.or(info.family_id.as_deref());
+    crate::utils::is_registered_for_reference(&version_hash, &info, family)
         .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))
 }
 
@@ -4428,6 +4457,15 @@ async fn get_cell(
         true,
     )
     .map_err(|error| ApiError::internal(format!("cell {outpoint} display: {error:#}")))?;
+    let unreadable = match &protocol_read {
+        ProtocolCellRead::Unreadable(cell) => Some(
+            crate::utils::unread::unreadable_cell(&state.store, &hash_bytes, output_idx, cell)
+                .map_err(|error| {
+                    ApiError::internal(format!("cell {outpoint} unreadable: {error:#}"))
+                })?,
+        ),
+        ProtocolCellRead::NoItemProtocol | ProtocolCellRead::Item(_) => None,
+    };
 
     let current_spend_requirements = current_spend_requirements(&state, &info, &outpoint)?;
 
@@ -4441,6 +4479,7 @@ async fn get_cell(
         cell_type,
         type_cell_type,
         display,
+        unreadable,
         lock_script_hash: format!("0x{}", hex::encode(info.lock_script_hash())),
         address,
         type_script_hash: info
@@ -4659,6 +4698,11 @@ pub struct AddressDotCellNameResponse {
     pub label: String,
     pub name: String,
     pub expired_at: u64,
+    /// The name's unread mark as its row holds it (`utils::unread::row_mark`,
+    /// the row form every list row carries: `{blockNumber, txIndex}`): a
+    /// transaction made its cell one this explorer's read refuses, and the
+    /// row is the last state it read; `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// `GET /addresses/{addr}/dotcell-names` — the `.cell` names this address owns.
@@ -4736,6 +4780,7 @@ async fn get_address_dotcell_names(
             name: format!("{label}.cell"),
             label,
             expired_at,
+            unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
         });
     }
 

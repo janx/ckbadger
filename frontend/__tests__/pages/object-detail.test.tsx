@@ -551,3 +551,55 @@ it('says in the DNA section that an object in no collection has no variants to c
   });
   expect(dna).toHaveTextContent('It is in no collection: there are no variants to compare.');
 });
+
+// Protocol drift round, lane U (BRIEF-2 step 3): a Spore whose cell a transaction made one this
+// explorer could not read is frozen at its last readable state: live as last read, its last read
+// cell spent by that transaction. The page shows that state and says so over its facts, and its
+// lede never says it is gone (it said "its last cell was consumed, so it is gone"). The mark is
+// the API's detail form (`utils::unread::mark_response`); its reason the API's words for a Spore
+// cell whose data is not a SporeData table (`fixtures/item-display`, lane U's first hand-back).
+it('says a Spore not read since a block shows its last read state, never that it is gone', async () => {
+  const freeze = '0x' + 'f3'.repeat(32);
+  vi.mocked(api.getSporeObject).mockResolvedValue({
+    ...sporeDetailProducer,
+    unread: {
+      blockNumber: 101,
+      txIndex: 1,
+      txHash: freeze,
+      cells: [
+        {
+          txHash: freeze,
+          outputIndex: 0,
+          protocolCode: 1,
+          protocol: 'Spore',
+          reasonCode: 2,
+          detail: 8,
+          reason: 'data (8 bytes) is not a SporeData table',
+        },
+      ],
+    },
+  });
+  const history: ItemCellVersions = structuredClone(sporeCellVersionsProducer);
+  const last = history.data.at(-1)!;
+  last.isLive = false;
+  last.consumedByTx = freeze;
+  last.consumedAtBlock = 101;
+  vi.mocked(api.getItemCellVersions).mockResolvedValue(history);
+  render(<SporeDetailPage sporeId={id} />);
+  const note = await screen.findByTestId('unread-note');
+  expect(note).toHaveTextContent(
+    'Not read since block #101: what this page shows is the last state this explorer read. Transaction 0xf3f3f3f3…f3f3f3 consumed its cell and created a cell this explorer could not read: 0xf3f3f3f3…f3f3f3:0 (Spore): data (8 bytes) is not a SporeData table.'
+  );
+  const facts = screen.getByRole('region', { name: 'Metrics' });
+  expect(note.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // live as last read: no end word, and the lede says what happened, not that it is gone
+  expect(screen.getByText('Live')).toBeInTheDocument();
+  const lede = document.querySelector('[data-role="object-state"]')!;
+  expect(lede).toHaveTextContent(
+    /then a transaction made its cell one this explorer could not read\.$/
+  );
+  expect(lede).not.toHaveTextContent('gone');
+  expect(document.querySelector('[data-role="history-sentence"]')?.textContent ?? '').not.toMatch(
+    /its last cell/
+  );
+});

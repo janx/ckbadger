@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use ckbadger_store::{
     types::{derive_dotcell_id, identity_sentinel_standard, ItemKind},
-    AssetAction, CkbadgerStore, IdentityStandard, ItemById, TxActions,
+    CkbadgerStore, IdentityStandard, ItemById, TxActions,
 };
 use serde::Serialize;
 
@@ -215,7 +215,7 @@ pub(super) struct CollectionItemChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CollectionContext {
     /// The single non-zero kind (`mint`, `burn`, `transfer`, `remake`,
-    /// `update`), or `mixed` when more than one kind is non-zero.
+    /// `update`, `unread`), or `mixed` when more than one kind is non-zero.
     pub(super) action: &'static str,
     pub(super) minted: u32,
     pub(super) burned: u32,
@@ -229,6 +229,9 @@ pub(super) struct CollectionContext {
     #[serde(rename = "remadeSameLock")]
     pub(super) remade_same_lock: u32,
     pub(super) updated: u32,
+    /// Items the transaction made a cell of that the read refuses: at their
+    /// last readable state since (lane "protocol drift", U).
+    pub(super) unread: u32,
     /// Only items of this collection, by item id.
     pub(super) items: Vec<CollectionItemChange>,
 }
@@ -239,9 +242,17 @@ pub(super) struct CollectionContext {
 /// or an m-NFT's classified transfer that no holder gained and no holder lost,
 /// which the context calls `remadeSameLock` and the daily counts a transfer
 /// (lane M, READ-M5 M5-4).
-fn change_of(action: AssetAction) -> &'static str {
-    action.collection_change().as_str()
+fn change_of(action: assets::ItemTxAction) -> &'static str {
+    match action {
+        assets::ItemTxAction::Asset(action) => action.collection_change().as_str(),
+        assets::ItemTxAction::Unread => UNREAD,
+    }
 }
+
+/// An item's change, and the count's name, for an item the transaction
+/// made a cell of that the read refuses (lane "protocol drift", U): it is
+/// at its last readable state since; not a burn, not an update.
+const UNREAD: &str = "unread";
 
 /// An item's change, and the count's name, for a classified item's cell
 /// remade under its lock (see [`CollectionContext::remade_same_lock`]).
@@ -281,6 +292,33 @@ pub(super) fn collection_context(
             } else {
                 item.arrived += 1;
             }
+        }
+    }
+    // A `.cell` name the transaction froze (lane "protocol drift", U): the
+    // indexer's `dotcell:unread` names it, and it has neither a delta nor a
+    // created cell; its meaning is that recorded action.
+    if matches!(
+        members,
+        CollectionMembers::Identity(IdentityStandard::DotCell)
+    ) {
+        for action in actions
+            .protocol_actions
+            .iter()
+            .filter(|action| action.protocol == "dotcell" && action.action == assets::UNREAD_ACTION)
+        {
+            let metadata = action
+                .metadata_value()
+                .map_err(|e| internal(format!(".cell action metadata: {e}")))?;
+            let id = metadata["id"]
+                .as_str()
+                .and_then(|id| hex::decode(id.trim_start_matches("0x")).ok())
+                .ok_or_else(|| {
+                    internal(format!(
+                        ".cell action unread names no hex id: {}",
+                        metadata["id"]
+                    ))
+                })?;
+            facts.entry(id).or_default();
         }
     }
     // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
@@ -342,6 +380,7 @@ pub(super) fn collection_context(
         transferred: 0,
         remade_same_lock: 0,
         updated: 0,
+        unread: 0,
         items: Vec::new(),
     };
     for (id, item) in facts {
@@ -370,6 +409,9 @@ pub(super) fn collection_context(
         // A departure consumed the item's cell; so did a rewrite: a created
         // cell no holder gained (a mint always records its arrival).
         let consumed = item.departed == 1 || (item.created_output.is_some() && item.arrived == 0);
+        // The deltas carry a re-read's consumed side (the frozen holder's
+        // departure) and no freeze lists an item here but a `.cell` name's,
+        // whose meaning is its recorded `dotcell:unread`.
         let meaning = assets::nft_item_tx_meaning(
             store,
             standard,
@@ -377,6 +419,7 @@ pub(super) fn collection_context(
             &actions.tx_hash,
             item.created_output,
             consumed,
+            assets::ReadPassage::None,
             &actions.protocol_actions,
         )?;
         let mut change = change_of(meaning.action);
@@ -397,6 +440,7 @@ pub(super) fn collection_context(
             "burned" => context.burned += 1,
             "transferred" => context.transferred += 1,
             REMADE_SAME_LOCK => context.remade_same_lock += 1,
+            UNREAD => context.unread += 1,
             _ => context.updated += 1,
         }
         context.items.push(CollectionItemChange {
@@ -411,6 +455,7 @@ pub(super) fn collection_context(
         ("transfer", context.transferred),
         ("remake", context.remade_same_lock),
         ("update", context.updated),
+        ("unread", context.unread),
     ];
     let mut non_zero = kinds.iter().filter(|(_, count)| *count > 0);
     context.action = match (non_zero.next(), non_zero.next()) {
@@ -428,15 +473,18 @@ pub(super) fn collection_context(
 mod tests {
     use super::*;
     use ckbadger_store::types::SOLE_SPORES_SENTINEL_COLLECTION;
+    use ckbadger_store::AssetAction;
 
     #[test]
     fn collection_change_vocabulary_covers_every_item_action() {
-        assert_eq!(change_of(AssetAction::Mint), "minted");
-        assert_eq!(change_of(AssetAction::Burn), "burned");
-        assert_eq!(change_of(AssetAction::Recycle), "burned");
-        assert_eq!(change_of(AssetAction::Transfer), "transferred");
-        assert_eq!(change_of(AssetAction::Renew), "updated");
-        assert_eq!(change_of(AssetAction::Update), "updated");
+        use assets::ItemTxAction::{Asset, Unread};
+        assert_eq!(change_of(Asset(AssetAction::Mint)), "minted");
+        assert_eq!(change_of(Asset(AssetAction::Burn)), "burned");
+        assert_eq!(change_of(Asset(AssetAction::Recycle)), "burned");
+        assert_eq!(change_of(Asset(AssetAction::Transfer)), "transferred");
+        assert_eq!(change_of(Asset(AssetAction::Renew)), "updated");
+        assert_eq!(change_of(Asset(AssetAction::Update)), "updated");
+        assert_eq!(change_of(Unread), "unread");
     }
 
     #[test]

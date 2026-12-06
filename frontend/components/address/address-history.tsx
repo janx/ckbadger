@@ -60,9 +60,10 @@ import {
   shortChars,
 } from '@/lib/list-bounds';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
+import { unreadableRowWords } from '@/lib/unread-words';
 import { NoBreak } from '@/components/ui/no-break';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { Facts, Separator } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 
 interface AddressActivityProps {
   activity: Activity;
@@ -581,6 +582,23 @@ function CellOutPoint({ cell: c, size }: { cell: AddressCell; size: ShortSize })
 
 /** What a live cell holds, its ids at the form's size (U-09). */
 function CellContains({ cell: c, size }: { cell: AddressCell; size: ShortSize }) {
+  // a cell the read of an item protocol refused is an ordinary cell (ruling A) whose row says what
+  // it was not read as, and why (protocol drift round, lane U)
+  if (c.unreadable) {
+    if (c.display !== null)
+      throw new Error(
+        `Cell ${c.txHash}:${c.outputIndex}: the read of ${c.unreadable.protocol} refused it, and the answer gives it a display`
+      );
+    return (
+      <span className="block min-w-0">
+        <CellClassContains cell={c} size={size} />
+        {/* the read's words wrap between them, a count held to its noun (the units rule) */}
+        <span data-role="unreadable-mark" className="text-text-dim text-meta block">
+          {unitText(unreadableRowWords(c.unreadable))}
+        </span>
+      </span>
+    );
+  }
   return isItemDisplay(c.display) ? (
     <TransactionCellContent
       display={c.display}
@@ -588,6 +606,13 @@ function CellContains({ cell: c, size }: { cell: AddressCell; size: ShortSize })
       size={size}
     />
   ) : (
+    <CellClassContains cell={c} size={size} />
+  );
+}
+
+/** A cell that is no item, by its class and its type script's hash. */
+function CellClassContains({ cell: c, size }: { cell: AddressCell; size: ShortSize }) {
+  return (
     <span className="flex items-center gap-2">
       <ClassMark kind={ADDRESS_CLASSES.find((k) => k.key === c.class)!.mark} />
       {ADDRESS_CLASSES.find((k) => k.key === c.class)!.label}

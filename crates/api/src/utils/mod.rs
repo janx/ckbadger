@@ -16,6 +16,7 @@ pub mod stats_bucket;
 pub mod supply;
 pub(crate) mod sync_status;
 pub mod type_id_entries;
+pub mod unread;
 
 pub use address::{
     address_to_lock_script_hash, is_ckb_address, parse_address_to_script, script_to_address,
@@ -38,8 +39,9 @@ pub use params::{
     validate_block_number, MAX_OUTPUT_INDEX,
 };
 pub use script_naming::{
-    family_name, is_registered_version, reference_form_family, registered_hash_types,
-    script_membership, version_words, ReferenceFormFamily, ScriptName, ScriptNamer, ScriptRegistry,
+    deployments_across_families, family_name, is_registered_for_reference, is_registered_version,
+    reference_form_family, registered_hash_types, script_membership, version_words,
+    DeploymentAcrossFamilies, ReferenceFormFamily, ScriptName, ScriptNamer, ScriptRegistry,
     VersionWords, HASH_TYPE_LANES,
 };
 pub use script_resolution::{

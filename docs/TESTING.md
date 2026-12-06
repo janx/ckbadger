@@ -18,8 +18,8 @@ Data integrity verification. Calls the API and optionally the official CKB explo
 ### Quick Start
 
 ```bash
-ckbadger verify --depth fast              # 11 checks, seconds
-ckbadger verify --depth sampling          # 83 checks, minutes
+ckbadger verify --depth fast              # 12 checks, seconds
+ckbadger verify --depth sampling          # 84 checks, minutes
 ckbadger verify --list-checks             # List all checks
 ```
 
@@ -31,7 +31,7 @@ declaration order. Point `-C` at a network subdirectory (for example,
 
 | Tier                  | Checks | Runtime | What it validates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | --------------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Fast** (F1-F11)     | 11     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync), every item protocol's Type ID reference runs a binary the registry lists (inconclusive where one does not)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| **Fast** (F1-F12)     | 12     | seconds | API reachable, sync complete, genesis block, tip block, deep fork clear, DAO statistics sane, genesis-baseline burnt invariant, data-hash index files code cells only, every genesis Type ID binary's impossible pairs named by none (scripts named by their pair), the store's layout is this build's (a skipped re-sync), every item protocol's Type ID reference runs a binary the registry lists (inconclusive where one does not), no live cell under an item protocol's type script is one its read refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | **Sampling** (S1-S46) | 46     | minutes | Block hash roundtrip, parent chain, address balance, chart validations (tx count, cells, supply, block time, epoch, HODL wave, knowledge composition, APC, inflation), supply invariants, RPC compare, tokens, spores, NFTs, holder consistency, DAO status index vs deposits, participant rows consistency, entity capacity history vs chain, `.cell` ring integrity, `.cell` id-is-label-hash, `.cell` owner index, `.cell` records hash parity, DAO lifecycle vs the node's live DAO cells, global activity bucket index vs per-block classification, address cellbase counts vs block rewards, token live cell counts vs the type index, collection daily activity counts vs activity rows, derived DAO depositor rows vs the DAO lifecycle, derived cluster activity counts vs activity rows, the derived `.bit` → `.bit Cell` index vs `.bit Cell` items, each complete day's activity kinds and cellbases vs its transactions, each recent activity's senders vs its inputs' locks, each script pair's live cells (the lookup) vs the cells the index lists by that pair, each recent activity's recognised type codes vs its cells' , `live_code_cells_by_type` vs the node's live code cells (both ways on a sample), the code index's place and time vs the node's blocks, each sampled token's row and holder rows vs the node's own live cells of its type script (tokens drawn from the node's cells under every UDT pair), each sampled consumed Nervos DAO cell's record (`dao_deposits`, `dao_by_withdraw_tx`) vs the node's transactions (withdrawals drawn from the node) |
 | **Explorer** (X1-X26) | 26     | minutes | Compare last 30 days against official CKB explorer API (tx count, DAO deposit, hash rate, difficulty, knowledge size, uncle rate, cell counts, supply, circulation, compensation, mining reward, normalized treasury)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
@@ -115,13 +115,26 @@ version) and goes on reading the protocol's cells by the layout its reading was 
 Type ID reference running a binary the registry lists passes. One running a binary the registry
 does not list leaves the check `inconclusive`, a finding naming the protocol, the Type ID, the
 binary, its code cell and the block that created it: the reading was not checked against that
-binary, which proves no row wrong. It is not `fail` because on testnet it is the standing state
+binary, which proves no row wrong. So does one running another family's binary (the route's
+`registered` is "listed for the protocol's family", lane X, and the binary's own family is another
+family's): its finding says "runs {family}'s binary …" instead of "which the registry does not
+list", and the check's detail counts the two apart. It is not `fail` because on testnet it is the standing state
 (the registry lists one `.cell` binary there), and a check that is always red is not read. No item
 protocol's Type ID reference running a binary on the network (none deployed there, or every one
 retired) is `notApplicable`. A data-hash reference is its own binary and listed by definition.
 What it cannot see: a change of the rules a registered binary enforces (the registry entry is the
 claim); a protocol whose reading takes no version byte (the `.bit` AccountCell) reads a new layout
 wrongly instead of not at all, and only this check's finding says its binary changed.
+
+`protocol_cells_readable` (F12, protocol drift round, lane U) reads the same `GET /protocol-reads`:
+for each item protocol, the cells under its type scripts that its read refused (the
+unreadable-protocol markers both sync paths write: how many ever, how many live, by reason with
+the first live one). No live such cell passes (spent ones are history). Any live one fails, one
+finding per (protocol, reason) naming how many are live and the first live one's out point and
+block. Such a cell is not an indexing error (ruling A: an ordinary cell), but a part of the chain
+this explorer does not read, and an item whose successor it is stays at its last readable state
+(the unread mark): on mainnet the whole-chain bulk log of 2026-12-02 named none, so a `fail` there
+is news; on testnet it is the `.cell` layout 4 until the read knows it.
 
 `script_reference_live_cells_consistency` (S41) holds a script's figures to its own cells. For
 every code hash in `/stats/activity-summary-24h` `scriptCounts`, by each of its four hash types, the
@@ -154,7 +167,7 @@ unbounded scan.
 
 > **Scope:** `verify` covers only chain-derived data (the domain + append-only stores). The
 > **network store** (`net_nodes` / `net_stats` / `net_crawl`, written by the opt-in `ckbadger-crawler`) is
-> **outside** all 83 checks — it holds observational, non-chain p2p-crawler data that is
+> **outside** all 84 checks — it holds observational, non-chain p2p-crawler data that is
 > non-deterministic and not subject to chain-integrity invariants, so none of these checks apply
 > to it.
 
@@ -284,6 +297,17 @@ a 404 from `GET assets/identities/dotcell` makes each check `notApplicable` (no
 | `dotcell_id_is_label_hash`        | Every name's id is `blake2b(label)[..20]` — the id is derived, never stored, so a mismatch means the label and the key disagree                                    |
 | `dotcell_owner_index_consistency` | Per-owner counts sum to `liveCount`, the holder rows equal `holdersCount`, and each resolvable owner's `/dotcell-names` list matches its counter                   |
 | `dotcell_records_hash_parity`     | For a sample of live names: the node's cell data `[1..33]` equals the stored `recordsHash`, and the witness at the cell's own output index decodes to it           |
+
+Where the read has not read part of `.cell` (protocol drift round, lane U: names at their last
+readable state because a transaction made their cell one the read refuses, live cells under the
+`.cell` type script the read refuses, a ring root at its last readable state; counted by
+`/protocol-reads` and the ring answer's `unread`): `dotcell_ring_integrity` is `inconclusive`,
+naming those counts, because the ring passes through cells it does not read and a walk of it
+proves nothing; `dotcell_records_hash_parity` does not sample a name at its last readable state
+(the cell it last read is spent) and says how many it left out, `inconclusive` when none is left
+to sample; `dotcell_id_is_label_hash` and `dotcell_owner_index_consistency` conclude as before (a
+frozen name keeps the id, label and owner the read read, and a freeze moves no count), saying how
+many of the names they checked are at their last readable state.
 
 `identity_collection_holder_consistency` deliberately does **not** cover `.cell`.
 It asserts that an owner holds at least as many live cells as identity items,

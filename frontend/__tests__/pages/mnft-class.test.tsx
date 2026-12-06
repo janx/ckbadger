@@ -17,6 +17,8 @@ const mockCollection = {
   activitiesCount: 50,
   ownedCapacity: '500000000000',
   ownedKnowledge: '300000000000',
+  unreadCount: 0,
+  unread: null,
   composition: {
     tier: 'unknown' as const,
     onchainCount: 0,

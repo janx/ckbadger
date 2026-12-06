@@ -44,6 +44,7 @@ import {
 import type {
   Cell,
   ProtocolReadsResponse,
+  ScriptBinaryOfOtherFamilyApi,
   ScriptFamilyDetail,
   StackedAreaChartResponse,
 } from '@/lib/api';
@@ -92,6 +93,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { factList, Facts, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
+import { ProtocolReadNote } from '@/components/asset/protocol-read-note';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -274,10 +276,34 @@ function referenceFollows(reference: ReferenceRow): string {
   return reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary';
 }
 
-/** A reference's live code cells: the deployments of its current version that are live. */
+/**
+ * A reference's live code cells: the deployments of its current version that are live. A
+ * registered Type ID may run another family's binary (lane X): that binary is not among the
+ * family's versions, and `other` names its family (its code cells are on that family's page).
+ */
 function liveDeployments(family: ScriptFamilyDetail, reference: ReferenceRow) {
   const version = family.versions.find((v) => v.versionHash === reference.currentVersionHash);
-  return { version, live: version?.deployments.filter((d) => d.status === 'live') ?? [] };
+  const other = version
+    ? undefined
+    : family.binariesOfOtherFamilies?.find(
+        (binary) =>
+          binary.versionHash === reference.currentVersionHash &&
+          binary.typeScriptHash === reference.referenceHash
+      );
+  return { version, other, live: version?.deployments.filter((d) => d.status === 'live') ?? [] };
+}
+
+/** "xUDT's binary", the family linked: the current code of a Type ID that is another family's. */
+function OtherFamilyBinary({ other }: { other: ScriptBinaryOfOtherFamilyApi }) {
+  if (!other.familyName) return <>{other.versionHash}</>;
+  return (
+    <>
+      <Link href={`/scripts/${encodeURIComponent(other.familyName)}`} look="inline">
+        {other.familyName}
+      </Link>
+      {"'s binary"}
+    </>
+  );
 }
 
 /** One registered reference in full: the former tier-2 definition list (table-rows L1-5). */
@@ -288,7 +314,7 @@ function ReferenceFacts({
   family: ScriptFamilyDetail;
   reference: ReferenceRow;
 }) {
-  const { version, live } = liveDeployments(family, reference);
+  const { version, other, live } = liveDeployments(family, reference);
   const term = 'text-text-dim';
   const value = 'm-0 min-w-0 [overflow-wrap:anywhere]';
   return (
@@ -341,6 +367,11 @@ function ReferenceFacts({
               </Facts>
             </span>
           ))
+        ) : other ? (
+          <span className="text-text">
+            <OtherFamilyBinary other={other} />
+            {": its code cells are on that family's page"}
+          </span>
         ) : (
           <span className="text-text">
             {reference.currentVersionHash
@@ -415,7 +446,13 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
     family.scriptKind === 'lock' || family.scriptKind === 'type' ? family.scriptKind : undefined;
   // a reference's live code cell, at the form's size (U-09): row in the table, tight in the row
   const depOf = (reference: ReferenceRow, size: ShortSize) => {
-    const { live } = liveDeployments(family, reference);
+    const { live, other } = liveDeployments(family, reference);
+    if (other)
+      return (
+        <span className="text-text">
+          <OtherFamilyBinary other={other} />
+        </span>
+      );
     if (!live.length)
       return (
         <span className="text-text">
@@ -438,15 +475,17 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   const holder = (reference: ReferenceRow) =>
     reference.custody ? scriptClassLabel(reference.custody.class) : 'Evidence unavailable';
   const title = (reference: ReferenceRow) => {
-    const { live } = liveDeployments(family, reference);
+    const { live, other } = liveDeployments(family, reference);
     return [
       `${reference.hashType} · ${referenceFollows(reference)}`,
       `code hash ${reference.referenceHash}`,
       `current code ${reference.currentVersionHash ?? 'retired'}`,
       formatCount(reference.liveCellsCount, 'live cell'),
-      live.length
-        ? `cell dep ${live.map((d) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`).join(', ')}`
-        : 'no live code cell',
+      other
+        ? `current code is ${other.familyName ?? other.versionHash}'s binary`
+        : live.length
+          ? `cell dep ${live.map((d) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`).join(', ')}`
+          : 'no live code cell',
       `held by: ${holder(reference)}`,
     ].join(' · ');
   };
@@ -696,6 +735,10 @@ export function ScriptFamilyPage({
     reference.hashType === 'type' && reference.binary && !reference.binary.registered
       ? [reference.binary.versionHash]
       : []
+  );
+  // what this explorer could not read of the family's cells, when it is an item protocol (lane U)
+  const protocolRead = protocolReads.data?.protocols.find(
+    (protocol) => protocol.familyId === family.familyId
   );
   // its tag widens the Version column only where a row writes it (readability F3-e: a column is
   // budgeted from the widest value it writes)
@@ -1336,6 +1379,13 @@ export function ScriptFamilyPage({
                   {readingUnchecked(family.name, versionName(versionHash, numbers))}
                 </p>
               ))}
+              {/* an item protocol's cells its read refused, beside the sentence above (protocol
+                  drift round, lane U): nothing when there are none */}
+              {protocolRead && protocolRead.unreadableCells.total > 0 && (
+                <div className="mb-[18px]">
+                  <ProtocolReadNote read={protocolRead} />
+                </div>
+              )}
               {protocolReads.error && (
                 <p role="alert" className="text-negative text-small max-w-measure mb-[18px]">
                   Which protocols this explorer reads as items is unavailable:{' '}

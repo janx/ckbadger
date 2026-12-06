@@ -1320,6 +1320,13 @@ interface Cell {
    * not read as an item (an ordinary cell).
    */
   display?: TransactionCellDisplay | null;
+  /**
+   * `/cells/{tx}/{index}` only (always sent there, `null` included; protocol drift round, lane U):
+   * the cell is under an item protocol's type script and the protocol's read refused it, so it is
+   * an ordinary cell (`display` null): under which protocol and why, by code and in words.
+   * `infrastructure`: the protocol's own cell that is never an item (the DAS root AccountCell).
+   */
+  unreadable?: UnreadableCell | null;
   virtualCommonKnowledgeSize?: string;
   udtAmount?: string;
   daoInfo?: CellDaoInfo;
@@ -1474,6 +1481,8 @@ export interface AddressCell {
   createdAtBlock: number;
   class: AddressCellClass;
   display: TransactionCellDisplay | null;
+  /** As the cell detail's (protocol drift round, lane U): the read refused it, under which protocol and why. */
+  unreadable: UnreadableCell | null;
   expiresAt: number | null;
   /** Exact start of uninterrupted identity ownership, null for other classes. */
   heldSinceBlock: number | null;
@@ -2306,7 +2315,7 @@ export type ItemActivity = GlobalActivity & { itemContext: ItemFeedContext };
 export type ItemTransaction = Transaction & { itemContext: ItemFeedContext };
 /** What one transaction did to one collection's items (contracts §5.2 / R2, OB-C13). */
 export interface CollectionFeedContext {
-  action: 'mint' | 'burn' | 'transfer' | 'remake' | 'update' | 'mixed';
+  action: 'mint' | 'burn' | 'transfer' | 'remake' | 'update' | 'unread' | 'mixed';
   minted: number;
   burned: number;
   /** A Spore's or an m-NFT's: a transfer some holder gained (the route's item deltas). */
@@ -2317,10 +2326,15 @@ export interface CollectionFeedContext {
    */
   remadeSameLock: number;
   updated: number;
+  /**
+   * Items the transaction made a cell of that the read refuses: at their last readable state
+   * since (protocol drift round, lane U). Never a burn, never an update.
+   */
+  unread: number;
   /** Only items of this collection. */
   items: {
     id: string;
-    change: 'minted' | 'burned' | 'transferred' | 'remadeSameLock' | 'updated';
+    change: 'minted' | 'burned' | 'transferred' | 'remadeSameLock' | 'updated' | 'unread';
   }[];
 }
 export type CollectionFeedActivity = GlobalActivity & { collectionContext: CollectionFeedContext };
@@ -2890,6 +2904,53 @@ interface DaoQueryParams {
   cursor?: string;
 }
 
+// ── What the read could not read (protocol drift round, lane U; `crates/api/src/utils/unread.rs`) ──
+//
+// A cell under an item protocol's type script that the protocol's one read refused is an ordinary
+// cell (no `display`) that says under which protocol and why. An item whose successor cell the read
+// refused is frozen at its last readable state: its answers carry `unread` (the transaction that
+// did it, by block and position; a detail adds its hash and its outputs the read refused), it is
+// live as last read, and it has no live cell the read reads (its live out point is null).
+
+/** Why the read refused a cell: the stored codes and their words (`reason`, the read's own). */
+export interface UnreadableReason {
+  protocolCode: number;
+  /** The protocol's name: `Spore`, `Cluster`, `m-NFT token`, `.cell name`, `.bit AccountCell`, … */
+  protocol: string;
+  reasonCode: number;
+  /** The number the reason names (a width in bytes, a layout version byte, …), 0 for none. */
+  detail: number;
+  reason: string;
+}
+
+/** A cell detail's `unreadable`. */
+export interface UnreadableCell extends UnreadableReason {
+  /** The protocol's own cell that is never an item (the DAS root AccountCell): not a failed read. */
+  infrastructure: boolean;
+}
+
+/** An out point the read refused, with why. */
+export interface UnreadableOutPoint extends UnreadableReason {
+  txHash: string;
+  outputIndex: number;
+}
+
+/**
+ * A list row's unread mark: the transaction that consumed the item's last readable cell and
+ * created, under its type script, a cell the read refused, by its block and its index in the block.
+ */
+export interface UnreadMarkRow {
+  blockNumber: number;
+  txIndex: number;
+}
+
+/** An item detail's unread mark: the row's, with the transaction's hash and its refused outputs. */
+export interface UnreadMark extends UnreadMarkRow {
+  txHash: string;
+  /** Every output of that transaction the read refused, any protocol's, in output order (≥ 1). */
+  cells: UnreadableOutPoint[];
+}
+
 interface SporeCluster {
   clusterId: string;
   name: string | null;
@@ -2930,6 +2991,13 @@ interface SporeCluster {
     unknownCount: number;
     onchainRatio: string | null;
   };
+  /**
+   * The cluster's own unread mark (its cell is one the read refuses; lane U): a list row's on
+   * `/spore/clusters`, the detail's (with the transaction and its cells) on `/spore/clusters/{id}`.
+   */
+  unread: UnreadMarkRow | UnreadMark | null;
+  /** Its Spores at their last readable state (the aggregate's `unread_count`), in `sporesCount`. */
+  unreadCount: number;
 }
 
 interface SporeNft {
@@ -2965,10 +3033,17 @@ interface SporeNft {
     }>;
     issues: string[];
   } | null;
+  /**
+   * The Spore's unread mark (lane U): a transaction made its cell one the read refuses, and the
+   * row is the last state it read (live as last read; its last read cell is spent).
+   */
+  unread: UnreadMarkRow | null;
 }
 
 /** `/spore/objects/{id}`: a spore plus the exact capacity its cell owns (lists carry neither). */
 interface SporeDetail extends SporeNft {
+  /** The detail form of the mark: the transaction and its outputs the read refused. */
+  unread: UnreadMark | null;
   /** Hash of the spore cell's type script (0x + 64 hex): the key DOB marketplaces use. */
   typeScriptHash: string;
   /** Shannons the spore's cell holds; `"0"` once melted. */
@@ -3059,6 +3134,10 @@ interface ObjectCollection {
   };
   createdAtBlock?: number;
   ownerLockHash?: string;
+  /** Its items at their last readable state (the aggregate's `unread_count`, lane U), in `liveCount`. */
+  unreadCount: number;
+  /** The collection's own unread mark, when it is an item (a cluster, an m-NFT class); else null. */
+  unread: UnreadMark | null;
 }
 
 export interface IdentityCollection {
@@ -3071,6 +3150,8 @@ export interface IdentityCollection {
   activitiesCount: number;
   ownedCapacity: string;
   ownedKnowledge: string;
+  /** Its items at their last readable state (the aggregate's `unread_count`, lane U), in `liveCount`. */
+  unreadCount: number;
 }
 
 interface CollectionItem {
@@ -3110,8 +3191,19 @@ interface CollectionItem {
    * source of an account's registration on its page.
    */
   registeredAt?: number;
+  /** The live cell's out point; null for an item with none the read reads (gone, or `unread`). */
   txHash?: string | null;
   outputIndex?: number | null;
+  /**
+   * The item's unread mark (lane U): a list row's (block, position); an identity's detail gives the
+   * detail form (`CollectionItemDetail`).
+   */
+  unread: UnreadMarkRow | null;
+}
+
+/** An identity item's detail (`/assets/identities/{did,bit-cell}/items/{id}`): the detail mark. */
+export interface CollectionItemDetail extends CollectionItem {
+  unread: UnreadMark | null;
 }
 
 /** Round 3 (contracts R-B · R-10): `GET /blocks/by-day/{date}`, exact on the monotone chain time. */
@@ -3142,7 +3234,7 @@ export interface DotbitBitCellRef {
 }
 
 /** `GET /assets/identities/dotbit/items/{accountId}`: the flat item plus its `.bit Cells` (L3). */
-export interface DotbitItemDetail extends CollectionItem {
+export interface DotbitItemDetail extends CollectionItemDetail {
   /**
    * Every live `.bit Cell` naming this account, by id; `[]` when none; `null` = unknown while
    * the indexer has not derived `bit_cell_by_account` (coordinator ruling: say nothing).
@@ -3255,14 +3347,23 @@ interface DotCellItem {
   childrenHasMore: boolean;
   /** Cursor for the next page of sub-names; null when `children` is the whole list. */
   childrenNextCursor: string | null;
+  /** The live cell's out point; null when the name has none the read reads (gone, or `unread`). */
   liveOutPoint: DotCellOutPoint | null;
+  /**
+   * The name's unread mark (lane U): a transaction made its cell one the read refuses, and every
+   * field above is the last state this explorer read (`liveOutPoint` null). Null otherwise.
+   */
+  unread: UnreadMark | null;
 }
 
 interface DotCellRing {
   namespaceArgs: string;
+  /** The root cell as last read: spent when the root carries `unread`. */
   rootOutPoint: DotCellOutPoint;
   firstId: string;
   liveCount: number;
+  /** The ring root's unread mark (lane U): the fields above are the last state read. */
+  unread: UnreadMark | null;
 }
 
 interface AddressDotCellName {
@@ -3270,6 +3371,13 @@ interface AddressDotCellName {
   label: string;
   name: string;
   expiredAt: number;
+  /**
+   * The name's unread mark in the row form the other lists carry (protocol drift round, lane U):
+   * a transaction made its cell one this explorer could not read, and the row is the last state
+   * it read; `null` for a name it reads (the route answers it from the Rust catch-up of the round,
+   * `lane-u/BRIEF-3.md`, item 8).
+   */
+  unread: UnreadMarkRow | null;
 }
 
 interface CollectionActivity {
@@ -3303,6 +3411,7 @@ interface MnftIssuerSummary {
 }
 
 interface MnftLifecycleEvent {
+  /** `mint`, `live`, `burned`, or `unread` (lane U: the transaction that froze the token). */
   event: string;
   blockNumber: number | null;
   txHash: string | null;
@@ -3325,8 +3434,11 @@ interface MnftItemDetail {
   characteristicHex: string;
   configure: number;
   state: number;
+  /** The live cell's out point; null when the token has none the read reads (gone, or `unread`). */
   txHash: string | null;
   outputIndex: number | null;
+  /** The token's unread mark (lane U): every field is the last state this explorer read. */
+  unread: UnreadMark | null;
   class: MnftClassSummary;
   /**
    * The class's issuer; null when the index holds no m-NFT issuer of its id: the class contract
@@ -3806,6 +3918,39 @@ export interface ProtocolReadsResponse {
 export interface ProtocolRead {
   familyId: string;
   references: ProtocolReadReference[];
+  /** The cells under its type scripts that its read refused (lane U), from the store's markers. */
+  unreadableCells: ProtocolUnreadableCells;
+  /**
+   * Its items at their last readable state (the collection aggregates' `unread_count`, summed);
+   * `null` for a protocol no aggregate counts (Cluster, m-NFT issuer, m-NFT class): say nothing of
+   * its items then, never "0".
+   */
+  unreadItems: number | null;
+}
+
+/** What the store holds of a protocol's cells its read refused (`/protocol-reads`, lane U). */
+export interface ProtocolUnreadableCells {
+  /** Every such cell the chain has created, live or spent. */
+  total: number;
+  /** Those not spent. */
+  live: number;
+  /** The first and the last by position; null when there is none. */
+  first: ProtocolUnreadableCellAt | null;
+  last: ProtocolUnreadableCellAt | null;
+  /** The count by reason (its detail included), by reason code then detail. */
+  byReason: ProtocolUnreadableReasonCount[];
+}
+
+export interface ProtocolUnreadableCellAt extends UnreadableOutPoint {
+  blockNumber: number;
+  txIndex: number;
+}
+
+export interface ProtocolUnreadableReasonCount extends UnreadableReason {
+  total: number;
+  live: number;
+  /** The first of them by position that is not spent; null when every one is spent. */
+  firstLive: ProtocolUnreadableCellAt | null;
 }
 
 /** One registered reference of an item protocol and the binary it runs now. */
@@ -3856,6 +4001,20 @@ interface ScriptFamilyDetailApi {
   references?: ScriptObservedReferenceApi[];
   codeClasses?: ScriptCodeClassTotalApi[];
   history?: ScriptHistoryMarkerApi[];
+  /**
+   * The binaries the family's registered Type IDs deployed that are other families' versions
+   * (protocol drift round, lane X): `versions` lists the family's own binaries only.
+   */
+  binariesOfOtherFamilies?: ScriptBinaryOfOtherFamilyApi[];
+}
+
+/** A binary a family's registered Type ID deployed that is another family's version (lane X). */
+export interface ScriptBinaryOfOtherFamilyApi {
+  versionHash: string;
+  familyId: string | null;
+  familyName: string | null;
+  typeScriptHash: string;
+  blockNumber: number;
 }
 
 interface ScriptQueryParams {
@@ -5961,7 +6120,7 @@ export const api = {
     );
   },
 
-  getDidCkbItemDetail: (nftId: string): Promise<CollectionItem> => {
+  getDidCkbItemDetail: (nftId: string): Promise<CollectionItemDetail> => {
     return fetchApi(`/assets/identities/did/items/${encodeURIComponent(nftId)}`);
   },
 
@@ -5979,7 +6138,7 @@ export const api = {
     );
   },
 
-  getBitCellItemDetail: (nftId: string): Promise<CollectionItem> => {
+  getBitCellItemDetail: (nftId: string): Promise<CollectionItemDetail> => {
     return fetchApi(`/assets/identities/bit-cell/items/${encodeURIComponent(nftId)}`);
   },
 

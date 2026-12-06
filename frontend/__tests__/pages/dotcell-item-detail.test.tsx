@@ -18,6 +18,10 @@ import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { itemActivityFeedProducer } from '@/__tests__/msw/fixtures/item-producer';
 import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
+import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
+import { fontPx, textPx } from '@/lib/type-metrics';
+import { shortChars } from '@/lib/list-bounds';
+import { SHORT_FORMS } from '@/lib/shorten';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -217,6 +221,7 @@ it('shows exact sale price, named seller, and the current sale offer only when l
 // named_by_its_code` (crates/api/tests/api_assets.rs, `CKBADGER_D4_PRODUCER_DIR`). The name's
 // protocol states what that answer states of the name (its id, label, expiry and two parties, which
 // `/protocol` resolves through the same resolver); its cell is the producer's.
+// Its `unread: null` was added by hand (lane U): the API answers the field since store layout 15.
 it('shows an owner under the Sale Lock’s code whose args are no sale as that lock, and no listing (J4)', async () => {
   const item = ownerUnderSaleLockCodeNoSale as DotCellItem;
   expect(item.sale).toBeNull();
@@ -587,4 +592,148 @@ it('refuses by name a party an API older than this page sends', async () => {
   expect(screen.getAllByRole('heading', { name: /alice/ }).length).toBeGreaterThan(0);
   expect(document.body).not.toHaveTextContent('undefined');
   log.mockRestore();
+});
+
+// Protocol drift round, lane U (BRIEF-2 step 3; the owner's rulings in lane U's first brief): a
+// name whose cell a transaction made one this explorer could not read is frozen at its last
+// readable state. Its page shows that state AND says so over its facts: since which block, the
+// transaction, the cell (its out point's text links to its cell page) and why. The mark is the
+// detail form the API answers (`utils::unread::mark_response`), its values the testnet case: the
+// first `.cell` name cell in data layout 4 (block 23,206,788, transaction index 1, output 0,
+// evidence/testnet-tx-13a8b53a-first-v4-output.json; the reason the API's words for it, lane U's
+// first hand-back).
+const FREEZE_TX = '0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671';
+const LAYOUT_4_MARK = {
+  blockNumber: 23206788,
+  txIndex: 1,
+  txHash: FREEZE_TX,
+  cells: [
+    {
+      txHash: FREEZE_TX,
+      outputIndex: 0,
+      protocolCode: 9,
+      protocol: '.cell name',
+      reasonCode: 22,
+      detail: 4,
+      reason: 'dotcell layout version 4 unsupported (expected 3)',
+    },
+  ],
+};
+describe('a .cell name this explorer has not read since a block (lane U)', () => {
+  it('says over its facts that they are the last state this explorer read, since when, the transaction, the cell and why', async () => {
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
+      ...dotcellItem(),
+      liveOutPoint: null,
+      unread: LAYOUT_4_MARK,
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('unread-note');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(
+      'Not read since block #23,206,788: what this page shows is the last state this explorer read. Transaction 0x13a8b53a…88e671 consumed its cell and created a cell this explorer could not read: 0x13a8b53a…88e671:0 (.cell name): dotcell layout version 4 unsupported (expected 3).'
+    );
+    expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/23206788'
+    );
+    const links = within(note).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/mainnet/blocks/23206788',
+      `/mainnet/tx/${FREEZE_TX}`,
+      `/mainnet/cell/${FREEZE_TX}-0`,
+    ]);
+    // at the top of the facts: the note stands right before the metrics row
+    const facts = screen.getByRole('region', { name: 'Metrics' });
+    expect(note.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // BRIEF-5 item 2: its lede is no live name's (it said "A live .cell name: it lives in a CKB
+    // cell, its records in the witness beside it.")
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(
+      'A .cell name, live when this explorer last read it; then a transaction made its cell one this explorer could not read.'
+    );
+  });
+
+  it('says nothing of the kind for a name it reads', async () => {
+    render(<Page identityId={evidence.itemId} />);
+    await screen.findByRole('region', { name: 'Metrics' });
+    expect(screen.queryByTestId('unread-note')).toBeNull();
+    expect(screen.queryByTestId('protocol-read-note')).toBeNull();
+  });
+
+  it('says a ring root not read since a block where the page shows the ring', async () => {
+    vi.mocked(api.getDotCellRing).mockResolvedValue({
+      namespaceArgs: '0x' + '34'.repeat(20),
+      rootOutPoint: { txHash: '0x' + '99'.repeat(32), index: 0 },
+      firstId: evidence.itemId,
+      liveCount: 1,
+      unread: LAYOUT_4_MARK,
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('ring-unread-note');
+    expect(note).toHaveTextContent(/^Not read since block #23,206,788: /);
+    expect(within(note).getByRole('link', { name: '0x13a8b53a…88e671:0' })).toHaveAttribute(
+      'href',
+      `/mainnet/cell/${FREEZE_TX}-0`
+    );
+  });
+
+  // BRIEF-2 step 6: the protocol's pages say when cells of it are unreadable, from
+  // `/protocol-reads`; the answer's shape is lane U's (crates/api/src/routes/protocol_reads.rs), its
+  // figures the first testnet bed's (176 `.cell` name cells, the first at block 23,206,788).
+  it('says on a name page how many .cell cells this explorer could not read, since when and why', async () => {
+    vi.mocked(api.getProtocolReads).mockResolvedValue({
+      network: 'testnet',
+      protocols: [DOTCELL_READ_WITH_UNREADABLE_CELLS],
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      'This explorer could not read 176 cells under the .cell name type script (176 live now), the first at block #23,206,788. Why: dotcell layout version 4 unsupported (expected 3). 12 of its items are at the last state this explorer read.'
+    );
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-5 item 4; there before this round): at 375 px the records
+// rows ran the page sideways: the grid's key (to 160 px) and ttl (70 px) columns and their two
+// 12 px gaps left the value 89 px of a 343 px row, and its short id (one unbreakable token, 17
+// characters at the small step) ran from 270 to 403 px. Below sm the value now takes its own line
+// across the row; from sm the three columns stand as before. jsdom lays nothing out: the budgets
+// are held here by the type metrics (lib/type-metrics.ts), and the row's form by its classes.
+describe('the records as stored, at a phone’s width (lane U)', () => {
+  const ID_PX = textPx(shortChars(SHORT_FORMS.row.hash), fontPx('small'));
+  const OLD_VALUE_AT = (row: number) => row - 160 - 70 - 2 * 12;
+  it('budgets: the old third column could not hold the id at a phone’s width, the new line can', () => {
+    expect(ID_PX).toBeCloseTo(132.6, 1);
+    // the content widths of docs/RESPONSIVE_LAYOUT.md: 375 → 343, 360 → 328 (the minimum)
+    expect(OLD_VALUE_AT(343)).toBeLessThan(ID_PX);
+    expect(ID_PX).toBeLessThanOrEqual(328);
+    // from sm (a 608 px column, or a 468 px tier-2 half at 1024) the third column holds it
+    expect(OLD_VALUE_AT(468)).toBeGreaterThanOrEqual(ID_PX);
+  });
+  it('lays a record’s value on its own line below sm and in the third column from sm', async () => {
+    const protocol: ItemProtocol = structuredClone(evidence);
+    protocol.versions[0].decoded.records = [
+      {
+        key: 'address.ckb',
+        label: 'CKB address',
+        valueHex: '0x' + 'ab'.repeat(40),
+        valueUtf8: null,
+        ttl: 300,
+        decodedAddress: null,
+      },
+    ];
+    vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+    render(<Page identityId="alice" />);
+    const stored = await screen.findByRole('region', { name: 'Records as stored · witness' });
+    const row = stored.querySelector('[data-record-row]') as HTMLElement;
+    const classes = row.className.split(/\s+/);
+    // no 160 px key column below sm: the key and its ttl, then the value across the row
+    expect(classes).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(classes).not.toContain('grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    expect(classes).toContain('sm:grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    const value = row.children[2] as HTMLElement;
+    expect(value).toHaveTextContent('0xabababab…ababab');
+    expect(value.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['col-span-2', 'sm:col-span-1'])
+    );
+  });
 });

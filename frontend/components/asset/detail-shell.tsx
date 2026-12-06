@@ -64,6 +64,12 @@ interface AssetDetailShellBaseProps {
    * the row is as before.
    */
   actions?: ReactNode;
+  /**
+   * Protocol drift round, lane U: an item this explorer has not read since a block says so at the
+   * top of its facts (`UnreadNote`): the note stands right before the metrics row, beside a
+   * picture as under the hero, so what follows it reads as the last state the explorer read.
+   */
+  unread?: ReactNode;
 }
 /**
  * `title` is the h1; `documentTitle` (C1) names the browser tab — asset pages give
@@ -89,6 +95,7 @@ export function AssetDetailShell({
   hero,
   metrics,
   actions,
+  unread,
 }: AssetDetailShellProps) {
   if (hero && !lede) throw new Error('AssetDetailShell: a hero figure needs the lede it follows');
   useDocumentTitle(documentTitleParts(title, documentTitle));
@@ -133,6 +140,16 @@ export function AssetDetailShell({
   // before the intro (lane M, sixth round, closing review C1: under the head's two columns it began
   // below the first screen at 1440, beside a field of nothing, and below the picture on a phone).
   const headMetrics = media ? metrics : undefined;
+  // the unread note heads the facts it qualifies, 12 px over them: in the head beside a picture,
+  // at the top of tier 1's body otherwise
+  const bodyFacts = media ? undefined : unread ? (
+    <div className="min-w-0 space-y-3">
+      {unread}
+      {metrics}
+    </div>
+  ) : (
+    metrics
+  );
   const titleBlock = lede ? (
     <>
       <section aria-labelledby={titleId} className="min-w-0 space-y-3">
@@ -147,12 +164,14 @@ export function AssetDetailShell({
           </div>
         )}
       </section>
+      {media && unread && <div className="pt-3">{unread}</div>}
       {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
   ) : (
     <>
       {named}
+      {media && unread && <div className="pt-3">{unread}</div>}
       {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
@@ -217,7 +236,7 @@ export function AssetDetailShell({
               {headerEl}
               {asideEl}
               <div data-tier1-body className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-2">
-                {!headMetrics && metrics}
+                {bodyFacts}
                 {children}
               </div>
             </>
@@ -225,7 +244,7 @@ export function AssetDetailShell({
             <>
               <div className="min-w-0 space-y-10">
                 {headerEl}
-                {!headMetrics && metrics}
+                {bodyFacts}
                 {children}
               </div>
               {asideEl}

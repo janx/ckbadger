@@ -10,6 +10,7 @@ import {
   type ChartResponse,
   type DaoDeposit,
   type DotCellOutPoint,
+  type UnreadMark,
   type GlobalActivity,
   type GlobalActivityFilter,
   type RowItem,
@@ -151,6 +152,15 @@ function hashShort(value: string, start: number = 10, end: number = 8): string {
 }
 
 /** `txHash-index`, or `-` when the name has no such cell. */
+/**
+ * An item's unread mark (protocol drift round, lane U): the item is at the last state this explorer
+ * read, since the block and transaction that made its cell one the read refused; its live out point
+ * is then `-` (it has none the read reads).
+ */
+function formatUnread(mark: UnreadMark | null): string {
+  return mark ? `not read since block ${mark.blockNumber}, transaction ${mark.txHash}` : '-';
+}
+
 function formatDotCellOutPoint(outPoint: DotCellOutPoint | null): string {
   if (!outPoint) return '-';
   return `${outPoint.txHash}-${outPoint.index}`;
@@ -1430,6 +1440,7 @@ export async function renderMarkdownPage(
             ['state', item.state],
             ['txHash', item.txHash ?? '-'],
             ['outputIndex', item.outputIndex ?? '-'],
+            ['unread', formatUnread(item.unread)],
           ]
         ),
         '',
@@ -1517,6 +1528,7 @@ export async function renderMarkdownPage(
             ['expiredAt', item.expiredAt ?? '-'],
             ['txHash', item.txHash ?? '-'],
             ['outputIndex', item.outputIndex ?? '-'],
+            ['unread', formatUnread(item.unread)],
           ]
         ),
         '',
@@ -1559,6 +1571,7 @@ export async function renderMarkdownPage(
             ['createdAtBlock', item.createdAtBlock],
             ['txHash', item.txHash ?? '-'],
             ['outputIndex', item.outputIndex ?? '-'],
+            ['unread', formatUnread(item.unread)],
           ]
         ),
         '',
@@ -1602,6 +1615,7 @@ export async function renderMarkdownPage(
             ['expiredAt', item.expiredAt ?? '-'],
             ['txHash', item.txHash ?? '-'],
             ['outputIndex', item.outputIndex ?? '-'],
+            ['unread', formatUnread(item.unread)],
           ]
         ),
         '',
@@ -1648,6 +1662,7 @@ export async function renderMarkdownPage(
             ['createdAtBlock', item.createdAtBlock],
             ['createdAtTx', item.createdAtTx],
             ['liveOutPoint', formatDotCellOutPoint(item.liveOutPoint)],
+            ['unread', formatUnread(item.unread)],
             ['recordsHash', item.recordsHash],
             ['nextId', item.nextId],
           ]

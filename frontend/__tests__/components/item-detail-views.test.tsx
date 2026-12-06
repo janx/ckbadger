@@ -166,6 +166,7 @@ it('separates physical cell ownership from protocol-named .cell parties', async 
   render(
     <CanonicalIdentityDetail
       kind="dotcell"
+      unread={null}
       id={p.itemId}
       title="alice.cell"
       isLive

@@ -16,6 +16,12 @@ import root from '@/__tests__/fixtures/cell-inventory/dotbit-das-root.json';
  * (`CKBADGER_D4_PRODUCER_DIR`), whose cell is the node's (out point, lock, type script, data,
  * capacity, block and time); its epoch (1 · 0/1800), its live age and its spend requirements'
  * resolution (`not_found`: no code cell) are the test store's.
+ *
+ * Its `unreadable` (protocol drift round, lane U: the cell detail says under which protocol a cell
+ * the read did not read as an item is, and why; for this cell, that it is the protocol's own cell)
+ * was added by hand after the export, copied from the API's answer for a DAS root AccountCell in
+ * `fixtures/item-display/item-display-cell-das-root-accountcell.json` (written by
+ * `crates/api/tests/api_unreadable_protocol_cells.rs`): the same reason code 16, no detail.
  */
 export function dasRootAccountCell(): Cell {
   return structuredClone(root) as unknown as Cell;

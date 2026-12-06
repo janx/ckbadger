@@ -2,6 +2,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { api, type Cell } from '@/lib/api';
+import { unreadableSentence } from '@/lib/unread-words';
 import { cellInventoryItem, type CellInventoryItem } from '@/lib/cell-inventory';
 import { identityTitleParts } from '@/lib/identity-title';
 import { readErrorText } from '@/lib/read-error';
@@ -384,13 +385,23 @@ function KindSentence({ mark, children }: { mark: AssetClass; children: ReactNod
   );
 }
 
+/** The sentence of a cell's type script, by the registry's name (undefined while it is read). */
+function typeSentence(typeName: string | null | undefined): string {
+  return typeName === undefined
+    ? 'This cell carries a type script'
+    : typeName === null
+      ? 'This cell carries a type script the registry does not name'
+      : `This cell carries the type script ${typeName}`;
+}
+
 /**
  * What a cell that is no inventory item is (lane P1, the plan: "one sentence of what the cell is
  * for every kind"; review chain-b cell-plain): by its scripts and its data, from what the page has
  * read — the code it holds for the scripts the API names (`codeCellOf`, its Type ID version), a
  * dep group's members (the API's list), the registry's name for its type (`typeName`: undefined
  * while the registry is read, null when it names none), or no type at all. Its capacity, its state
- * and the block that made it are the status strip's; its lock the facts'.
+ * and the block that made it are the status strip's; its lock the facts'. A cell the read of an
+ * item protocol refused says so after its type script, before anything else it is (lane U).
  */
 function CellKindLine({ cell, typeName }: { cell: Cell; typeName: string | null | undefined }) {
   // A Nervos DAO-typed cell outside the DAO lifecycle (lane X7): the owner's words, the parts of the
@@ -413,6 +424,17 @@ function CellKindLine({ cell, typeName }: { cell: Cell; typeName: string | null 
           ]}
         />
       </p>
+    );
+  }
+  if (cell.unreadable) {
+    if (!cell.type)
+      throw new Error(
+        `Cell ${cell.txHash}:${cell.outputIndex}: the read of ${cell.unreadable.protocol} refused a cell with no type script`
+      );
+    return (
+      <KindSentence mark={kindOf(cell)}>
+        {typeSentence(typeName)}. {unreadableSentence(cell.unreadable)}
+      </KindSentence>
     );
   }
   if (cell.codeCellOf?.length) {
@@ -443,16 +465,7 @@ function CellKindLine({ cell, typeName }: { cell: Cell; typeName: string | null 
       </KindSentence>
     );
   }
-  if (cell.type)
-    return (
-      <KindSentence mark={kindOf(cell)}>
-        {typeName === undefined
-          ? 'This cell carries a type script'
-          : typeName === null
-            ? 'This cell carries a type script the registry does not name'
-            : `This cell carries the type script ${typeName}`}
-      </KindSentence>
-    );
+  if (cell.type) return <KindSentence mark={kindOf(cell)}>{typeSentence(typeName)}</KindSentence>;
   // a cell with no type script that holds data says so (lane P1, third round; review p-logic-chain
   // NOTE 3: a contract binary no registered script references read "holds plain CKB")
   return (

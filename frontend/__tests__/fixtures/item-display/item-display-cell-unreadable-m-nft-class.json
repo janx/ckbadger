@@ -219,5 +219,13 @@
     "hashType": "type"
   },
   "typeCellType": "m-nft-class",
-  "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3"
+  "typeScriptHash": "0x07819427308ef009df9ba98393656bddf38c50c0ec542141db49c4101d2793f3",
+  "unreadable": {
+    "detail": 1,
+    "infrastructure": false,
+    "protocol": "m-NFT class",
+    "protocolCode": 4,
+    "reason": "data (1 bytes) is not m-NFT class data",
+    "reasonCode": 9
+  }
 }

@@ -1,6 +1,6 @@
 //! API-based checks — validates data via the ckbadger REST API.
 //!
-//! Fast tier (F1-F11): few API calls, seconds.
+//! Fast tier (F1-F12): few API calls, seconds.
 //! Sampling tier (S1-S23): N API calls or chart validation, minutes.
 
 use super::checks::*;
@@ -2091,9 +2091,11 @@ impl Check for StoreLayoutMatchesBuild {
 /// Type ID lineage) and goes on reading the protocol's cells by the layout and
 /// the rules its reading was written for. `GET /protocol-reads` states, for
 /// each protocol the indexer reads as items, the binary each registered
-/// reference runs and whether the registry lists it. A Type ID reference
-/// running a binary the registry does not list leaves the check
-/// `inconclusive`, naming each (protocol, reference, binary, block): the
+/// reference runs and whether the registry lists it for the protocol's
+/// family (lane X). A Type ID reference running a binary the registry does
+/// not list, or another family's binary (the binary's own family is not the
+/// protocol's), leaves the check `inconclusive`, naming each (protocol,
+/// reference, binary, block) and, for the second, the binary's family: the
 /// reading was not checked against that binary, which proves no row wrong.
 /// Not `fail`: on testnet it is the standing state (the registry lists one
 /// `.cell` binary there), and a check that is always red is not read. With no
@@ -2114,6 +2116,35 @@ struct ProtocolReadsAnswer {
 struct ProtocolReadAnswer {
     family_id: String,
     references: Vec<ProtocolReferenceAnswer>,
+    unreadable_cells: UnreadableCellsAnswer,
+    unread_items: Option<i64>,
+}
+
+/// `/protocol-reads`' cells a protocol's read refused, as F12 reads them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnreadableCellsAnswer {
+    total: u64,
+    live: u64,
+    by_reason: Vec<UnreadableReasonAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnreadableReasonAnswer {
+    protocol: String,
+    reason: String,
+    total: u64,
+    live: u64,
+    first_live: Option<UnreadableCellAtAnswer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnreadableCellAtAnswer {
+    block_number: i64,
+    tx_hash: String,
+    output_index: i64,
 }
 
 #[derive(serde::Deserialize)]
@@ -2128,7 +2159,11 @@ struct ProtocolReferenceAnswer {
 #[serde(rename_all = "camelCase")]
 struct ProtocolBinaryAnswer {
     version_hash: String,
+    /// Registered for the protocol's family (lane X).
     registered: bool,
+    /// The binary's own family: the protocol's (or none) for a binary the
+    /// registry lists nowhere, another family's for that family's binary.
+    family_id: Option<String>,
     code_cell: Option<ProtocolCodeCellAnswer>,
 }
 
@@ -2144,6 +2179,11 @@ struct ProtocolCodeCellAnswer {
 fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<CheckResult> {
     let mut running = 0u64;
     let mut findings = Vec::new();
+    // Not registered for the protocol's family is one of two things, told
+    // apart by the binary's own family (lane X): a binary the registry lists
+    // nowhere, or another family's binary. Either way the reading was not
+    // checked against it.
+    let (mut unlisted, mut other_family) = (0usize, 0usize);
     for protocol in &answer.protocols {
         for reference in &protocol.references {
             if reference.hash_type != "type" {
@@ -2161,10 +2201,17 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
                 )
             })?;
             running += 1;
-            if !binary.registered {
-                findings.push(Finding {
-                    entity: format!("{} · Type ID {}", protocol.family_id, reference.code_hash),
-                    details: vec![format!(
+            if binary.registered {
+                continue;
+            }
+            let detail = match binary
+                .family_id
+                .as_deref()
+                .filter(|family| *family != protocol.family_id)
+            {
+                None => {
+                    unlisted += 1;
+                    format!(
                         "runs the binary {} (code cell {}:{}, created at block {}), which the \
                          registry does not list: this explorer's reading of {} cells was not \
                          checked against it",
@@ -2173,9 +2220,25 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
                         cell.output_index,
                         cell.block_number,
                         protocol.family_id
-                    )],
-                });
-            }
+                    )
+                }
+                Some(family) => {
+                    other_family += 1;
+                    format!(
+                        "runs {family}'s binary {} (code cell {}:{}, created at block {}): this \
+                         explorer's reading of {} cells was not checked against it",
+                        binary.version_hash,
+                        cell.tx_hash,
+                        cell.output_index,
+                        cell.block_number,
+                        protocol.family_id
+                    )
+                }
+            };
+            findings.push(Finding {
+                entity: format!("{} · Type ID {}", protocol.family_id, reference.code_hash),
+                details: vec![detail],
+            });
         }
     }
     if running == 0 {
@@ -2197,11 +2260,22 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
         items_checked: running,
         // a binary the registry does not list proves no row wrong: no item failed
         items_failed: 0,
-        detail: Some(format!(
-            "{} of {running} item-protocol Type ID references run a binary the registry does not \
-             list; this explorer's reading of their cells was not checked against it",
-            findings.len()
-        )),
+        detail: Some(match (unlisted, other_family) {
+            (unlisted, 0) => format!(
+                "{unlisted} of {running} item-protocol Type ID references run a binary the \
+                 registry does not list; this explorer's reading of their cells was not checked \
+                 against it"
+            ),
+            (0, other) => format!(
+                "{other} of {running} item-protocol Type ID references run another family's \
+                 binary; this explorer's reading of their cells was not checked against it"
+            ),
+            (unlisted, other) => format!(
+                "{unlisted} of {running} item-protocol Type ID references run a binary the \
+                 registry does not list and {other} another family's binary; this explorer's \
+                 reading of their cells was not checked against it"
+            ),
+        }),
         findings,
     })
 }
@@ -2220,6 +2294,106 @@ impl Check for ProtocolBinariesRegistered {
     fn run(&self, ctx: &CheckContext, _progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
         let answer: ProtocolReadsAnswer = api_get(ctx, "protocol-reads")?;
         protocol_binaries_verdict(&answer)
+    }
+}
+
+/// F12 (protocol drift round, lane U): no live cell under an item protocol's
+/// type script is one the protocol's read refused. The indexer reads such a
+/// cell as an ordinary cell (ruling A) and records its out point with the
+/// unreadable-protocol marker, protocol and reason; an item whose successor
+/// it is stays at its last readable state with an unread mark. Neither is an
+/// indexing error, but each is a part of the chain this explorer does not
+/// read: a live one `fail`s, one finding per (protocol, reason) with how many
+/// are live and the first live one by position (block, out point). Spent
+/// ones are history and pass. On mainnet the whole-chain bulk log of
+/// 2026-12-02 named none, so a `fail` there is news.
+pub struct ProtocolCellsReadable;
+
+/// F12's verdict on `/protocol-reads`.
+fn protocol_cells_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<CheckResult> {
+    let mut findings = Vec::new();
+    let mut spent = 0u64;
+    for protocol in &answer.protocols {
+        let cells = &protocol.unreadable_cells;
+        anyhow::ensure!(
+            cells.live <= cells.total
+                && cells
+                    .by_reason
+                    .iter()
+                    .map(|reason| reason.total)
+                    .sum::<u64>()
+                    == cells.total
+                && cells
+                    .by_reason
+                    .iter()
+                    .map(|reason| reason.live)
+                    .sum::<u64>()
+                    == cells.live,
+            "GET /protocol-reads: {}'s unreadable cells do not add up: {} total, {} live, by \
+             reason {:?}",
+            protocol.family_id,
+            cells.total,
+            cells.live,
+            cells
+                .by_reason
+                .iter()
+                .map(|reason| (reason.total, reason.live))
+                .collect::<Vec<_>>()
+        );
+        spent += cells.total - cells.live;
+        for reason in cells.by_reason.iter().filter(|reason| reason.live > 0) {
+            let first = reason.first_live.as_ref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "GET /protocol-reads: {} has {} live cells its read refused ({}) and names \
+                     no first one",
+                    protocol.family_id,
+                    reason.live,
+                    reason.reason
+                )
+            })?;
+            findings.push(Finding {
+                entity: format!("{} · {}", protocol.family_id, reason.reason),
+                details: vec![format!(
+                    "{} live cells under the {} type script are ones this explorer's read of \
+                     {} refuses ({} ever); the first live one: {}:{} at block {}",
+                    reason.live,
+                    protocol.family_id,
+                    reason.protocol,
+                    reason.total,
+                    first.tx_hash,
+                    first.output_index,
+                    first.block_number
+                )],
+            });
+        }
+    }
+    let checked = answer.protocols.len() as u64;
+    if findings.is_empty() {
+        return Ok(CheckResult::pass_with_detail(
+            checked,
+            format!(
+                "no live cell under the {checked} item protocols' type scripts is one their read \
+                 refuses ({spent} such cells, all spent)"
+            ),
+        ));
+    }
+    Ok(CheckResult::fail(checked, findings))
+}
+
+impl Check for ProtocolCellsReadable {
+    fn name(&self) -> &'static str {
+        "protocol_cells_readable"
+    }
+    fn description(&self) -> &'static str {
+        "No live cell under an item protocol's type script is one the protocol's read refuses \
+         (fail: one finding per protocol and reason, with the count and the first live cell)"
+    }
+    fn tier(&self) -> CheckTier {
+        CheckTier::Fast
+    }
+    fn run(&self, ctx: &CheckContext, _progress: &ProgressReporter) -> anyhow::Result<CheckResult> {
+        let answer: ProtocolReadsAnswer = api_get(ctx, "protocol-reads")?;
+        protocol_cells_verdict(&answer)
     }
 }
 
@@ -8439,6 +8613,8 @@ struct DotCellItemListRecord {
     nft_id: String,
     name: Option<String>,
     is_live: bool,
+    /// Set on a name at its last readable state (lane "protocol drift", U).
+    unread: Option<serde_json::Value>,
 }
 
 /// The address name list has its own wire contract, distinct from collection
@@ -8455,6 +8631,9 @@ struct DotCellOwnerNameApiRecord {
 struct DotCellRingApiRecord {
     first_id: String,
     live_count: i64,
+    /// The ring root's unread mark: its cell was rewritten into one the read
+    /// refuses (lane "protocol drift", U).
+    unread: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -8466,6 +8645,9 @@ struct DotCellItemDetailApiRecord {
     next_id: String,
     records_hash: String,
     live_out_point: Option<DotCellOutPointApiRecord>,
+    /// The name's unread mark: the name is at its last readable state
+    /// (lane "protocol drift", U).
+    unread: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -8528,6 +8710,66 @@ fn dotcell_live_items(ctx: &CheckContext) -> anyhow::Result<Option<Vec<DotCellIt
     all_cursor_pages(ctx, "assets/identities/dotcell/items?limit=100&status=live").map(Some)
 }
 
+/// What of `.cell` this explorer has not read on the network (lane
+/// "protocol drift", U): the names at their last readable state (a
+/// transaction made their cell one the read refuses: `/protocol-reads`'
+/// `unreadItems` of `dotcell-account`), the live cells under the `.cell` type
+/// script the read refuses (names it never read, or the successors of the
+/// unread ones) and whether the ring root is at its last readable state. The
+/// ring passes through all of them.
+struct DotCellUnread {
+    names: i64,
+    live_cells: u64,
+    root: bool,
+}
+
+impl DotCellUnread {
+    /// `ring`: the ring answer, where the check reads the ring (`None`: the
+    /// root is not asked about).
+    fn read(ctx: &CheckContext, ring: Option<&DotCellRingApiRecord>) -> anyhow::Result<Self> {
+        let answer: ProtocolReadsAnswer = api_get(ctx, "protocol-reads")?;
+        let dotcell = answer
+            .protocols
+            .iter()
+            .find(|protocol| protocol.family_id == "dotcell-account")
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "GET /protocol-reads names no dotcell-account protocol on {}, whose .cell \
+                     collection is indexed",
+                    answer.network
+                )
+            })?;
+        let names = dotcell.unread_items.ok_or_else(|| {
+            anyhow::anyhow!("GET /protocol-reads counts no unread items of dotcell-account")
+        })?;
+        Ok(Self {
+            names,
+            live_cells: dotcell.unreadable_cells.live,
+            root: ring.is_some_and(|ring| ring.unread.is_some()),
+        })
+    }
+
+    fn any(&self) -> bool {
+        self.names > 0 || self.live_cells > 0 || self.root
+    }
+
+    /// The words of the state, for a result's detail.
+    fn words(&self) -> String {
+        format!(
+            "{} .cell names are at the last state this explorer read (a transaction made their \
+             cell one its read refuses), {} live cells under the .cell type script are ones its \
+             read refuses{}",
+            self.names,
+            self.live_cells,
+            if self.root {
+                ", and the ring root is at the last state it read"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
 fn parse_hex20(label: &str, value: &str) -> anyhow::Result<[u8; 20]> {
     let bytes = hex::decode(value.trim_start_matches("0x"))
         .map_err(|e| anyhow::anyhow!("{label} is not hex: {value}: {e}"))?;
@@ -8553,6 +8795,17 @@ impl Check for DotCellRingIntegrity {
             return Ok(CheckResult::not_applicable(DOTCELL_NOT_DEPLOYED));
         };
         let ring: DotCellRingApiRecord = api_get(ctx, "assets/identities/dotcell/ring")?;
+        // The ring passes through every cell under the `.cell` type script:
+        // where the read has not read some of them, the walk meets names it
+        // does not know and can prove nothing (lane "protocol drift", U).
+        let unread = DotCellUnread::read(ctx, Some(&ring))?;
+        if unread.any() {
+            return Ok(CheckResult::inconclusive(format!(
+                "{}: the ring passes through cells this explorer does not read, so a walk of it \
+                 cannot conclude",
+                unread.words()
+            )));
+        }
 
         // The listing gives only ids; `next` comes from each item's detail.
         let mut next_by_id: std::collections::HashMap<[u8; 20], [u8; 20]> =
@@ -8677,12 +8930,29 @@ impl Check for DotCellIdIsLabelHash {
             progress.inc(1);
         }
         let checked = items.len() as u64;
+        // A name at its last readable state keeps the id and label the read
+        // read: the id is still that label's hash, so the check concludes
+        // over it, and says how many such names it checked.
+        let unread = items.iter().filter(|item| item.unread.is_some()).count();
         if findings.is_empty() {
-            Ok(CheckResult::pass(checked))
+            Ok(if unread == 0 {
+                CheckResult::pass(checked)
+            } else {
+                CheckResult::pass_with_detail(checked, unread_names_checked(unread))
+            })
         } else {
             Ok(CheckResult::fail(checked, findings))
         }
     }
+}
+
+/// A `.cell` check's detail when some names it checked are at their last
+/// readable state (lane "protocol drift", U).
+fn unread_names_checked(unread: usize) -> String {
+    format!(
+        "{unread} of the names checked are at the last state this explorer read (a transaction \
+         made their cell one its read refuses): checked as that state"
+    )
 }
 
 pub struct DotCellOwnerIndexConsistency;
@@ -8758,13 +9028,25 @@ impl Check for DotCellOwnerIndexConsistency {
             }
         }
 
+        // Names at their last readable state keep their owner and are
+        // counted as the read left them (a freeze moves no count): the
+        // counters still answer each other, so the check concludes, and says
+        // how many such names its counts hold.
+        let unread = DotCellUnread::read(ctx, None)?;
+        let checked = checked.max(holders.len() as u64);
         if findings.is_empty() {
-            Ok(CheckResult::pass(checked.max(holders.len() as u64)))
+            Ok(if unread.names == 0 {
+                CheckResult::pass(checked)
+            } else {
+                CheckResult::pass_with_detail(
+                    checked,
+                    unread_names_checked(usize::try_from(unread.names).map_err(|_| {
+                        anyhow::anyhow!("negative .cell unread name count {}", unread.names)
+                    })?),
+                )
+            })
         } else {
-            Ok(CheckResult::fail(
-                checked.max(holders.len() as u64),
-                findings,
-            ))
+            Ok(CheckResult::fail(checked, findings))
         }
     }
 }
@@ -8799,12 +9081,28 @@ impl Check for DotCellRecordsHashParity {
         let sample = ctx.sample_count.min(DOTCELL_RECORDS_SAMPLE_CAP);
         let mut findings = vec![];
         let mut checked = 0u64;
-        for item in items.iter().filter(|item| item.is_live).take(sample) {
+        // A name at its last readable state has no live cell the read reads:
+        // the cell it last read is spent, and the chain's cell is one its
+        // read refuses. It is not sampled (lane "protocol drift", U).
+        let unread = items
+            .iter()
+            .filter(|item| item.is_live && item.unread.is_some())
+            .count();
+        for item in items
+            .iter()
+            .filter(|item| item.is_live && item.unread.is_none())
+            .take(sample)
+        {
             progress.inc(1);
             let detail: DotCellItemDetailApiRecord = api_get(
                 ctx,
                 &format!("assets/identities/dotcell/items/{}", item.nft_id),
             )?;
+            anyhow::ensure!(
+                detail.unread.is_none(),
+                "the .cell listing calls {} read and its detail carries an unread mark",
+                item.nft_id
+            );
             checked += 1;
             if !detail.is_live {
                 findings.push(Finding {
@@ -8911,11 +9209,22 @@ impl Check for DotCellRecordsHashParity {
             }
         }
 
-        if findings.is_empty() {
-            Ok(CheckResult::pass(checked))
-        } else {
-            Ok(CheckResult::fail(checked, findings))
+        let left_out = (unread > 0).then(|| {
+            format!(
+                "{unread} live names at the last state this explorer read (a transaction made \
+                 their cell one its read refuses) are not sampled: the cell it last read is spent"
+            )
+        });
+        if !findings.is_empty() {
+            let mut result = CheckResult::fail(checked, findings);
+            result.detail = left_out;
+            return Ok(result);
         }
+        Ok(match left_out {
+            None => CheckResult::pass(checked),
+            Some(left_out) if checked == 0 => CheckResult::inconclusive(left_out),
+            Some(left_out) => CheckResult::pass_with_detail(checked, left_out),
+        })
     }
 }
 
@@ -9757,6 +10066,7 @@ pub fn api_checks() -> Vec<Box<dyn Check>> {
         Box::new(ScriptNamesByPair),
         Box::new(StoreLayoutMatchesBuild),
         Box::new(ProtocolBinariesRegistered),
+        Box::new(ProtocolCellsReadable),
         // Sampling
         Box::new(BlockHashRoundtrip),
         Box::new(BlockParentChain),
@@ -10087,16 +10397,17 @@ mod tests {
     #[test]
     fn test_api_checks_registered() {
         let checks = api_checks();
-        // 11 fast + 42 sampling: F9 script_names_by_pair and F10
+        // 12 fast + 42 sampling: F9 script_names_by_pair and F10
         // store_layout_matches_build (lane rd/api-lock-names), F11
-        // protocol_binaries_registered (protocol drift round, lane W), S39
+        // protocol_binaries_registered (protocol drift round, lane W), F12
+        // protocol_cells_readable (protocol drift round, lane U), S39
         // daily_activity_kinds_partition_transactions, S40
         // participant_sent_matches_input_locks (resync/int), S41
         // script_reference_live_cells_consistency (lane rd/api-lock-names) and
         // S42 activity_recognized_types_match_cells (resync/type-codes, C7);
         // S43 live_code_cells_index_matches_chain (resync fix round 2, E);
         // S44 code_index_values_match_chain (lane "scripts list").
-        assert_eq!(checks.len(), 53);
+        assert_eq!(checks.len(), 54);
         // Verify names are unique
         let names: Vec<&str> = checks.iter().map(|c| c.name()).collect();
         let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
@@ -10106,6 +10417,7 @@ mod tests {
         assert!(names.contains(&"script_names_by_pair"));
         assert!(names.contains(&"store_layout_matches_build"));
         assert!(names.contains(&"protocol_binaries_registered"));
+        assert!(names.contains(&"protocol_cells_readable"));
         assert!(names.contains(&"script_reference_live_cells_consistency"));
         assert!(names.contains(&"chart_block_time_distribution_sane"));
         assert!(names.contains(&"chart_epoch_time_distribution_sane"));
@@ -10216,8 +10528,9 @@ mod tests {
             .iter()
             .filter(|c| c.tier() == CheckTier::Sampling)
             .count();
-        // F1-F11 (F11 protocol_binaries_registered: protocol drift round, lane W)
-        assert_eq!(fast_count, 11);
+        // F1-F12 (F11 protocol_binaries_registered: protocol drift round, lane W;
+        // F12 protocol_cells_readable: lane U)
+        assert_eq!(fast_count, 12);
         // 42 here; with the entity-history, DAO-cell, consumed-DAO-cell and
         // token-cell checks (their own modules), the 46 of S1-S46.
         assert_eq!(sampling_count, 42);
@@ -14574,25 +14887,44 @@ mod tests {
     /// One real, internally consistent `.cell` deployment with a single live
     /// name, served by every route the four checks read.
     fn mount_dotcell_single_name(runtime: &tokio::runtime::Runtime, server: &MockServer) {
-        use crate::parser::test_helpers::real_dotcell as fixture;
-        mount_dotcell_name(runtime, server, &fixture::M2_REGISTER_SUPPORT, 1);
+        mount_dotcell_single_name_read(runtime, server, false);
     }
 
-    /// [`mount_dotcell_single_name`] for output `index` of `tx`, a real name
-    /// cell of any first byte the read knows.
+    /// [`mount_dotcell_single_name`]; with `unread`, the name is at its last
+    /// readable state (lane "protocol drift", U): its row and detail carry the
+    /// unread mark, its detail no live out point, and `/protocol-reads` counts
+    /// it and one live cell under the `.cell` type script the read refuses.
+    fn mount_dotcell_single_name_read(
+        runtime: &tokio::runtime::Runtime,
+        server: &MockServer,
+        unread: bool,
+    ) {
+        use crate::parser::test_helpers::real_dotcell as fixture;
+        mount_dotcell_name(runtime, server, &fixture::M2_REGISTER_SUPPORT, 1, unread);
+    }
+
+    /// [`mount_dotcell_single_name_read`] for output `index` of `tx`, a real
+    /// name cell of any first byte the read knows.
     fn mount_dotcell_name(
         runtime: &tokio::runtime::Runtime,
         server: &MockServer,
         tx: &'static crate::parser::dotcell_fixtures::TxFixture,
         index: usize,
+        unread: bool,
     ) {
         let data = hex::decode(tx.outputs[index].data.trim_start_matches("0x")).unwrap();
         let name = crate::parser::DotCellParser::parse_name_data(&data).unwrap();
         let id = format!("0x{}", hex::encode(name.id));
+        let mark = if unread {
+            json!({"blockNumber": 2, "txIndex": 1})
+        } else {
+            serde_json::Value::Null
+        };
         let item = json!({
             "nftId": id,
             "name": format!("{}.cell", name.label),
             "isLive": true,
+            "unread": mark,
         });
         let address = "ckb1qfixtureowner";
         runtime.block_on(async {
@@ -14620,7 +14952,7 @@ mod tests {
             .await;
             get(
                 "assets/identities/dotcell/ring",
-                json!({"firstId": id, "liveCount": 1}),
+                json!({"firstId": id, "liveCount": 1, "unread": null}),
             )
             .mount(server)
             .await;
@@ -14632,7 +14964,30 @@ mod tests {
                     "isLive": true,
                     "nextId": format!("0x{}", "00".repeat(20)),
                     "recordsHash": format!("0x{}", hex::encode(name.records_hash)),
-                    "liveOutPoint": {"txHash": tx.tx_hash, "index": index},
+                    "liveOutPoint": if unread {
+                        serde_json::Value::Null
+                    } else {
+                        json!({"txHash": tx.tx_hash, "index": index})
+                    },
+                    "unread": mark,
+                }),
+            )
+            .mount(server)
+            .await;
+            get(
+                "protocol-reads",
+                json!({
+                    "network": "mainnet",
+                    "protocols": [{
+                        "familyId": "dotcell-account",
+                        "references": [],
+                        "unreadableCells": {
+                            "total": u64::from(unread),
+                            "live": u64::from(unread),
+                            "byReason": [],
+                        },
+                        "unreadItems": i64::from(unread),
+                    }],
                 }),
             )
             .mount(server)
@@ -14754,7 +15109,7 @@ mod tests {
             for name in DOTCELL_CHECK_NAMES {
                 let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
                 let server = runtime.block_on(MockServer::start());
-                mount_dotcell_name(&runtime, &server, tx, index);
+                mount_dotcell_name(&runtime, &server, tx, index, false);
                 let check = registered_check(name);
                 let completed = execute_check(
                     check.as_ref(),
@@ -14773,6 +15128,189 @@ mod tests {
                 assert_eq!(result.items_checked, 1, "{}, {name}", tx.label);
             }
         }
+    }
+
+    /// Lane "protocol drift", U: where the read has not read part of `.cell`
+    /// (a name at its last readable state, a live cell it refuses), the ring
+    /// walk and the records parity cannot conclude (`inconclusive`, naming
+    /// the counts), never a `fail` that sends a reader after an indexing bug;
+    /// the id and the owner counters still conclude over the rows, saying
+    /// how many names they checked at their last readable state.
+    #[test]
+    fn dotcell_checks_where_the_read_has_not_read_part_of_dotcell() {
+        for (name, expected, words) in [
+            (
+                "dotcell_ring_integrity",
+                CheckStatus::Inconclusive,
+                "1 .cell names are at the last state this explorer read",
+            ),
+            (
+                "dotcell_records_hash_parity",
+                CheckStatus::Inconclusive,
+                "1 live names at the last state this explorer read",
+            ),
+            (
+                "dotcell_id_is_label_hash",
+                CheckStatus::Pass,
+                "1 of the names checked are at the last state this explorer read",
+            ),
+            (
+                "dotcell_owner_index_consistency",
+                CheckStatus::Pass,
+                "1 of the names checked are at the last state this explorer read",
+            ),
+        ] {
+            let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+            let server = runtime.block_on(MockServer::start());
+            mount_dotcell_single_name_read(&runtime, &server, true);
+            let check = registered_check(name);
+            let completed = execute_check(
+                check.as_ref(),
+                &dotcell_ctx(&server),
+                &ProgressReporter::new(None),
+            );
+            assert_eq!(
+                completed.status, expected,
+                "{name}: {:?} {:?}",
+                completed.status_reason, completed.result
+            );
+            let said = completed
+                .status_reason
+                .clone()
+                .or_else(|| completed.result.as_ref().and_then(|r| r.detail.clone()))
+                .unwrap_or_default();
+            assert!(said.contains(words), "{name}: {said}");
+        }
+    }
+
+    /// F11 (lane U, fourth dispatch): `registered: false` is a binary the
+    /// registry lists nowhere (the binary's own family is the protocol's) or
+    /// another family's binary; each is said by a sentence true of it, and
+    /// the detail counts the two apart. Both leave the check inconclusive.
+    #[test]
+    fn f11_counts_an_unlisted_binary_and_another_familys_binary_apart() {
+        let reference = |code: &str, binary: &str, family: &str| {
+            json!({
+                "codeHash": code,
+                "hashType": "type",
+                "binary": {
+                    "versionHash": binary,
+                    "registered": false,
+                    "familyId": family,
+                    "codeCell": {"txHash": "0xb1", "outputIndex": 0, "blockNumber": 7},
+                },
+            })
+        };
+        let quiet = json!({"total": 0, "live": 0, "byReason": []});
+        let answer: ProtocolReadsAnswer = serde_json::from_value(json!({
+            "network": "testnet",
+            "protocols": [
+                {
+                    "familyId": "dotcell-account",
+                    "references": [reference("0xe070", "0x4e4e", "dotcell-account")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+                {
+                    "familyId": "m-nft",
+                    "references": [reference("0x2a2a", "0x50bd", "xudt")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+            ],
+        }))
+        .unwrap();
+        let verdict = protocol_binaries_verdict(&answer).unwrap();
+        assert_eq!(verdict.status, CheckStatus::Inconclusive, "{verdict:?}");
+        assert_eq!((verdict.items_checked, verdict.items_failed), (2, 0));
+        assert_eq!(
+            verdict.detail.as_deref(),
+            Some(
+                "1 of 2 item-protocol Type ID references run a binary the registry does not \
+                 list and 1 another family's binary; this explorer's reading of their cells \
+                 was not checked against it"
+            )
+        );
+        let details: Vec<&str> = verdict
+            .findings
+            .iter()
+            .map(|finding| finding.details[0].as_str())
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                "runs the binary 0x4e4e (code cell 0xb1:0, created at block 7), which the \
+                 registry does not list: this explorer's reading of dotcell-account cells was \
+                 not checked against it",
+                "runs xudt's binary 0x50bd (code cell 0xb1:0, created at block 7): this \
+                 explorer's reading of m-nft cells was not checked against it",
+            ]
+        );
+    }
+
+    /// F12: no live cell the read refuses passes; a live one fails, one
+    /// finding per (protocol, reason) with how many are live and the first
+    /// live one; an answer whose counts do not add up is refused.
+    #[test]
+    fn f12_fails_on_a_live_cell_an_item_protocols_read_refuses() {
+        let answer = |total: u64,
+                      live: u64,
+                      first_live: serde_json::Value|
+         -> ProtocolReadsAnswer {
+            serde_json::from_value(json!({
+                    "network": "testnet",
+                    "protocols": [{
+                        "familyId": "dotcell-account",
+                        "references": [],
+                        "unreadableCells": {
+                            "total": total,
+                            "live": live,
+                            "byReason": if total == 0 { json!([]) } else { json!([{
+                                "protocol": ".cell name",
+                                // The words the route says of a stored first
+                                // byte the read does not know (lane
+                                // "protocol drift", V: it quoted layout 4's,
+                                // which the read reads now).
+                                "reason": "dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)",
+                                "total": total,
+                                "live": live,
+                                "firstLive": first_live,
+                            }]) },
+                        },
+                        "unreadItems": 1,
+                    }],
+                }))
+                .unwrap()
+        };
+        let pass = protocol_cells_verdict(&answer(0, 0, serde_json::Value::Null)).unwrap();
+        assert_eq!(pass.status, CheckStatus::Pass);
+        let spent = protocol_cells_verdict(&answer(3, 0, serde_json::Value::Null)).unwrap();
+        assert_eq!(spent.status, CheckStatus::Pass);
+        assert!(spent.detail.unwrap().contains("(3 such cells, all spent)"));
+        let first = json!({
+            "blockNumber": 23_206_788,
+            "txIndex": 1,
+            "txHash": format!("0x{}", "13".repeat(32)),
+            "outputIndex": 0,
+        });
+        let fail = protocol_cells_verdict(&answer(5, 2, first)).unwrap();
+        assert_eq!(fail.status, CheckStatus::Fail);
+        assert_eq!(fail.findings.len(), 1);
+        assert_eq!(
+            fail.findings[0].entity,
+            "dotcell-account · dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+        );
+        assert_eq!(
+            fail.findings[0].details,
+            vec![format!(
+                "2 live cells under the dotcell-account type script are ones this explorer's \
+                 read of .cell name refuses (5 ever); the first live one: 0x{}:0 at block \
+                 23206788",
+                "13".repeat(32)
+            )]
+        );
+        assert!(protocol_cells_verdict(&answer(1, 2, serde_json::Value::Null)).is_err());
+        assert!(protocol_cells_verdict(&answer(2, 1, serde_json::Value::Null)).is_err());
     }
 
     /// Both checks size their sample from `--sample-count`; at 0 they used to
@@ -15089,6 +15627,20 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                     "data": first_page,
                     "nextCursor": cursor,
+                })))
+                .mount(&server)
+                .await;
+            // No name at its last readable state (lane "protocol drift", U).
+            Mock::given(method("GET"))
+                .and(path("/api/v1/protocol-reads"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "network": "mainnet",
+                    "protocols": [{
+                        "familyId": "dotcell-account",
+                        "references": [],
+                        "unreadableCells": {"total": 0, "live": 0, "byReason": []},
+                        "unreadItems": 0,
+                    }],
                 })))
                 .mount(&server)
                 .await;

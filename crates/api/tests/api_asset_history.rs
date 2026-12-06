@@ -4161,8 +4161,13 @@ async fn canonical_versions_reject_a_lock_that_disagrees_with_the_indexed_owner(
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
+    // Re-pinned (lane "protocol drift", U, third dispatch): a did:ckb id can
+    // have two live cells since lane S (both sync paths write the second),
+    // so its versions are held to its row as the m-NFT token's always were,
+    // and the refusal names every live canonical cell (was: "item current
+    // owner disagrees with canonical cell", the one-live-cell rule's).
     assert!(
-        message.contains("item current owner disagrees with canonical cell"),
+        message.contains("item current owner disagrees with every live canonical cell"),
         "{json}"
     );
     assert!(message.contains(&hex::encode(&id)), "{json}");

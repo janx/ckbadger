@@ -186,7 +186,8 @@ pub struct TxView<'a> {
     /// infrastructure excluded): the set the freeze rule reads
     /// (`protocol_cell::freezes`). Both sync paths fill it from the verdicts
     /// their read already gave (empty, without an allocation, for a
-    /// transaction with none); the tx-pool mirror leaves it empty.
+    /// transaction with none); the tx-pool mirror fills it the same way from
+    /// the verdicts of its own read of a pending transaction's outputs.
     pub unread_item_type_scripts: Vec<&'a [u8]>,
     /// The frozen items this transaction reads back with their consumed side
     /// (`protocol_cell::reads_back_with_consumed_side`, store layout 15):
@@ -194,8 +195,10 @@ pub struct TxView<'a> {
     /// its frozen holder, as if the unreadable cell it consumed had been
     /// readable and unchanged from that state. Both sync paths fill it (bulk
     /// from the freeze the sequencer recorded, live from the item's row);
-    /// empty, without an allocation, for every other transaction; the
-    /// tx-pool mirror leaves it empty.
+    /// empty, without an allocation, for every other transaction. The tx-pool
+    /// mirror fills it for a pending transaction as the live path does, from
+    /// the item's row in the store it reads and the same rule
+    /// (`ckbadger-api`'s `pool::resolve::frozen_rereads`).
     pub rereads: Vec<RereadView<'a>>,
 }
 

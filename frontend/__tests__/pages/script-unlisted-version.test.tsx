@@ -59,13 +59,23 @@ const codeCell = (txHash: string, outputIndex: number): Cell => {
 /** The family's type id, the reference its versions are bound to. */
 const TYPE_ID = '0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323';
 
+/**
+ * A protocol none of whose cells its read refused, as `/protocol-reads` answers it since lane U
+ * (protocol drift round): no unreadable cell, no item counted unread.
+ */
+const ALL_READ = {
+  unreadableCells: { total: 0, live: 0, first: null, last: null, byReason: [] },
+  unreadItems: 0,
+};
+
 /** `/protocol-reads` naming JoyID an item protocol whose type id runs `binary`, listed or not. */
 const readsOf = (binary: string, registered: boolean): ProtocolReadsResponse => ({
   network: 'mainnet',
   protocols: [
-    { familyId: 'spore', references: [] },
+    { familyId: 'spore', references: [], ...ALL_READ },
     {
       familyId: fixture.family.familyId,
+      ...ALL_READ,
       references: [
         {
           codeHash: TYPE_ID,
@@ -85,7 +95,7 @@ const readsOf = (binary: string, registered: boolean): ProtocolReadsResponse => 
 /** No item protocol is JoyID. */
 const NOT_AN_ITEM_PROTOCOL: ProtocolReadsResponse = {
   network: 'mainnet',
-  protocols: [{ familyId: 'spore', references: [] }],
+  protocols: [{ familyId: 'spore', references: [], ...ALL_READ }],
 };
 
 async function mount(
@@ -243,5 +253,77 @@ describe('Script page · an item protocol whose type id runs a binary the regist
       'Which protocols this explorer reads as items is unavailable: protocol reads 500'
     );
     expect(screen.queryByTestId('reading-unchecked')).toBeNull();
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-2 step 6): an item protocol's family page says, beside the
+// sentence above, when cells of the protocol are ones its read refused: how many (ever, live now),
+// since which block and why, from `/protocol-reads`; nothing when there are none. The answer's
+// shape is the API's (lane U's first hand-back); JoyID stands in for an item protocol here as in
+// the tests above, its figures this test's own.
+describe('Script page · an item protocol with cells its read refused (lane U)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const FIRST = {
+    blockNumber: 17900000,
+    txIndex: 3,
+    txHash: `0x${'c7'.repeat(32)}`,
+    outputIndex: 1,
+    protocolCode: 1,
+    protocol: 'Spore',
+    reasonCode: 2,
+    detail: 8,
+    reason: 'data (8 bytes) is not a SporeData table',
+  };
+  const refused = (unreadItems: number | null): ProtocolReadsResponse => {
+    const reads = readsOf(CURRENT, true);
+    reads.protocols[1] = {
+      ...reads.protocols[1],
+      unreadableCells: {
+        total: 3,
+        live: 1,
+        first: FIRST,
+        last: { ...FIRST, blockNumber: 17900500 },
+        byReason: [
+          { ...FIRST, total: 2, live: 1, firstLive: FIRST },
+          {
+            ...FIRST,
+            reasonCode: 1,
+            detail: 3,
+            reason: 'type args are 3 bytes, a Spore id is 32',
+            total: 1,
+            live: 0,
+            firstLive: null,
+          },
+        ],
+      },
+      unreadItems,
+    };
+    return reads;
+  };
+
+  it('says how many, since which block and why, in the versions’ section', async () => {
+    await mount(1248, [], refused(1));
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      'This explorer could not read 3 cells under the Spore type script (1 live now), the first at block #17,900,000. Why: data (8 bytes) is not a SporeData table (2 cells); type args are 3 bytes, a Spore id is 32 (1 cell). 1 of its items is at the last state this explorer read.'
+    );
+    expect(note).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('region', { name: 'Code versions' })).toContainElement(note);
+  });
+
+  it('says nothing of items where no aggregate counts them, never "0"', async () => {
+    await mount(1248, [], refused(null));
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).not.toHaveTextContent('items');
+  });
+
+  it('says nothing where every cell was read', async () => {
+    await mount(1248, [], readsOf(CURRENT, true));
+    await versionsList();
+    await waitFor(() => expect(api.getProtocolReads).toHaveBeenCalled());
+    expect(screen.queryByTestId('protocol-read-note')).toBeNull();
   });
 });

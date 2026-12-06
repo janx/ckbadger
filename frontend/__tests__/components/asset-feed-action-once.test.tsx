@@ -315,6 +315,7 @@ describe('the actions a feed’s headline was built from are the ones it says (S
         transferred: 0,
         remadeSameLock: 0,
         updated: 0,
+        unread: 0,
         items: [
           { id: id(1), change: 'minted' },
           { id: id(2), change: 'minted' },
@@ -450,6 +451,7 @@ describe('a collection’s headline says its counts, not its actions (S2-3)', ()
     transferred: 0,
     remadeSameLock: 0,
     updated: 0,
+    unread: 0,
     ...changes,
     items,
   });

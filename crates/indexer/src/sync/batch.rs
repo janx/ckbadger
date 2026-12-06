@@ -18561,6 +18561,671 @@ mod tests {
         }
     }
 
+    /// Protocol drift round, lane X: a registered Type ID may run another
+    /// family's binary, and no sync path stops on it or re-labels the binary.
+    ///
+    /// The real shape (testnet, read from a node by the lead on 2026-12-06):
+    /// USDI Asset's registered Type ID (args `0xf0bad054…0f0b`, type hash
+    /// `0xcc9dc33e…7037`) first held the standard xUDT binary
+    /// (`0x03d02948…4e61:0`, block 15,069,956, data hash `0x50bd8d66…1b95`,
+    /// listed in `xudt.toml` under xUDT's own Type ID `0x25c29dc3…75bb`) and
+    /// from block 15,880,637 (`0xaec423c2…4fee:0`) USDI Asset's own binary
+    /// (`0x28a734e1…94d8`). The two code cells are the real bytes
+    /// (`tests/fixtures/testnet_type_id_code_15069956_xudt.bin`, 33,696 bytes;
+    /// `…_15880637_usdi_asset.bin`, 107,920 bytes), so their data hashes are
+    /// the registry's. The fixture's blocks are 100…106 (the real heights in
+    /// the comments): 101 xUDT's own Type ID deploys its binary, 102 a cell
+    /// under that Type ID and one under the binary by `data1` (before
+    /// 15,069,956), 103 USDI's Type ID deploys the xUDT binary (15,069,956),
+    /// 104 a cell under USDI's Type ID (between), 105 USDI's Type ID replaced
+    /// by its own binary (15,880,637), 106 a second cell under it (after).
+    ///
+    /// xUDT's own testnet Type ID's args are not among the facts read, so its
+    /// type hash cannot be made: the fixtures that deploy it use a stand-in
+    /// Type ID (args `0x25…25`) with the registry MIRRORED in the test
+    /// ([`mirrored_registry`]: `xudt.toml`'s and `usdi-asset.toml`'s testnet
+    /// entries, xUDT's Type ID replaced by the stand-in); the fixture under
+    /// the BUNDLED registry deploys only USDI's real Type ID.
+    mod registered_type_id_runs_another_familys_binary {
+        use super::live_dao_fee::{block, cellbase_tx, indexer_for_live_write_test, lock_script};
+        use super::*;
+        use crate::parser::ScriptParser;
+        use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
+        use crate::sync::bulk_build::ScriptBindingRows;
+        use ckbadger_store::{ScriptFamilyInfo, ScriptVersionInfo};
+
+        const AR: u64 = super::live_dao_fee::AR_DEPOSIT;
+        const XUDT_CODE: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/testnet_type_id_code_15069956_xudt.bin"
+        ));
+        const USDI_CODE: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/testnet_type_id_code_15880637_usdi_asset.bin"
+        ));
+        /// A binary no registry entry lists (a stand-in: ELF magic and a tag).
+        const UNLISTED_CODE: &[u8] = b"\x7fELF lane X: a binary no registry entry lists";
+        const CKB: u64 = 100_000_000;
+        const NO_DATA: &[u8] = b"";
+        const AMOUNT: &[u8] = &[1; 16];
+
+        fn type_id(args: [u8; 32]) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", hex::encode(args)),
+            }
+        }
+
+        /// USDI Asset's real testnet Type ID (type hash `0xcc9dc33e…7037`).
+        fn usdi_type_id() -> Script {
+            let args: [u8; 32] =
+                hex::decode("f0bad0541211603bf14946e09ceac920dd7ed4f862f0ffd53d0d477d6e1d0f0b")
+                    .unwrap()
+                    .try_into()
+                    .unwrap();
+            type_id(args)
+        }
+
+        /// The stand-in for xUDT's own Type ID (its real args are not read).
+        fn xudt_type_id() -> Script {
+            type_id([0x25; 32])
+        }
+
+        /// A cell typed by `reference` (code hash) under `hash_type`.
+        fn user_type(reference: &[u8], hash_type: &str, arg: u8) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(reference)),
+                hash_type: hash_type.to_string(),
+                args: format!("0x{}", hex::encode([arg; 32])),
+            }
+        }
+
+        fn spend(tx_byte: u8, index: u32) -> CellInput {
+            CellInput {
+                since: "0x0".to_string(),
+                previous_output: OutPoint {
+                    tx_hash: format!("0x{}", hex::encode([tx_byte; 32])),
+                    index: format!("0x{index:x}"),
+                },
+            }
+        }
+
+        fn tx(
+            hash_byte: u8,
+            inputs: Vec<CellInput>,
+            outputs: Vec<(u64, Option<Script>, &[u8])>,
+        ) -> TransactionView {
+            let mut tx = cellbase_tx(hash_byte, 0);
+            tx.inputs = inputs;
+            tx.outputs = outputs
+                .iter()
+                .map(|(capacity, type_, _)| CellOutput {
+                    capacity: format!("0x{:x}", capacity * CKB),
+                    lock: lock_script(),
+                    type_: type_.clone(),
+                })
+                .collect();
+            tx.outputs_data = outputs
+                .iter()
+                .map(|(_, _, data)| format!("0x{}", hex::encode(data)))
+                .collect();
+            tx.witnesses = vec!["0x".to_string()];
+            tx
+        }
+
+        /// Block 100: the cellbase every fixture spends (400,000 CKB).
+        fn funding() -> BlockResponseWithCycles {
+            block(100, AR, vec![cellbase_tx(0x90, 400_000 * CKB)])
+        }
+
+        fn at(number: u64, cellbase: u8, txs: Vec<TransactionView>) -> BlockResponseWithCycles {
+            let mut all = vec![cellbase_tx(cellbase, 100 * CKB)];
+            all.extend(txs);
+            block(number, AR, all)
+        }
+
+        /// The module's chain: USDI's Type ID runs `first` from 103 and
+        /// `second` from 105; xUDT's (stand-in) Type ID deploys the xUDT
+        /// binary at 101 where `xudt_type_id` is given, else 101 holds a plain
+        /// cell and 102's xUDT token is under the real (undeployed) Type ID.
+        fn chain(
+            xudt_type_id: Option<&Script>,
+            first: &[u8],
+            second: &[u8],
+        ) -> Vec<BlockResponseWithCycles> {
+            let xudt_reference = match xudt_type_id {
+                Some(script) => ScriptParser::compute_script_hash(script),
+                None => {
+                    hex::decode("25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb")
+                        .unwrap()
+                }
+            };
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi = usdi_type_id();
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi);
+            vec![
+                funding(),
+                at(
+                    101,
+                    0x91,
+                    vec![tx(
+                        0xa1,
+                        vec![spend(0x90, 0)],
+                        vec![
+                            match xudt_type_id {
+                                Some(script) => (40_000, Some(script.clone()), XUDT_CODE),
+                                None => (40_000, None, NO_DATA),
+                            },
+                            (359_900, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    102,
+                    0x92,
+                    vec![tx(
+                        0xa2,
+                        vec![spend(0xa1, 1)],
+                        vec![
+                            (200, Some(user_type(&xudt_reference, "type", 0x11)), AMOUNT),
+                            (200, Some(user_type(&xudt_binary, "data1", 0x12)), AMOUNT),
+                            (359_500, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    103,
+                    0x93,
+                    vec![tx(
+                        0xa3,
+                        vec![spend(0xa2, 2)],
+                        vec![
+                            (120_000, Some(usdi.clone()), first),
+                            (239_500, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    104,
+                    0x94,
+                    vec![tx(
+                        0xa4,
+                        vec![spend(0xa3, 1)],
+                        vec![
+                            (200, Some(user_type(&usdi_reference, "type", 0x21)), AMOUNT),
+                            (239_300, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    105,
+                    0x95,
+                    vec![tx(
+                        0xa5,
+                        vec![spend(0xa3, 0), spend(0xa4, 1)],
+                        vec![
+                            (120_000, Some(usdi.clone()), second),
+                            (239_200, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    106,
+                    0x96,
+                    vec![tx(
+                        0xa6,
+                        vec![spend(0xa5, 1)],
+                        vec![
+                            (200, Some(user_type(&usdi_reference, "type", 0x22)), AMOUNT),
+                            (239_000, None, NO_DATA),
+                        ],
+                    )],
+                ),
+            ]
+        }
+
+        /// `xudt.toml`'s and `usdi-asset.toml`'s testnet entries, as label
+        /// import reads them, xUDT's Type ID replaced by the stand-in.
+        fn mirrored_registry(store: &CkbadgerStore) {
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            let hex32 = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+            let xudt: crate::label_import::ScriptMetadata =
+                serde_json::from_value(serde_json::json!({
+                    "metadata_slug": "xudt", "name": "xUDT", "category": "udt",
+                    "testnet": {"versions": [{
+                        "canonical_ref_hash": hex32(&xudt_reference),
+                        "version_hash": hex32(&ScriptParser::compute_data_hash(XUDT_CODE)),
+                        "canonical_hash_type": "type",
+                        "binary_pairs": "validated"
+                    }]}
+                }))
+                .unwrap();
+            let usdi: crate::label_import::ScriptMetadata =
+                serde_json::from_value(serde_json::json!({
+                    "metadata_slug": "usdi-asset", "name": "USDI Asset", "category": "udt",
+                    "testnet": {"versions": [{
+                        "canonical_ref_hash": hex32(&usdi_reference),
+                        "version_hash": hex32(&ScriptParser::compute_data_hash(USDI_CODE)),
+                        "canonical_hash_type": "type",
+                        "binary_pairs": "unread"
+                    }]}
+                }))
+                .unwrap();
+            let result =
+                crate::label_import::import_all(store, "testnet", &[], &[xudt, usdi]).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
+
+        fn bundled_registry(store: &CkbadgerStore) {
+            let result = crate::label_import::run_label_import_bundled(store, "testnet").unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
+
+        fn number(block: &BlockResponseWithCycles) -> u64 {
+            u64::from_str_radix(block.block.header.number.trim_start_matches("0x"), 16).unwrap()
+        }
+
+        fn live_store(
+            seed: &dyn Fn(&CkbadgerStore),
+        ) -> (tempfile::TempDir, Arc<CkbadgerStore>, Indexer) {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            seed(&store);
+            let indexer = indexer_for_live_write_test(store.clone());
+            (dir, store, indexer)
+        }
+
+        async fn write(indexer: &Indexer, blocks: Vec<BlockResponseWithCycles>, what: &str) {
+            super::live_dao_fee::write_live_blocks_with_parser_token_daily(indexer, blocks)
+                .await
+                .unwrap_or_else(|error| panic!("the live path stopped ({what}): {error:#}"));
+        }
+
+        fn rows(store: &CkbadgerStore) -> ScriptBindingRows {
+            crate::sync::bulk_build::collect_script_binding_rows_for_test(store).unwrap()
+        }
+
+        /// The script rows of `blocks` three ways (the bulk sync over each
+        /// prefix ending at a height of `heights`; the live path a block a
+        /// batch, compared at each height; the live path in one batch,
+        /// compared at the last), and the rollback of each block of
+        /// `deploying` byte-equal to the rows before it. Returns the rows at
+        /// each height.
+        async fn three_ways(
+            blocks: &[BlockResponseWithCycles],
+            seed: &dyn Fn(&CkbadgerStore),
+            deploying: &[u64],
+            heights: &[u64],
+        ) -> std::collections::BTreeMap<u64, ScriptBindingRows> {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let mut at = std::collections::BTreeMap::new();
+            for &height in heights {
+                let prefix: Vec<_> = blocks
+                    .iter()
+                    .filter(|block| number(block) <= height)
+                    .cloned()
+                    .collect();
+                let bulk = crate::sync::bulk_build::materialize_bulk_artifacts_with_seed_for_test(
+                    &prefix,
+                    |store| {
+                        seed(store);
+                        Ok(())
+                    },
+                )
+                .unwrap_or_else(|error| panic!("the bulk sync to {height} stopped: {error:#}"));
+                at.insert(height, bulk.script_binding_rows);
+            }
+            let (_dir, store, indexer) = live_store(seed);
+            for block in blocks {
+                let n = number(block);
+                write(&indexer, vec![block.clone()], &format!("block {n}")).await;
+                if let Some(bulk) = at.get(&n) {
+                    assert_eq!(&rows(&store), bulk, "live, a block a batch, vs bulk at {n}");
+                }
+            }
+            let last = number(blocks.last().unwrap());
+            let (_dir, store, indexer) = live_store(seed);
+            write(&indexer, blocks.to_vec(), "one batch").await;
+            assert_eq!(
+                &rows(&store),
+                &at[&last],
+                "live, one batch, vs bulk at {last}"
+            );
+            for &deploy in deploying {
+                let (_dir, store, indexer) = live_store(seed);
+                for block in blocks.iter().filter(|block| number(block) < deploy) {
+                    write(&indexer, vec![block.clone()], "before the rollback").await;
+                }
+                let before = rows(&store);
+                let block = blocks.iter().find(|block| number(block) == deploy).unwrap();
+                write(&indexer, vec![block.clone()], &format!("block {deploy}")).await;
+                store.rollback_to_block(deploy as i64 - 1).unwrap();
+                assert_eq!(rows(&store), before, "the rollback of block {deploy}");
+            }
+            at
+        }
+
+        fn version(rows: &ScriptBindingRows, binary: &[u8]) -> ScriptVersionInfo {
+            bincode::deserialize(
+                rows.get(&(ckbadger_store::CF_SCRIPT_VERSIONS, binary.to_vec()))
+                    .unwrap_or_else(|| panic!("no version row 0x{}", hex::encode(binary))),
+            )
+            .unwrap()
+        }
+
+        fn family(rows: &ScriptBindingRows, id: &str) -> ScriptFamilyInfo {
+            bincode::deserialize(
+                rows.get(&(ckbadger_store::CF_SCRIPT_FAMILIES, id.as_bytes().to_vec()))
+                    .unwrap_or_else(|| panic!("no family row {id}")),
+            )
+            .unwrap()
+        }
+
+        fn by_family(rows: &ScriptBindingRows, id: &str, binary: &[u8]) -> bool {
+            rows.contains_key(&(
+                ckbadger_store::CF_SCRIPT_VERSIONS_BY_FAMILY,
+                ckbadger_store::keys::encode_script_version_by_family_key(id, binary).to_vec(),
+            ))
+        }
+
+        /// The real shape, both paths, three ways, each deploying block rolled
+        /// back byte-equal; the rows at the three heights: the xUDT binary is
+        /// xUDT's at every height (its registrations kept, filed only under
+        /// xUDT), its version counts the references that run it now (xUDT's
+        /// Type ID and data form; USDI's Type ID between), USDI Asset's family
+        /// counts its Type ID's cells whatever it runs, xUDT's its own forms.
+        #[tokio::test]
+        async fn the_real_usdi_shape_stops_neither_path_and_both_write_the_same_rows() {
+            let blocks = chain(Some(&xudt_type_id()), XUDT_CODE, USDI_CODE);
+            let at = three_ways(
+                &blocks,
+                &mirrored_registry,
+                &[101, 103, 105],
+                &[102, 104, 106],
+            )
+            .await;
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi_binary = ScriptParser::compute_data_hash(USDI_CODE);
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            assert_eq!(
+                hex::encode(&usdi_reference),
+                "cc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037"
+            );
+            for (height, deployments, xudt_cells, usdi_cells, usdi_family_cells) in [
+                (102, vec![(xudt_reference.clone(), 101)], 2, 0, 0),
+                (
+                    104,
+                    vec![(xudt_reference.clone(), 101), (usdi_reference.clone(), 103)],
+                    3,
+                    0,
+                    1,
+                ),
+                (
+                    106,
+                    vec![(xudt_reference.clone(), 101), (usdi_reference.clone(), 103)],
+                    2,
+                    2,
+                    2,
+                ),
+            ] {
+                let rows = &at[&height];
+                let xudt = version(rows, &xudt_binary);
+                assert_eq!(xudt.family_id.as_deref(), Some("xudt"), "at {height}");
+                assert_eq!(xudt.name.as_deref(), Some("xUDT"), "at {height}");
+                assert!(
+                    xudt.registered_references
+                        .contains(&(xudt_reference.clone(), 1)),
+                    "the registry's registration stays at {height}"
+                );
+                assert_eq!(xudt.type_id_deployments, deployments, "at {height}");
+                assert_eq!(xudt.type_cells_count, xudt_cells, "at {height}");
+                assert!(by_family(rows, "xudt", &xudt_binary), "at {height}");
+                assert!(!by_family(rows, "usdi-asset", &xudt_binary), "at {height}");
+                let usdi = version(rows, &usdi_binary);
+                assert_eq!(usdi.family_id.as_deref(), Some("usdi-asset"));
+                assert_eq!(usdi.type_cells_count, usdi_cells, "at {height}");
+                assert_eq!(family(rows, "xudt").type_cells_count, 2, "at {height}");
+                assert_eq!(
+                    family(rows, "usdi-asset").type_cells_count,
+                    usdi_family_cells,
+                    "at {height}"
+                );
+                assert_eq!(family(rows, "usdi-asset").versions_count, 1, "at {height}");
+            }
+        }
+
+        /// The real shape against the BUNDLED testnet registry (what stopped
+        /// the bed): USDI's real Type ID deploys the real xUDT binary, then
+        /// its own; xUDT's own Type ID is not deployed (its args are not read).
+        /// Both paths write the same rows, and the xUDT binary stays the
+        /// registry's xUDT row, its registrations whole, at every height.
+        #[tokio::test]
+        async fn the_real_usdi_shape_under_the_bundled_testnet_registry_relabels_nothing() {
+            let blocks = chain(None, XUDT_CODE, USDI_CODE);
+            let at = three_ways(&blocks, &bundled_registry, &[103, 105], &[102, 104, 106]).await;
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi_binary = ScriptParser::compute_data_hash(USDI_CODE);
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            let imported = {
+                let (_dir, store, _indexer) = live_store(&bundled_registry);
+                store.get_script_version(&xudt_binary).unwrap().unwrap()
+            };
+            for height in [102, 104, 106] {
+                let rows = &at[&height];
+                let xudt = version(rows, &xudt_binary);
+                assert_eq!(
+                    (
+                        xudt.family_id.as_deref(),
+                        &xudt.name,
+                        &xudt.registered_references,
+                        &xudt.canonical_reference_hash
+                    ),
+                    (
+                        Some("xudt"),
+                        &imported.name,
+                        &imported.registered_references,
+                        &imported.canonical_reference_hash
+                    ),
+                    "the registry's xUDT row at {height}"
+                );
+                assert_eq!(
+                    xudt.type_id_deployments,
+                    if height >= 104 {
+                        vec![(usdi_reference.clone(), 103)]
+                    } else {
+                        vec![]
+                    }
+                );
+                assert_eq!(
+                    version(rows, &usdi_binary).family_id.as_deref(),
+                    Some("usdi-asset")
+                );
+            }
+            assert_eq!(family(&at[&106], "usdi-asset").type_cells_count, 2);
+        }
+
+        /// A registered Type ID upgraded INTO another family's binary and
+        /// staying there: USDI's Type ID runs USDI Asset's binary from 103 and
+        /// the xUDT binary from 105 on. The reference stays USDI Asset's, the
+        /// binary xUDT's, on both paths.
+        #[tokio::test]
+        async fn a_registered_type_id_upgraded_into_another_familys_binary_stays_its_registrations()
+        {
+            let blocks = chain(Some(&xudt_type_id()), USDI_CODE, XUDT_CODE);
+            let at = three_ways(&blocks, &mirrored_registry, &[101, 103, 105], &[104, 106]).await;
+            let rows = &at[&106];
+            let xudt = version(rows, &ScriptParser::compute_data_hash(XUDT_CODE));
+            assert_eq!(xudt.family_id.as_deref(), Some("xudt"));
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            assert!(xudt.type_id_deployments.contains(&(usdi_reference, 105)));
+            assert_eq!(
+                xudt.type_cells_count, 4,
+                "xUDT's two forms and USDI's two cells"
+            );
+            assert_eq!(family(rows, "usdi-asset").type_cells_count, 2);
+            assert_eq!(family(rows, "xudt").type_cells_count, 2);
+        }
+
+        /// Two registered families' Type IDs hold one binary no registry entry
+        /// lists: the binary's family is that of the registered Type ID first
+        /// observed deploying it, in chain order (block, transaction, output),
+        /// on both paths, in two blocks and in one; each reference keeps its
+        /// registration's family.
+        #[tokio::test]
+        async fn two_registered_type_ids_holding_one_unlisted_binary_name_it_by_the_first() {
+            let unlisted = ScriptParser::compute_data_hash(UNLISTED_CODE);
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            // In one block, the deployment under the greater type hash first:
+            // an order by type hash would name the other family.
+            let (first, second) = if xudt_reference > usdi_reference {
+                (xudt_type_id(), usdi_type_id())
+            } else {
+                (usdi_type_id(), xudt_type_id())
+            };
+            let family_of = |script: &Script| {
+                if ScriptParser::compute_script_hash(script) == xudt_reference {
+                    "xudt"
+                } else {
+                    "usdi-asset"
+                }
+            };
+            for (same_block, first, second) in [
+                (false, xudt_type_id(), usdi_type_id()),
+                (false, usdi_type_id(), xudt_type_id()),
+                (true, first.clone(), second.clone()),
+            ] {
+                let second_block = if same_block { 101 } else { 102 };
+                let blocks = vec![
+                    funding(),
+                    at(
+                        101,
+                        0x91,
+                        std::iter::once(tx(
+                            0xb1,
+                            vec![spend(0x90, 0)],
+                            vec![
+                                (1_000, Some(first.clone()), UNLISTED_CODE),
+                                (398_900, None, NO_DATA),
+                            ],
+                        ))
+                        .chain(same_block.then(|| {
+                            tx(
+                                0xb2,
+                                vec![spend(0xb1, 1)],
+                                vec![
+                                    (1_000, Some(second.clone()), UNLISTED_CODE),
+                                    (397_800, None, NO_DATA),
+                                ],
+                            )
+                        }))
+                        .collect(),
+                    ),
+                    at(
+                        102,
+                        0x92,
+                        (!same_block)
+                            .then(|| {
+                                tx(
+                                    0xb2,
+                                    vec![spend(0xb1, 1)],
+                                    vec![
+                                        (1_000, Some(second.clone()), UNLISTED_CODE),
+                                        (397_800, None, NO_DATA),
+                                    ],
+                                )
+                            })
+                            .into_iter()
+                            .collect(),
+                    ),
+                    at(
+                        103,
+                        0x93,
+                        vec![tx(
+                            0xb3,
+                            vec![spend(0xb2, 1)],
+                            vec![
+                                (200, Some(user_type(&xudt_reference, "type", 0x31)), AMOUNT),
+                                (200, Some(user_type(&usdi_reference, "type", 0x32)), AMOUNT),
+                                (397_400, None, NO_DATA),
+                            ],
+                        )],
+                    ),
+                ];
+                let rows_at =
+                    three_ways(&blocks, &mirrored_registry, &[101, second_block], &[103]).await;
+                let rows = &rows_at[&103];
+                let row = version(rows, &unlisted);
+                let case = format!(
+                    "first {}, second {}, same block {same_block}",
+                    family_of(&first),
+                    family_of(&second)
+                );
+                assert_eq!(row.family_id.as_deref(), Some(family_of(&first)), "{case}");
+                assert!(row.registered_references.is_empty(), "{case}");
+                assert_eq!(
+                    row.type_id_deployments,
+                    vec![
+                        (ScriptParser::compute_script_hash(&first), 101),
+                        (
+                            ScriptParser::compute_script_hash(&second),
+                            second_block as i64
+                        ),
+                    ],
+                    "{case}"
+                );
+                assert_eq!(family(rows, "xudt").type_cells_count, 1, "{case}");
+                assert_eq!(family(rows, "usdi-asset").type_cells_count, 1, "{case}");
+            }
+        }
+
+        /// Today's behaviour, pinned: an unregistered Type ID holding a
+        /// registered binary is that binary's family, and the binary's row is
+        /// the registry's, on both paths.
+        #[tokio::test]
+        async fn an_unregistered_type_id_holding_a_registered_binary_is_its_binarys_family() {
+            let copy = type_id([0x77; 32]);
+            let copy_reference = ScriptParser::compute_script_hash(&copy);
+            let blocks = vec![
+                funding(),
+                at(
+                    101,
+                    0x91,
+                    vec![tx(
+                        0xc1,
+                        vec![spend(0x90, 0)],
+                        vec![(40_000, Some(copy), XUDT_CODE), (359_900, None, NO_DATA)],
+                    )],
+                ),
+                at(
+                    102,
+                    0x92,
+                    vec![tx(
+                        0xc2,
+                        vec![spend(0xc1, 1)],
+                        vec![
+                            (200, Some(user_type(&copy_reference, "type", 0x41)), AMOUNT),
+                            (359_700, None, NO_DATA),
+                        ],
+                    )],
+                ),
+            ];
+            let at = three_ways(&blocks, &mirrored_registry, &[101], &[102]).await;
+            let rows = &at[&102];
+            let xudt = version(rows, &ScriptParser::compute_data_hash(XUDT_CODE));
+            assert_eq!(xudt.family_id.as_deref(), Some("xudt"));
+            assert_eq!(xudt.type_id_deployments, vec![(copy_reference, 101)]);
+            assert_eq!(family(rows, "xudt").type_cells_count, 1);
+        }
+    }
+
     mod live_token_binding {
         use super::live_dao_fee::{block, cellbase_tx, indexer_for_live_write_test, lock_script};
         use super::*;

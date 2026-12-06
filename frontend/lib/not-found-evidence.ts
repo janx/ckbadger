@@ -27,6 +27,12 @@ export interface NotFoundEntity {
   identifier: string;
   /** Exact relative API path used by the owning entity query that returned 404. */
   checkedEndpoint: string;
+  /**
+   * The item protocols whose items the page shows (`/protocol-reads`' `familyId`s; protocol drift
+   * round, lane U): an item this explorer did not read may be in a cell one of their reads refused,
+   * so the page asks what they could not read before it says no cell carries the id.
+   */
+  itemProtocols?: readonly string[];
 }
 
 export interface NotFoundEvidence {

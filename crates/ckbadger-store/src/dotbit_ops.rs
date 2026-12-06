@@ -239,12 +239,13 @@ mod tests {
         assert_eq!(dotbit_results[0].2, dotbit_account_id.to_vec());
     }
 
-    /// A dotcell layout-4 marker: a value the codec accepts.
-    fn layout_4_marker() -> crate::unread::UnreadableProtocolMarker {
+    /// A `.cell` marker of a first byte the read does not know (0x05; lane
+    /// "protocol drift", V: it was layout 4's): a value the codec accepts.
+    fn unknown_first_byte_marker() -> crate::unread::UnreadableProtocolMarker {
         crate::unread::UnreadableProtocolMarker::new(
             crate::unread::protocol_code::DOTCELL_NAME,
             crate::unread::reason_code::DOTCELL_UNSUPPORTED_LAYOUT,
-            4,
+            5,
         )
         .unwrap()
     }
@@ -255,7 +256,7 @@ mod tests {
         let tx = [0xC3u8; 32];
 
         let mut batch = StoreBatch::new(&store);
-        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &unknown_first_byte_marker());
         batch.commit().unwrap();
 
         assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());
@@ -284,7 +285,7 @@ mod tests {
         let tx = [0xC5u8; 32];
         let account_id = [0x11u8; 20];
         let mut batch = StoreBatch::new(&store);
-        batch.put_unreadable_protocol_outpoint(&tx, 0, &layout_4_marker());
+        batch.put_unreadable_protocol_outpoint(&tx, 0, &unknown_first_byte_marker());
         batch.put_dotbit_account_outpoint(&tx, 1, &account_id);
         batch.commit().unwrap();
 
@@ -310,7 +311,7 @@ mod tests {
             rows,
             vec![
                 (indexed, account_id.to_vec()),
-                (unindexed, layout_4_marker().encode().to_vec())
+                (unindexed, unknown_first_byte_marker().encode().to_vec())
             ]
         );
         assert!(store.is_unindexed_protocol_outpoint(&tx, 0).unwrap());

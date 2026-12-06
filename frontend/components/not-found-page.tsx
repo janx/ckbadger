@@ -15,6 +15,10 @@ import { shortenId } from '@/lib/shorten';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
 import { Facts, Separator } from '@/components/ui/units';
+import { useQuery } from '@tanstack/react-query';
+import type { ProtocolRead, ProtocolReadsResponse } from '@/lib/api';
+import { readErrorText } from '@/lib/read-error';
+import { ProtocolReadNote, protocolReadsQuery } from '@/components/asset/protocol-read-note';
 
 const NOT_FOUND_TITLE = ['Not found'] as const;
 
@@ -129,6 +133,47 @@ export function entityVerse(
   ];
 }
 
+/**
+ * What the page knows of the cells an item protocol's read refused (protocol drift round, lane U):
+ * an item this explorer did not read may be in one of them, so "no cell carries it" is said only
+ * where none of the page's item protocols has such a cell. `pending` while `/protocol-reads` is
+ * read, `unknown` when it failed: the page then says only that the index holds none.
+ */
+export type ItemProtocolReads =
+  | { state: 'none' }
+  | { state: 'pending' }
+  | { state: 'unknown'; error: Error }
+  | { state: 'unreadable'; reads: readonly ProtocolRead[] };
+
+/** The page's item protocols that have cells their read refused, from the answer. */
+export function itemProtocolReads(
+  protocols: readonly string[],
+  answer: ProtocolReadsResponse
+): ItemProtocolReads {
+  const reads = answer.protocols.filter(
+    (read) => protocols.includes(read.familyId) && read.unreadableCells.total > 0
+  );
+  return reads.length ? { state: 'unreadable', reads } : { state: 'none' };
+}
+
+/**
+ * The verse's second line for an item no read item has (`ItemProtocolReads`): with cells of its
+ * protocol the read refused, that no item this explorer read has the id and it may be in one of
+ * those (the note under the verse says how many, since when and why); while that is not known,
+ * only that the index holds none; with none, what no cell up to the tip carries (`tipReason`).
+ */
+export function itemProtocolReason(reads: ItemProtocolReads, tip: number | null): string | null {
+  switch (reads.state) {
+    case 'none':
+      return null;
+    case 'pending':
+    case 'unknown':
+      return 'the local index was asked; it holds none.';
+    case 'unreadable':
+      return `${tip === null ? '' : `to the tip, ${formatBlockNumber(tip)}, `}no item this explorer read has this id: it may be in a cell it could not read.`;
+  }
+}
+
 /** What a page's id must be, by kind: the first line of the verse when it is not one (R11). */
 const NOT_AN_ID: Record<EntityKind, string> = {
   block: 'that is not a block number or hash.',
@@ -219,6 +264,18 @@ type NotFoundPageProps = {
 export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPageProps = {}) {
   const pathname = usePathname();
   const lookup = useNotFoundEvidence(entity);
+  // an item page's protocols: what their reads could not read (lane U)
+  const protocols = entity?.itemProtocols ?? [];
+  const protocolReads = useQuery({ ...protocolReadsQuery(), enabled: protocols.length > 0 });
+  const reads: ItemProtocolReads =
+    protocols.length === 0
+      ? { state: 'none' }
+      : protocolReads.data
+        ? itemProtocolReads(protocols, protocolReads.data)
+        : protocolReads.error
+          ? { state: 'unknown', error: protocolReads.error }
+          : { state: 'pending' };
+  const readsError = reads.state === 'unknown' ? readErrorText(reads.error) : null;
   // the tip the seal stands for (the vitals'), what an entity's absence is said against
   const { data: stats } = useNetworkStats();
   const tip = stats?.latestBlock ?? null;
@@ -268,6 +325,14 @@ export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPa
               <span role="status">the /search check could not complete: {lookup.error}</span>
             </>
           )}
+          {readsError !== null && (
+            <>
+              <Separator />{' '}
+              <span role="status">
+                what this explorer could not read of its protocol is unknown: {readsError}
+              </span>
+            </>
+          )}
         </Facts>
       </span>
     );
@@ -281,12 +346,24 @@ export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPa
         notAnId
           ? notAnIdVerse(notAnId.kind)
           : entity
-            ? entityVerse(entity, lookup.status === 'checked' ? lookup.evidence.reason : null, tip)
+            ? entityVerse(
+                entity,
+                (lookup.status === 'checked' ? lookup.evidence.reason : null) ??
+                  itemProtocolReason(reads, tip),
+                tip
+              )
             : ROUTE_VERSE
       }
       standalone={standalone}
     >
       {facts}
+      {/* the cells of its protocols this explorer could not read, which may hold the id (lane U) */}
+      {reads.state === 'unreadable' &&
+        reads.reads.map((read) => (
+          <div key={read.familyId} className="my-2">
+            <ProtocolReadNote read={read} testId={`protocol-read-note-${read.familyId}`} />
+          </div>
+        ))}
       {/* the ways on, each a way onward (its arrow the look's; the link-look gate: no typed "←") */}
       <nav aria-label="Find another route" className="flex flex-wrap gap-x-4 gap-y-1">
         <Link href="/" look="onward">

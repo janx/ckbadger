@@ -156,16 +156,16 @@ fn network_fixture(network: &str) -> (Chain, Vec<BlockResponseWithCycles>) {
 
 /// Which sync path writes the store the API reads.
 #[derive(Clone, Copy, Debug)]
-enum Written {
+pub(crate) enum Written {
     /// The bulk sync, then a restart of the indexer.
     Bulk,
     /// The live path, a block a batch.
     Live,
 }
 
-struct App {
-    app: axum::Router,
-    chain: Chain,
+pub(crate) struct App {
+    pub(crate) app: axum::Router,
+    pub(crate) chain: Chain,
     _rpc: MockServer,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     _node: TestCkbChain,
@@ -173,10 +173,22 @@ struct App {
 
 /// `fixture`'s blocks written by `written` on a store of `network`, and the
 /// API of that network over the stores and the node database.
-async fn app_on(
+pub(crate) async fn app_on(
+    network: &str,
+    written: Written,
+    fixture: (Chain, Vec<BlockResponseWithCycles>),
+) -> App {
+    app_on_seeded(network, written, fixture, &|_| {}).await
+}
+
+/// [`app_on`], with `seed` run on the domain store after the sync and before
+/// the API is built (what a fixture's chain cannot carry: lane X binds the
+/// default lock's Type ID, which a real genesis deploys).
+pub(crate) async fn app_on_seeded(
     network: &str,
     written: Written,
     (chain, blocks): (Chain, Vec<BlockResponseWithCycles>),
+    seed: &dyn Fn(&CkbadgerStore),
 ) -> App {
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
@@ -216,6 +228,7 @@ async fn app_on(
             }
         }
     }
+    seed(&domain);
     let node = seed_ckb_chain(&blocks.iter().map(node_block).collect::<Vec<_>>());
     let rpc = MockServer::start().await;
     mount_block_economic_state_not_finalized(&rpc).await;

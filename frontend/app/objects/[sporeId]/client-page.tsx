@@ -12,6 +12,7 @@ import { ReadFailure } from '@/components/read-failure';
 import { SporeDetailView } from '@/components/asset/spore-detail';
 import { CollectionDetail } from '@/components/asset/collection-detail';
 import { retryTransientOnly } from '@/lib/query-client';
+import { ITEM_PROTOCOL_FAMILY } from '@/components/asset/protocol-read-note';
 /** What `resolveObjectRouteTarget` routes (an identity alias redirects), as the not-an-id page says. */
 const OBJECT_ID_RULE =
   'an object id is 64 hex digits (a Spore or a cluster) or 48 (an m-NFT class).';
@@ -61,6 +62,13 @@ export default function SporeDetailPage({ sporeId }: SporeDetailPageProps) {
           kind: 'object',
           identifier: id,
           checkedEndpoint: `/assets/objects/${encodeURIComponent(id)}`,
+          // neither a Spore nor a collection this explorer read: either may be in a cell the
+          // read refused (lane U)
+          itemProtocols: [
+            ITEM_PROTOCOL_FAMILY.spore,
+            ITEM_PROTOCOL_FAMILY.cluster,
+            ITEM_PROTOCOL_FAMILY.mnftClass,
+          ],
         }}
       />
     );

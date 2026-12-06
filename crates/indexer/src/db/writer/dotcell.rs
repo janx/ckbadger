@@ -359,7 +359,10 @@ fn dotcell_owner20(extra: &IdentityExtra, id: &[u8; 20]) -> Result<[u8; 20]> {
 /// Rebuild the on-chain name data from the identity entry the indexer wrote
 /// when the cell was created. This is what makes the live path's input view
 /// equal to the bulk path's, which reads the same fields from stored facts.
-fn dotcell_name_from_extra(extra: &IdentityExtra, id: &[u8; 20]) -> Result<DotCellNameData> {
+/// The one path from a `.cell` row to its name: the live path's consumes and
+/// way back read it here, and so does the API's tx-pool mirror for a frozen
+/// name a pending transaction reads back (`db::dotcell_name_from_extra`).
+pub fn dotcell_name_from_extra(extra: &IdentityExtra, id: &[u8; 20]) -> Result<DotCellNameData> {
     match extra {
         IdentityExtra::DotCell {
             label,

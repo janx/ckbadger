@@ -10,6 +10,7 @@ import {
 } from '@/__tests__/utils/item-read-fixtures';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { collectionActivityFeedProducer } from '@/__tests__/msw/fixtures/collection-feed';
+import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -175,6 +176,7 @@ it('uses whole-scope current DID documents for PDS grouping with explicit overla
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const pds = await screen.findByRole('region', { name: 'PDS distribution' });
@@ -303,6 +305,7 @@ it('writes the head’s occupied and free CKB in the summary form, exact in the 
     activitiesCount: 3,
     ownedCapacity: '123456789012345',
     ownedKnowledge: '121990600000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="dotbit" />);
   const held = await screen.findByRole('group', { name: 'CKB held in its cells' });
@@ -333,6 +336,7 @@ it('draws a collection with every identity live as a whole bar under its figure 
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const figure = (await screen.findByText('identities live')).closest(
@@ -379,6 +383,7 @@ it('counts PDS identities in the singular for one (visual pass)', async () => {
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const pds = await screen.findByRole('region', { name: 'PDS distribution' });
@@ -465,6 +470,7 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     activitiesCount: 115,
     ownedCapacity: '4151400000000',
     ownedKnowledge: '4131400000000',
+    unreadCount: 0,
   };
   it('names its standard in its h1 alone, the facts row its holders and activities', async () => {
     vi.mocked(api.getIdentityCollection).mockResolvedValue(did);
@@ -506,6 +512,83 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     const pds = await screen.findByRole('region', { name: 'PDS distribution' });
     expect(await within(pds).findByText(/more than one/)).toHaveTextContent(
       /^Every live identity names a server; an identity can name more than one\.$/
+    );
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-2 steps 4, 5, 6) on the identity collection page.
+describe('what this explorer could not read, on an identity collection (lane U)', () => {
+  const FREEZE = { blockNumber: 23206788, txIndex: 1 };
+  it('marks an item not read since a block in its row, in the row’s own words', async () => {
+    vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+      emptyPage([{ ...identityItem('dotbit'), unread: FREEZE }])
+    );
+    render(<Page collectionId="dotbit" />);
+    const list = await screen.findByRole('region', { name: 'Collection items' });
+    await waitFor(() =>
+      expect(within(list).getAllByText('not read since #23,206,788').length).toBeGreaterThan(0)
+    );
+  });
+  it('counts its items not read where its counts stand, and nothing when there are none', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotbit',
+      standard: 'dotbit',
+      name: '.bit',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 1,
+    });
+    const view = render(<Page collectionId="dotbit" />);
+    const facts = await screen.findByRole('region', { name: 'Metrics' });
+    expect(within(facts).getByText('Not read', { selector: 'dt' }).parentElement).toHaveTextContent(
+      /^Not read1\W*counted as live, at the last state this explorer read$/
+    );
+    view.unmount();
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotbit',
+      standard: 'dotbit',
+      name: '.bit',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 0,
+    });
+    render(<Page collectionId="dotbit" />);
+    const none = await screen.findByRole('region', { name: 'Metrics' });
+    expect(within(none).queryByText('Not read')).toBeNull();
+  });
+  it('says on the .cell collection how many of its cells this explorer could not read, since when and why', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotcell',
+      standard: 'dotcell',
+      name: '.cell',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 0,
+    });
+    vi.mocked(api.getProtocolReads).mockResolvedValue({
+      network: 'testnet',
+      protocols: [DOTCELL_READ_WITH_UNREADABLE_CELLS],
+    });
+    render(<Page collectionId="dotcell" />);
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell layout version 4 unsupported \(expected 3\)\./
+    );
+    expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/23206788'
     );
   });
 });

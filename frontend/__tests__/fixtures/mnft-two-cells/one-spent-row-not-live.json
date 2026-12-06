@@ -39,7 +39,9 @@
     "ownedKnowledge": "13300000000",
     "ownerLockHash": "0xbf7373a319dce28331dfdf2b158db8b67ba213c61a19d7a6cab5e6c23c11ff4b",
     "standard": "m-nft",
-    "totalCount": 1
+    "totalCount": 1,
+    "unread": null,
+    "unreadCount": 0
   },
   "detail": {
     "characteristicHex": "0x5a5a5a5a5a5a5a5a",
@@ -112,7 +114,8 @@
     "standard": "m-nft",
     "state": 0,
     "tokenIndex": 0,
-    "txHash": null
+    "txHash": null,
+    "unread": null
   },
   "protocol": {
     "itemId": "0x75757575757575757575757575757575757575750000000000000000",

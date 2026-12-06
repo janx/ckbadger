@@ -23,6 +23,13 @@ pub(crate) const UPGRADE_BLOCK: i64 = 23_201_500;
 const LISTED_BLOCK: i64 = 19_000_000;
 const LISTED_CELL_TX: [u8; 32] = [0xa1; 32];
 pub(crate) const DELIVERED_CELL_TX: [u8; 32] = [0xb1; 32];
+/// The standard xUDT binary, which the testnet registry lists under `xudt`
+/// (`docs/metadata/scripts/xudt.toml`): another family's binary for `.cell`'s
+/// Type ID to run (lane U, fourth dispatch; the shape USDI Asset's testnet
+/// Type ID held, lane X).
+const XUDT_BINARY: &str = "50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95";
+const OTHER_FAMILY_BLOCK: i64 = 23_201_600;
+const OTHER_FAMILY_CELL_TX: [u8; 32] = [0xc1; 32];
 
 fn bytes(hex_str: &str) -> Vec<u8> {
     hex::decode(hex_str).unwrap()
@@ -40,6 +47,9 @@ pub(crate) enum DotCellTypeId {
     Listed,
     /// The chain replaced its binary with one the registry does not list.
     Delivered,
+    /// The chain replaced its binary with one the registry lists under
+    /// another family (the xUDT binary).
+    OtherFamily,
 }
 
 /// A testnet store as label import and the indexer leave it: the bundled
@@ -96,6 +106,22 @@ pub(crate) fn dotcell_testnet_store(state: DotCellTypeId) -> Arc<CkbadgerStore> 
                 &DELIVERED_CELL_TX,
                 0,
                 &code_cell_row(&DELIVERED, true, &secp, 1, &[0x21; 20]),
+            );
+        }
+        DotCellTypeId::OtherFamily => {
+            let xudt = bytes(XUDT_BINARY);
+            let mut version = store.get_script_version(&xudt).unwrap().unwrap();
+            assert_eq!(version.family_id.as_deref(), Some("xudt"), "{version:?}");
+            version
+                .type_id_deployments
+                .push((reference.clone(), OTHER_FAMILY_BLOCK));
+            batch.put_script_version(&xudt, &version);
+            batch.put_script_reference_to_version(1, &reference, &xudt);
+            batch.put_live_code_cell(
+                &reference,
+                &OTHER_FAMILY_CELL_TX,
+                0,
+                &code_cell_row(&xudt, true, &secp, 1, &[0x21; 20]),
             );
         }
     }
@@ -363,5 +389,64 @@ async fn f11_holds_each_item_protocol_type_id_to_a_registered_binary_on_the_real
     assert_eq!(
         unbound.detail.as_deref(),
         Some("GET /protocol-reads: no Type ID reference of the 9 item protocols runs a binary on testnet")
+    );
+}
+
+/// Lane U, fourth dispatch: `.cell`'s Type ID running a binary the registry
+/// lists under ANOTHER family (the xUDT binary). The route answers it
+/// `registered: false` (not listed for `.cell`'s family, lane X) with the
+/// binary's own family `xudt`; F11 stays `inconclusive` (the reading was
+/// written against neither) and says whose binary it is, never "which the
+/// registry does not list" of a binary it lists.
+#[tokio::test]
+async fn f11_names_another_familys_binary_as_that_familys() {
+    use ckbadger_indexer::verify::api_checks::ProtocolBinariesRegistered;
+    use ckbadger_indexer::verify::checks::CheckStatus;
+    let store = dotcell_testnet_store(DotCellTypeId::OtherFamily);
+    let app = testnet_router(store.clone()).await;
+    let (status, answer) = get_json(&app, "/protocol-reads").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let reference = protocol(&answer, "dotcell-account")["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reference| reference["hashType"] == "type")
+        .unwrap_or_else(|| panic!("{answer}"))
+        .clone();
+    assert_eq!(
+        reference["binary"]["versionHash"],
+        format!("0x{XUDT_BINARY}"),
+        "{reference}"
+    );
+    assert_eq!(reference["binary"]["registered"], false, "{reference}");
+    assert_eq!(reference["binary"]["familyId"], "xudt", "{reference}");
+
+    let app = testnet_router(store).await;
+    let f11 =
+        crate::api_verify::run_check_on_real_router(app, Box::new(ProtocolBinariesRegistered))
+            .await
+            .unwrap();
+    assert_eq!(f11.status, CheckStatus::Inconclusive, "{f11:?}");
+    assert_eq!((f11.items_checked, f11.items_failed), (1, 0), "{f11:?}");
+    assert_eq!(
+        f11.detail.as_deref(),
+        Some(
+            "1 of 1 item-protocol Type ID references run another family's binary; this \
+             explorer's reading of their cells was not checked against it"
+        )
+    );
+    assert_eq!(f11.findings.len(), 1, "{f11:?}");
+    assert_eq!(
+        f11.findings[0].entity,
+        format!("dotcell-account · Type ID 0x{DOTCELL_TESTNET_TYPE_ID}")
+    );
+    assert_eq!(
+        f11.findings[0].details,
+        vec![format!(
+            "runs xudt's binary 0x{XUDT_BINARY} (code cell {}:0, created at block \
+             {OTHER_FAMILY_BLOCK}): this explorer's reading of dotcell-account cells was not \
+             checked against it",
+            hex0x(&OTHER_FAMILY_CELL_TX)
+        )]
     );
 }

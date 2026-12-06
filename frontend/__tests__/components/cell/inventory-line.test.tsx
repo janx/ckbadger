@@ -20,6 +20,13 @@ import {
 } from '@/__tests__/utils/compatible-token-cell';
 import { dasRootAccountCell } from '@/__tests__/utils/das-root-account-cell';
 import { didCkbCellWithoutAnId } from '@/__tests__/utils/did-ckb-cell-without-an-id';
+import unreadableSpore from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-spore.json';
+import unreadableClass from '@/__tests__/fixtures/item-display/item-display-cell-unreadable-m-nft-class.json';
+import dotcellNoWitness from '@/__tests__/fixtures/item-display/item-display-cell-dotcell-name-without-its-records-witness.json';
+import dasRootFromItemDisplay from '@/__tests__/fixtures/item-display/item-display-cell-das-root-accountcell.json';
+
+/** A sentence as a literal pattern. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -549,14 +556,86 @@ describe('CellInventoryLine (lane U, U6)', () => {
   // Lane "rvom harvest", A3: the DAS root AccountCell (a `.bit` AccountCell naming no account;
   // the API answers `display: null` for it) drew an in-place error where the page's first sentence
   // stands. It is an ordinary cell under that type script, said as every such cell is.
+  // Re-pinned on purpose (protocol drift round, lane U, BRIEF-2 step 2): the API's answer now says
+  // it is the `.bit AccountCell` protocol's own cell (`unreadable.infrastructure`), and the line
+  // says what it is after its type script; it was the type script's sentence alone.
   it('says a .bit AccountCell with no display by its type script, not an error in place', () => {
     view(dasRootAccountCell(), { typeName: '.bit Account' });
     expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
     expect(screen.queryByTestId('cell-inventory')).toBeNull();
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
-      /^This cell carries the type script \.bit Account$/
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
     );
     expect(api.getItemProtocol).not.toHaveBeenCalled();
+  });
+
+  // Protocol drift round, lane U (BRIEF-2 step 2): a cell under an item protocol's type script
+  // that the protocol's read refused is an ordinary cell (ruling A: no item, no link) that says
+  // under which protocol it is, that this explorer could not read it as that protocol's item, and
+  // why, in the read's own words. The answers are the API's own (`fixtures/item-display`, written
+  // by `api_unreadable_protocol_cells`).
+  it.each([
+    [
+      'an unreadable Spore',
+      unreadableSpore,
+      'Spore',
+      'This cell carries the type script Spore. This explorer could not read it as a Spore: data (8 bytes) is not a SporeData table',
+    ],
+    [
+      'an unreadable m-NFT class',
+      unreadableClass,
+      'm-NFT Class',
+      'This cell carries the type script m-NFT Class. This explorer could not read it as an m-NFT class: data (1 bytes) is not m-NFT class data',
+    ],
+    [
+      'a .cell name without its records witness',
+      dotcellNoWitness,
+      'Cells Account',
+      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: no witness at its output index',
+    ],
+    [
+      // the testnet case (block 23,206,788): the same cell with the API's `unreadable` for a name
+      // cell in data layout 4, copied from lane U's hand-back (`api_unread_items`, real answer)
+      'a .cell name in a data layout the read does not know',
+      {
+        ...dotcellNoWitness,
+        unreadable: {
+          protocolCode: 9,
+          protocol: '.cell name',
+          reasonCode: 22,
+          detail: 4,
+          reason: 'dotcell layout version 4 unsupported (expected 3)',
+          infrastructure: false,
+        },
+      },
+      'Cells Account',
+      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: dotcell layout version 4 unsupported (expected 3)',
+    ],
+  ])(
+    'says %s is under its protocol, was not read as its item, and why',
+    (_, fixture, name, said) => {
+      view(fixture, { typeName: name });
+      expect(screen.queryByTestId('cell-inventory')).toBeNull();
+      expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.getByTestId('cell-kind')).toHaveTextContent(new RegExp(`^${literal(said)}$`));
+    }
+  );
+
+  it('says the DAS root AccountCell is the protocol’s own cell, not a read that failed', () => {
+    view(dasRootFromItemDisplay, { typeName: '.bit Account' });
+    expect(screen.getByTestId('cell-kind')).toHaveTextContent(
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
+    );
+    expect(screen.getByTestId('cell-kind')).not.toHaveTextContent('could not read');
+  });
+
+  it('refuses an answer that gives a cell the read refused a display', () => {
+    view({ ...unreadableSpore, display: spore.display });
+    expect(screen.queryByTestId('cell-inventory')).toBeNull();
+    expect(screen.getByTestId('cell-inventory-error')).toHaveTextContent(
+      'the read of Spore refused it, and the answer gives it a display'
+    );
   });
 
   it('says in place, never a guess, when a handled cell does not name its item', () => {

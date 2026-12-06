@@ -265,6 +265,7 @@ function classRow(): GlobalActivity {
       transferred: 1,
       remadeSameLock: 0,
       updated: 0,
+      unread: 0,
       items: [{ id: CLASS + (276).toString(16).padStart(8, '0'), change: 'transferred' }],
     },
   } as GlobalActivity;
@@ -375,6 +376,7 @@ function clusterRow(): GlobalActivity {
       transferred: 1,
       remadeSameLock: 0,
       updated: 0,
+      unread: 0,
       items: [{ id: SPORE, change: 'transferred' }],
     },
   } as GlobalActivity;
@@ -430,6 +432,7 @@ function mixedClusterRow(): GlobalActivity {
       transferred: 2,
       remadeSameLock: 0,
       updated: 0,
+      unread: 0,
       items: [
         { id: a, change: 'transferred' },
         { id: b, change: 'transferred' },
@@ -947,6 +950,7 @@ describe('a collection’s page counts only other collections’ objects as thei
         transferred: 0,
         remadeSameLock: 0,
         updated: 0,
+        unread: 0,
         items: [{ id: SPORE, change: 'minted' }],
       },
     } as GlobalActivity;

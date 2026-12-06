@@ -1299,9 +1299,13 @@ fn validate_script_registrations(
         }
     }
     // An observation can retain existing binary attribution, but cannot repair
-    // missing/wrong attribution or grant a copied Type ID a registration. Check
-    // all observations against the complete active registry, independently of
-    // metadata order, in one scan before any writes.
+    // missing attribution or grant a copied Type ID a registration. Check all
+    // observations against the complete active registry, independently of
+    // metadata order, in one scan before any writes. A binary observed under a
+    // registered Type ID has a family (the registry's, or the first registered
+    // Type ID's to deploy it); which family is not checked against the
+    // reference's: a registered Type ID of family F may hold a binary of
+    // family G (lane X, the family rule), and that is the chain's fact.
     for (hash, version) in existing_versions {
         // A direct binary declaration is the normal metadata assignment path.
         // It can label this exact previously-unknown binary, but cannot assign
@@ -1313,7 +1317,7 @@ fn validate_script_registrations(
             .or_else(|| active_registrations.binaries.get(&hash));
         for (reference, block) in &version.type_id_deployments {
             if let Some(family) = active_registrations.references.get(&(reference.clone(), 1)) {
-                anyhow::ensure!(declared_family == Some(family),
+                anyhow::ensure!(declared_family.is_some(),
                     "label import observed registered type-id contradicts family: network={} reference=0x{} block={} binary=0x{} registered_family={} version_family={:?}; verify metadata and the owning writer, then rebuild from genesis", network, hex::encode(reference), block, hex::encode(&hash), family, version.family_id);
             }
         }
@@ -2351,6 +2355,75 @@ disabled = true
         }
     }
 
+    /// Protocol drift round, lane X: a restart on a store that holds the real
+    /// testnet shape (USDI Asset's registered Type ID `0xcc9dc33e…7037` ran
+    /// the xUDT binary `0x50bd8d66…1b95` from block 15,069,956 and USDI Asset's
+    /// own `0x28a734e1…94d8` from 15,880,637; xUDT's own Type ID
+    /// `0x25c29dc3…75bb` runs `0x50bd8d66…`), the rows as the indexer leaves
+    /// them under the family rule: the bundled testnet label import refuses
+    /// nothing, and, changing no label, changes no row, twice over.
+    #[test]
+    fn a_restart_on_a_store_holding_a_registered_type_id_running_another_familys_binary_changes_nothing(
+    ) {
+        let hash = |text: &str| hex::decode(text).unwrap();
+        let xudt_type_id = hash("25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb");
+        let usdi_type_id = hash("cc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037");
+        let xudt_binary = hash("50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95");
+        let usdi_binary = hash("28a734e118e2f972004f44063a2e795088ca2ed1340dc48ad85ac9d84dcc94d8");
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let first = run_label_import_bundled(&store, "testnet").unwrap();
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        let mut xudt = store.get_script_version(&xudt_binary).unwrap().unwrap();
+        xudt.type_id_deployments = vec![
+            (xudt_type_id.clone(), 10_000_000),
+            (usdi_type_id.clone(), 15_069_956),
+        ];
+        xudt.type_cells_count = 9;
+        xudt.type_live_cells_count = 9;
+        store.put_script_version(&xudt_binary, &xudt).unwrap();
+        let mut usdi = store.get_script_version(&usdi_binary).unwrap().unwrap();
+        usdi.type_id_deployments = vec![(usdi_type_id.clone(), 15_880_637)];
+        usdi.type_cells_count = 4;
+        usdi.type_live_cells_count = 4;
+        store.put_script_version(&usdi_binary, &usdi).unwrap();
+        store
+            .put_script_reference_to_version_direct(1, &xudt_type_id, &xudt_binary)
+            .unwrap();
+        store
+            .put_script_reference_to_version_direct(1, &usdi_type_id, &usdi_binary)
+            .unwrap();
+        store.update_sync_tip(23_287_707, &[0x5a; 32], 0).unwrap();
+        let rows = |store: &CkbadgerStore| {
+            [
+                ckbadger_store::CF_SCRIPT_INFO,
+                ckbadger_store::CF_SCRIPT_VERSIONS,
+                ckbadger_store::CF_SCRIPT_VERSIONS_BY_LABEL,
+                ckbadger_store::CF_SCRIPT_VERSIONS_BY_FAMILY,
+                ckbadger_store::CF_SCRIPT_FAMILIES,
+                ckbadger_store::CF_SCRIPT_FAMILY_BY_NAME,
+                ckbadger_store::CF_SCRIPT_REFERENCE_TO_VERSION,
+            ]
+            .into_iter()
+            .flat_map(|cf| {
+                store
+                    .iterator_cf(store.cf(cf), rocksdb::IteratorMode::Start)
+                    .map(move |row| {
+                        let (key, value) = row.unwrap();
+                        ((cf, key.to_vec()), value.to_vec())
+                    })
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = rows(&store);
+        for restart in 1..=2 {
+            let result = run_label_import_bundled(&store, "testnet")
+                .unwrap_or_else(|error| panic!("restart {restart}: {error:#}"));
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(rows(&store), before, "restart {restart} changes no row");
+        }
+    }
+
     #[test]
     fn startup_explicit_registration_of_observed_unknown_binary_is_allowed() {
         let dir = TempDir::new().unwrap();
@@ -2466,7 +2539,14 @@ disabled = true
 
     #[test]
     fn startup_observed_anchor_conflict_fails_before_any_import_write() {
-        for family in [None, Some("wrong-family")] {
+        // Re-pinned by lane X (protocol drift round): this test refused, beside
+        // a binary of no family, one of another family ("wrong-family")
+        // observed under a registered Type ID. A binary of no family there is
+        // still refused (lineage gives every such binary one); one of another
+        // family is the shape the family rule accepts
+        // (`a_binary_of_another_family_under_a_registered_type_id_is_accepted`).
+        {
+            let family: Option<&str> = None;
             let dir = TempDir::new().unwrap();
             let store = CkbadgerStore::open_domain(dir.path()).unwrap();
             let script = startup_metadata();
@@ -2502,6 +2582,28 @@ disabled = true
             assert!(store.list_script_families().unwrap().is_empty());
             assert!(store.get_script_info(&[0x51; 32], 1).unwrap().is_none());
         }
+    }
+
+    /// Lane X: a binary of one family observed under a Type ID the registry
+    /// registers for another is the chain's fact; label import accepts it and
+    /// leaves the row as it is.
+    #[test]
+    fn a_binary_of_another_family_under_a_registered_type_id_is_accepted() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        let observed = ScriptVersionInfo {
+            version_hash: vec![0x42; 32],
+            family_id: Some("wrong-family".into()),
+            type_id_deployments: vec![(vec![0x51; 32], 123)],
+            ..Default::default()
+        };
+        store.put_script_version(&[0x42; 32], &observed).unwrap();
+        let result = import_all(&store, "mainnet", &[], &[startup_metadata()]).unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            store.get_script_version(&[0x42; 32]).unwrap().unwrap(),
+            observed
+        );
     }
 
     #[test]
