@@ -3326,9 +3326,13 @@ pub struct UncleRateDayCounts {
 async fn get_uncle_rate_chart(
     State(state): State<Arc<AppState>>,
 ) -> ApiResult<UncleRateChartResponse> {
-    // Before the first store read: the consensus parameters' first load asks
-    // the node with no view pinned (`crate::ask_node`).
-    let target = state.consensus().await?.orphan_rate_target;
+    // Asked before the first store read: the consensus parameters' first load
+    // asks the node with no view pinned (`crate::ask_node`). The outcome is
+    // kept for where it is used: a cached chart answers without it.
+    let target = state
+        .consensus()
+        .await
+        .map(|consensus| consensus.orphan_rate_target);
     let chain = load_chain_time(&state.store).await?;
     let cache_key = complete_days_cache_key("chart:uncle-rate:v3", chain)?;
     let cache_key = cache_key.as_str();
@@ -3338,6 +3342,7 @@ async fn get_uncle_rate_chart(
         return ok(cached);
     }
 
+    let target = target?;
     let daily_block_stats = load_daily_block_stats(&state).await?;
 
     let mut data: Vec<ChartDataPoint> = Vec::with_capacity(daily_block_stats.len());

@@ -43,7 +43,10 @@ output_index`; activity cursors encode `block_num:tx_idx`; spore/cluster list cu
   the answer. So a route that asks the node reads the store before it asks, or says what holds
   the reads on either side of the answer together:
   - every route that reads the consensus parameters asks for them before its first store read
-    (their first load is the node's `get_consensus`);
+    (their first load is the node's `get_consensus`) and keeps the outcome: the parameters, or
+    the error, are used only where the answer uses them, so an answer that needs none (a block or
+    a transaction the store lacks, the detail of a transaction that is no cellbase, an empty
+    block list, a cached chart) answers the same with the node down;
   - a block's detail and the block list read each row's store and node-DB data first, then ask
     each row's reward (`get_block_economic_state`); the paying cellbase is read after the answer
     by the finalizing block's hash the node named, which fixes its ancestors;

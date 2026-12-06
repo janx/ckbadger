@@ -615,9 +615,13 @@ async fn get_proposal_graph(
     Path(block_number): Path<i64>,
 ) -> ApiResult<ProposalGraphResponse> {
     let block_number = validate_block_number(block_number, "block number")?;
-    // Before the first store read: the consensus parameters' first load asks
-    // the node with no view pinned (`crate::ask_node`).
-    let window = state.consensus().await?.tx_proposal_window;
+    // Asked before the first store read: the consensus parameters' first load
+    // asks the node with no view pinned (`crate::ask_node`). The outcome is
+    // kept for where it is used: a block the store lacks is still a 404.
+    let window = state
+        .consensus()
+        .await
+        .map(|consensus| consensus.tx_proposal_window);
     let store = state.store.clone();
     let block_header = tokio::task::spawn_blocking(move || store.get_block_header(block_number))
         .await
@@ -629,6 +633,7 @@ async fn get_proposal_graph(
 
     // NC-Max: a proposal commits `closest ..= farthest` blocks later, per the
     // chain's consensus window.
+    let window = window?;
     let earliest_commit = block_number + window.closest();
     let latest_commit = block_number + window.farthest();
 

@@ -284,10 +284,12 @@ async fn list_blocks(
         }
     }
 
-    // Before the first store read: the consensus parameters' first load asks
-    // the node with no view pinned (`crate::ask_node`), and the view pinned
-    // after it is the one every store read below shares.
-    let consensus = state.consensus().await?.clone();
+    // Asked before the first store read: the consensus parameters' first load
+    // asks the node with no view pinned (`crate::ask_node`), and the view
+    // pinned after it is the one every store read below shares. The outcome
+    // is kept for the rows, which use it ([`read_blocks`]): a list with no
+    // row answers without them, as before.
+    let consensus = state.consensus().await.cloned();
     let sync = state
         .store
         .get_sync_status()
@@ -331,7 +333,7 @@ async fn list_blocks(
         })
         .collect();
     let mut blocks = Vec::new();
-    for reads in read_blocks(&state, &consensus, rows).await? {
+    for reads in read_blocks(&state, consensus, rows).await? {
         blocks.push(answer_block(&state, reads).await?);
     }
 
@@ -692,18 +694,23 @@ fn read_block(
 }
 
 /// [`read_block`] for each of `rows` in one blocking task: one view for every
-/// row of a list.
+/// row of a list. `consensus` is the outcome of the handler's ask: a row needs
+/// the parameters, so its error is the answer where there is a row, and none
+/// where there is none.
 async fn read_blocks(
     state: &Arc<AppState>,
-    consensus: &crate::consensus::ConsensusParams,
+    consensus: Result<crate::consensus::ConsensusParams, ApiRouteError>,
     rows: Vec<(
         i64,
         ckbadger_store::CachedBlockHeader,
         Option<HardforkActivationResponse>,
     )>,
 ) -> Result<Vec<BlockReads>, ApiRouteError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let consensus = consensus?;
     let state = state.clone();
-    let consensus = consensus.clone();
     tokio::task::spawn_blocking(move || {
         rows.into_iter()
             .map(|(block_num, header, activation)| {
@@ -1159,8 +1166,9 @@ async fn get_block(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> ApiResult<BlockResponse> {
-    // Before the first store read (the list's reason).
-    let consensus = state.consensus().await?.clone();
+    // Asked before the first store read, its outcome kept for the block's
+    // reads (the list's reason): a block the store lacks is still a 404.
+    let consensus = state.consensus().await.cloned();
     match resolve_canonical_block(&state, &id).await? {
         Some((block_num, header)) => {
             let activation = {
@@ -1184,7 +1192,7 @@ async fn get_block(
             };
 
             let mut reads =
-                read_blocks(&state, &consensus, vec![(block_num, header, activation)]).await?;
+                read_blocks(&state, consensus, vec![(block_num, header, activation)]).await?;
             let reads = reads.pop().ok_or_else(|| {
                 ApiError::internal(format!("block {block_num}: its evidence was not read"))
             })?;
@@ -1884,8 +1892,12 @@ async fn get_block_proposals(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> ApiResult<BlockProposalsResponse> {
-    // Before the first store read (the proposal fees' reason).
-    let window = state.consensus().await?.tx_proposal_window;
+    // Asked before the first store read, its outcome kept for where it is used
+    // (the proposal fees' reason).
+    let window = state
+        .consensus()
+        .await
+        .map(|consensus| consensus.tx_proposal_window);
     let store = state.store.clone();
 
     let block_number: i64 = if id.starts_with("0x") {
@@ -1920,6 +1932,7 @@ async fn get_block_proposals(
             header.hash.len()
         ))
     })?;
+    let window = window?;
     let zones = state.proposal_zones.clone();
     let proposals = tokio::task::spawn_blocking(move || {
         read_block_proposals(&ckb_store, &store, &zones, window, block_number, hash)
@@ -2062,10 +2075,12 @@ async fn get_block_proposal_fees(
     // read-view middleware.
     read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<ProposalFeesResponse> {
-    // The consensus parameters before the first store read: their first load
-    // asks the node, with no view pinned (`crate::ask_node`), and the view
-    // pinned after it is the one every store read below shares.
-    let consensus = state.consensus().await?;
+    // The consensus parameters asked before the first store read: their first
+    // load asks the node, with no view pinned (`crate::ask_node`), and the view
+    // pinned after it is the one every store read below shares. The outcome is
+    // kept: an error is the answer only where the parameters are used, as
+    // before (a block the store lacks is still a 404 with the node down).
+    let consensus = state.consensus().await;
     let (block_num, header) = resolve_canonical_block(&state, &id)
         .await?
         .ok_or_else(|| ApiError::not_found("Block not found"))?;
@@ -2074,6 +2089,7 @@ async fn get_block_proposal_fees(
             "block {block_num} proposal fees are read from the node DB; configure ckb_db_path"
         ))
     })?;
+    let consensus = consensus?;
     let (window, ratio) = (
         consensus.tx_proposal_window,
         consensus.proposer_reward_ratio,
