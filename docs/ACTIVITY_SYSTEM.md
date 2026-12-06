@@ -145,7 +145,11 @@ pub struct ParticipantDelta {
   `CF_TX_ACTIONS` for information that fits in one.
 - **One matcher**: `ParticipantId::matches(&[u8; 32])` — a `Lock` compares the whole hash, a
   `LockPrefix` its first 20 bytes. Every "is this participant this address" question in the store,
-  the API and the tx-pool mirror goes through it.
+  the API and the tx-pool mirror goes through it. Its companion between two parties,
+  `ParticipantId::is_same_party`, says two whole hashes are one party when equal, two prefixes
+  when equal, and a prefix and a whole hash when the prefix is the hash's first 20 bytes: the
+  `.cell` classifier asks it whether a name's owner or manager changed, and the builder merges
+  named parties by it (store layout 15).
 - **No lock script components**: Unlike the old `OwnerActivityDelta`, `ParticipantDelta` does not carry lock_code_hash, lock_hash_type, lock_args, or peers. Lock script details are resolved from the address store at API response time; peers are all other participants in the same `TxActions` record.
 
 ### ItemDelta — Uniform Item Position Change
@@ -398,6 +402,11 @@ The builder uses an `OwnerAccum` accumulator struct per lock_hash:
    - `ProtocolDetector::name_participants(tx)` (default: none) returns the parties the protocol
      points at, with their item deltas and roles
    - Collapse repeats by id (one party may be named as both owner_to and manager_to)
+   - A named `LockPrefix` and a named `Lock` whose first 20 bytes it is are one party, named by the
+     whole hash: a `.cell` name of data layout 3 names a holder by the prefix, one of layout 4 by
+     the whole lock hash, and one transaction can do both; the merged party's item deltas are
+     summed per item (a name it gave up and received nets to nothing). A prefix that begins two
+     named whole hashes is an error naming both (a 2^-160 event)
    - A named `LockPrefix` matching exactly ONE cell owner's first 20 bytes IS that owner: its item
      deltas and roles are attached there, not emitted as a second participant for one person
    - No match → a standalone participant with ckb_delta = used_delta = 0
@@ -463,28 +472,44 @@ transaction consumes against the ones it creates, once, and that single
 named participants, the collection `AssetAction` and the per-item feed entry —
 so the two sync paths cannot disagree about what a transaction meant.
 
-| `dotcell:*` action | Collection `AssetAction` | Named participants                                                                                                              | Metadata beyond `label`/`name`/`id`/`changes` |
-| ------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `register`         | Mint                     | owner `+1` (`owner_to`), and the manager it assigns                                                                             | `to`, `manager`, `expiry`                     |
-| `register_subname` | Mint                     | same                                                                                                                            | `+ parentId`                                  |
-| `transfer`         | Transfer                 | previous owner `-1`, new owner `+1`                                                                                             | `from`, `to`                                  |
-| `list`             | Update                   | seller `-1`, the Sale Lock instance `+1`                                                                                        | `from`, `to`, `seller`, `price`               |
-| `cancel_sale`      | Update                   | Sale Lock instance `-1`, seller `+1`                                                                                            | `from`, `to`, `seller`, `price`               |
-| `buy`              | Transfer                 | Sale Lock instance `-1`, buyer `+1` (the seller is paid in a cell of their own, so it is a LOCK participant with no item delta) | `from`, `to`, `buyer`, `seller`, `price`      |
-| `renew`            | Renew                    | none                                                                                                                            | `expiryFrom`, `expiryTo`                      |
-| `edit_records`     | Update                   | none                                                                                                                            | —                                             |
-| `edit_manager`     | Update                   | new manager, role `manager_to`, NO item delta                                                                                   | `managerFrom`, `managerTo`                    |
-| `touch`            | Update                   | none                                                                                                                            | —                                             |
-| `recycle`          | Recycle                  | owner `-1`                                                                                                                      | `from`                                        |
-| `takeover`         | Mint                     | previous owner `-1`, new owner `+1`                                                                                             | `from`, `to`                                  |
-| `ring_relink`      | Update (the neighbour)   | none                                                                                                                            | — (a neighbour nothing in the tx names)       |
-| (ring root)        | — suppressed             | none                                                                                                                            | no action at all                              |
-| (ring relink)      | Update (the neighbour)   | none                                                                                                                            | none: named in its relinker's `relinked`      |
+| `dotcell:*` action  | Collection `AssetAction` | Named participants                                                                                                              | Metadata beyond `label`/`name`/`id`/`changes` |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `register`          | Mint                     | owner `+1` (`owner_to`), and the manager it assigns                                                                             | `to`, `manager`, `expiry`                     |
+| `register_subname`  | Mint                     | same                                                                                                                            | `+ parentId`                                  |
+| `transfer`          | Transfer                 | previous owner `-1`, new owner `+1`                                                                                             | `from`, `to`                                  |
+| `list`              | Update                   | seller `-1`, the Sale Lock instance `+1`                                                                                        | `from`, `to`, `seller`, `price`               |
+| `cancel_sale`       | Update                   | Sale Lock instance `-1`, seller `+1`                                                                                            | `from`, `to`, `seller`, `price`               |
+| `buy`               | Transfer                 | Sale Lock instance `-1`, buyer `+1` (the seller is paid in a cell of their own, so it is a LOCK participant with no item delta) | `from`, `to`, `buyer`, `seller`, `price`      |
+| `renew`             | Renew                    | none                                                                                                                            | `expiryFrom`, `expiryTo`                      |
+| `edit_records`      | Update                   | none                                                                                                                            | —                                             |
+| `edit_manager`      | Update                   | new manager, role `manager_to`, NO item delta                                                                                   | `managerFrom`, `managerTo`                    |
+| `touch`             | Update                   | none                                                                                                                            | —                                             |
+| `first_byte_change` | Update                   | none (only the data's first byte changed: its layout, its high bit or both; not observed)                                       | —                                             |
+| `recycle`           | Recycle                  | owner `-1`                                                                                                                      | `from`                                        |
+| `takeover`          | Mint                     | previous owner `-1`, new owner `+1`                                                                                             | `from`, `to`                                  |
+| `ring_relink`       | Update (the neighbour)   | none                                                                                                                            | — (a neighbour nothing in the tx names)       |
+| (ring root)         | — suppressed             | none                                                                                                                            | no action at all                              |
+| (ring relink)       | Update (the neighbour)   | none                                                                                                                            | none: named in its relinker's `relinked`      |
 
-Layer-2 deltas follow `owner20` uniformly, with no special case for the Sale
-Lock: while a name is listed the chain says a Sale Lock script instance owns
-it, and that instance is a cell participant of the list/buy/cancel transaction,
-so the general merge rule attaches the ±1 to it.
+Layer-2 deltas follow the name's owner field uniformly, with no special case
+for the Sale Lock: while a name is listed the chain says a Sale Lock script
+instance owns it, and that instance is a cell participant of the
+list/buy/cancel transaction, so the general merge rule attaches the ±1 to it.
+
+The owner and manager fields are as wide as the name's data layout stores them
+(store layout 15, lane "protocol drift", V): the first 20 bytes of a lock hash
+under layout 3 (first byte 0x03 or 0x83), the whole lock hash under layout 4
+(0x04 or 0x84). Each party is named at that width (`LockPrefix`, `Lock`); a
+listed layout 4 name's owner is the Sale Lock cell's whole script hash. Whether
+the owner or the manager changed is `ParticipantId::is_same_party`, so a name
+rewritten from layout 3 into layout 4 by its owner moves nobody. A
+transition's `changes` lists the fields that changed (`owner`, `manager`,
+`expiry`, `records`, `next`, in that order) and then the data's first byte:
+`layout` when its layout changed, `high_bit` when its high bit did. The first
+byte's changes never decide the action while a field changed (a renew from
+0x84 to 0x04 is a renew, a relinked predecessor that loses the high bit is
+still its registration's ring link); a rewrite of the first byte alone is
+`first_byte_change`.
 
 The collection feed entry is derived from the `dotcell:*` actions already
 written to `CF_TX_ACTIONS`, by `build_dotcell_tx_activity_entry`, in both sync
