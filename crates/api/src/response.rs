@@ -544,12 +544,14 @@ pub struct ScriptVersionDetailResponse {
     pub script_kind: Option<String>,
     pub website: Option<String>,
     pub deprecated: bool,
-    /// Whether the registry names this version (`utils::is_registered_version`,
-    /// the one decision: it is registered under a hash type, the list
-    /// `/hardforks` states as a marker's `hashTypes`). `false` for a binary the
-    /// chain delivered under the family's Type ID that the registry does not
-    /// list: it is the family's version by its Type ID lineage, observed on
-    /// chain, and not in the registry.
+    /// Whether the registry lists this version for the family whose page
+    /// lists it: it is registered under a hash type (the list `/hardforks`
+    /// states as a marker's `hashTypes`) AND it is a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X;
+    /// a family lists only its own versions, so the second half holds).
+    /// `false` for a binary the chain delivered under the family's Type ID
+    /// that the registry does not list: it is the family's version by its
+    /// Type ID lineage, observed on chain, and not in the registry.
     pub registered: bool,
     pub canonical_reference_hash: Option<String>,
     pub canonical_hash_type: Option<String>,
@@ -571,6 +573,22 @@ pub struct ScriptVersionDetailResponse {
     /// registered Type ID deployed.
     #[serde(default)]
     pub deployed_under_other_families: Vec<ScriptDeploymentUnderOtherFamilyResponse>,
+}
+
+/// The family of a binary an answer states a `registered` flag of, where it
+/// is another family's than the reference's (protocol drift round, lane U,
+/// sixth dispatch; `utils::other_family`, lane X's rule): with it, an answer
+/// whose `registered` is `false` tells another family's binary from one the
+/// registry lists nowhere (`otherFamily: null`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherFamilyResponse {
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub family_id: String,
+    /// The family's name (its row's). Never null as built: a family with no
+    /// row is the store contradicting itself (a 500).
+    pub family_name: Option<String>,
 }
 
 /// One deployment of a family's version under another family's registered
