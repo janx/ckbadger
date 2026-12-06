@@ -210,6 +210,59 @@ describe('CodeCellBoard', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(fullText(/Version 1 · not in the registry/))).toBeNull();
   });
+  // Lane U's third follow-up (BRIEF-8): since lane X `registered: false` is also said of a binary
+  // the registry lists under ANOTHER family that the Type ID ran (testnet's USDI Asset Type ID ran
+  // the xUDT binary first, at block 15,069,956: its code cell page drew "not in the registry" of
+  // it, measured by the lead). With `otherFamily` the row says whose binary it is, in lane X's
+  // words, and never "not in the registry"; with none, the tag as before. The lineage entry follows
+  // the contract of lane-u/BRIEF-7.md (`otherFamily: { familyId, familyName | null } | null`), to
+  // be replaced by the API's own answer.
+  it('says of a lineage version that is another family’s binary whose it is, never "not in the registry"', () => {
+    const [first, second, third] = cell.codeCell!.typeIdVersions;
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          codeCell: {
+            ...cell.codeCell!,
+            typeIdVersions: [
+              {
+                ...first,
+                registered: false,
+                otherFamily: { familyId: 'xudt', familyName: 'xUDT' },
+              },
+              { ...second, registered: false, otherFamily: null },
+              {
+                ...third,
+                registered: false,
+                otherFamily: { familyId: 'no-name', familyName: null },
+              },
+            ],
+          },
+        }}
+      />
+    );
+    const others = screen.getAllByTestId('type-id-version-other-family');
+    expect(others).toHaveLength(2);
+    expect(others[0]).toHaveTextContent(/^xUDT's binary$/);
+    expect(others[0].querySelector('a')).toHaveAttribute('href', '/mainnet/scripts/xUDT');
+    expect(others[0]).toHaveAttribute(
+      'title',
+      'The registry lists this binary under another family, xUDT.'
+    );
+    // a family with no name: its binary by its hash, lane X's fallback; the title names its id
+    expect(others[1]).toHaveTextContent(third.versionHash);
+    expect(others[1]).toHaveAttribute(
+      'title',
+      'The registry lists this binary under another family, no-name.'
+    );
+    // the one binary the registry lists nowhere keeps the tag
+    expect(screen.getAllByTestId('type-id-version-unlisted')).toHaveLength(1);
+    expect(screen.queryByText(fullText(/Version 1 · not in the registry/))).toBeNull();
+    expect(
+      screen.getByText(fullText(/^Version 2 · these bytes · not in the registry$/))
+    ).toBeInTheDocument();
+  });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.
     const parts = elfParts({ ...cell, data: `0x${'00'.repeat(144)}` } as Cell);

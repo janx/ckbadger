@@ -5,6 +5,7 @@ import { DetailSection } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { AppLink } from '@/components/ui/app-link';
+import Link from '@/components/ui/link';
 import { Chart } from '@/components/ui/chart';
 import type {
   ScriptCodeClassTotalApi,
@@ -89,6 +90,32 @@ export const NOT_IN_REGISTRY = 'not in the registry';
 /** The title of a [`NOT_IN_REGISTRY`] tag. */
 export const NOT_IN_REGISTRY_TITLE =
   'Observed on chain; the registry this explorer reads does not list this binary.';
+
+/**
+ * "xUDT's binary", the family linked (lane X's words, from the family page): a binary the
+ * registry lists under another family than the one in question. With no family name, the binary by
+ * its hash, as the family page writes it.
+ */
+export function OtherFamilyBinary({
+  other,
+}: {
+  other: { familyName: string | null; versionHash: string };
+}) {
+  if (!other.familyName) return <>{other.versionHash}</>;
+  return (
+    <>
+      <Link href={`/scripts/${encodeURIComponent(other.familyName)}`} look="inline">
+        {other.familyName}
+      </Link>
+      {"'s binary"}
+    </>
+  );
+}
+
+/** The title of an [`OtherFamilyBinary`] in place of a [`NOT_IN_REGISTRY`] tag: the fact, whole. */
+export function otherFamilyTitle(other: { familyId: string; familyName: string | null }): string {
+  return `The registry lists this binary under another family, ${other.familyName ?? other.familyId}.`;
+}
 
 /**
  * Why a script's code cannot change, in the Code column's words ("code cell unspendable · pinned

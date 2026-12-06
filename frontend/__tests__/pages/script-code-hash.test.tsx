@@ -210,6 +210,36 @@ describe('ScriptByCodeHashPage', () => {
     }
   });
 
+  // Lane U's third follow-up (BRIEF-8): a Type ID the registry gives one family can resolve to a
+  // binary it lists under another (lane X: also `registered: false`). Where the lookup names that
+  // family (`otherFamily`, the contract of lane-u/BRIEF-7.md, to be replaced by the API's own
+  // answer), the row says whose binary it is in lane X's words, never "not in the registry".
+  it('says whose binary the pair resolves to where it is another family’s', async () => {
+    const lookup = vi.mocked(api.lookupScripts).getMockImplementation()!;
+    vi.mocked(api.lookupScripts).mockImplementation(async (scripts) => {
+      const response = await lookup(scripts);
+      const key = scriptLookupKey(mockCodeHash, 'type');
+      return {
+        ...response,
+        [key]: {
+          ...response[key],
+          registered: false,
+          otherFamily: { familyId: 'xudt', familyName: 'xUDT' },
+        },
+      };
+    });
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    const table = await screen.findByRole('table', { name: 'Code versions' });
+    const other = await within(table).findByTestId('code-hash-other-family');
+    expect(other).toHaveTextContent(/^xUDT's binary$/);
+    expect(other).toHaveAttribute(
+      'title',
+      'The registry lists this binary under another family, xUDT.'
+    );
+    expect(other.closest('td')).toHaveTextContent(mockCodeHash);
+    expect(within(table).queryByText('not in the registry')).toBeNull();
+  });
+
   // Polish lane O (4.8): a code hash one script uses lands on its pair's page, whose head facts
   // read a family's usage, a read the page never makes by code hash: they said "unavailable" for
   // every pair. They are the pair's own lookup's (15 live cells, 250 CKB in the fixture).
