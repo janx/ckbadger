@@ -564,7 +564,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
     expect(screen.queryByTestId('cell-inventory')).toBeNull();
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
-      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account\.$/
     );
     expect(api.getItemProtocol).not.toHaveBeenCalled();
   });
@@ -573,25 +573,26 @@ describe('CellInventoryLine (lane U, U6)', () => {
   // that the protocol's read refused is an ordinary cell (ruling A: no item, no link) that says
   // under which protocol it is, that this explorer could not read it as that protocol's item, and
   // why, in the read's own words. The answers are the API's own (`fixtures/item-display`, written
-  // by `api_unreadable_protocol_cells`).
+  // by `api_unreadable_protocol_cells`). Re-pinned (the gate's D2, 2026-12-06): each sentence ends
+  // with a full stop, as the DAS root's does.
   it.each([
     [
       'an unreadable Spore',
       unreadableSpore,
       'Spore',
-      'This cell carries the type script Spore. This explorer could not read it as a Spore: data (8 bytes) is not a SporeData table',
+      'This cell carries the type script Spore. This explorer could not read it as a Spore: data (8 bytes) is not a SporeData table.',
     ],
     [
       'an unreadable m-NFT class',
       unreadableClass,
       'm-NFT Class',
-      'This cell carries the type script m-NFT Class. This explorer could not read it as an m-NFT class: data (1 bytes) is not m-NFT class data',
+      'This cell carries the type script m-NFT Class. This explorer could not read it as an m-NFT class: data (1 bytes) is not m-NFT class data.',
     ],
     [
       'a .cell name without its records witness',
       dotcellNoWitness,
       'Cells Account',
-      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: no witness at its output index',
+      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: no witness at its output index.',
     ],
     [
       // the testnet case (block 23,206,788): the same cell with the API's `unreadable` for a name
@@ -611,7 +612,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
         },
       },
       'Cells Account',
-      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
+      'This cell carries the type script Cells Account. This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84).',
     ],
   ])(
     'says %s is under its protocol, was not read as its item, and why',
@@ -627,7 +628,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
   it('says the DAS root AccountCell is the protocol’s own cell, not a read that failed', () => {
     view(dasRootFromItemDisplay, { typeName: '.bit Account' });
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
-      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account\.$/
     );
     expect(screen.getByTestId('cell-kind')).not.toHaveTextContent('could not read');
   });
