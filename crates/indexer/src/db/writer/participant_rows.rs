@@ -52,19 +52,25 @@ pub fn addr_tx_rows(
     Ok(rows)
 }
 
-/// The prefixes of participants that hold no cell in this transaction.
+/// The 20-byte prefix of every participant that holds no cell in this
+/// transaction: a party a protocol named, by a 20-byte prefix (a `.cell` name
+/// of data layout 3) or by a whole lock hash (a `.cell` name of layout 4, a
+/// frozen holder reading back, store layout 15).
 ///
-/// These are the participations `addr_balance.txs_count` cannot see, so they are
-/// what `CF_ADDR_PREFIX_STATS` counts.
+/// These are the participations `addr_balance.txs_count` cannot see, so they
+/// are what `CF_ADDR_PREFIX_STATS` counts, under the party's first 20 bytes;
+/// `CkbadgerStore::address_tx_count` adds the two, so an address's count is
+/// the rows its transaction list pages through: its `addr_txs` rows (a
+/// whole-hash named party's among them) and its prefix's `addr_txs_by_prefix`
+/// rows. The ONE counting of named participations: live sync and bulk build
+/// call it.
 pub fn standalone_prefixes(actions: &TxActions, io: &[ParticipantIo]) -> Vec<[u8; 20]> {
     actions
         .participants
         .iter()
         .zip(io)
-        .filter_map(|(p, io)| match p.id {
-            ParticipantId::LockPrefix(pf) if !io.has_inputs && !io.has_outputs => Some(pf),
-            _ => None,
-        })
+        .filter(|(_, io)| !io.has_inputs && !io.has_outputs)
+        .map(|(p, _)| p.id.prefix20())
         .collect()
 }
 

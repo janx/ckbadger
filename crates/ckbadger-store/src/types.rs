@@ -3039,8 +3039,9 @@ impl ParticipantDelta {
 
 /// 按 20 字节前缀记录的参与统计（domain，`CF_ADDR_PREFIX_STATS`）。
 ///
-/// 只统计"被协议指名、且在这笔交易里没有任何 cell"的参与（独立前缀参与方）；
-/// 有 cell 的参与仍然由 `addr_balance.txs_count` 计数。两者相加的唯一求和点是
+/// 只统计"被协议指名、且在这笔交易里没有任何 cell"的参与（独立参与方：以前缀指名，
+/// 或以完整 lock hash 指名，记在其前 20 字节下；store layout 15）；有 cell 的参与仍然
+/// 由 `addr_balance.txs_count` 计数。两者相加的唯一求和点是
 /// [`crate::store::CkbadgerStore::address_tx_count`]。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AddrPrefixStats {
