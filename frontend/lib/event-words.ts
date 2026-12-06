@@ -87,12 +87,22 @@ export function standardProtocol(standard: string): ThingProtocol {
 /**
  * The explorer's words for a transaction that made an item's cell one this explorer could not read
  * (protocol drift round, lane U): the item is at its last readable state since, never burned or
- * recycled. It is no protocol's event, so it is one phrase for every protocol and every feed: the
- * API's item action `unread` (an item's feed and versions), the collection context's `unread`
- * count, and the indexer's `.cell` action `unread` (the global feed, a transaction's page, the
- * pool view).
+ * recycled. It is no protocol's event, so it is one phrase for every protocol where the subject is
+ * the item: the API's item action `unread` (an item's feed and versions), the collection context's
+ * `unread` count, and the indexer's `.cell` action `unread` in a name's own feed. Where that action
+ * names a transaction, its words are `UNREAD_TRANSACTION_WORDS`.
  */
 export const UNREAD_WORDS = 'Unreadable to this explorer';
+
+/**
+ * The words of the indexer's `.cell` action `unread` where it names a TRANSACTION (the
+ * transaction page's headline and protocol actions, the global feed's head and lines, the pool
+ * view; the gate's D1, 2026-12-06): what the transaction did, so ".cell · {words}" is never read
+ * as the transaction being unreadable (it is the cell it made that this explorer could not read).
+ * The unread note says the same of the transaction ("consumed its cell and created a cell this
+ * explorer could not read"). An item's own feed and a collection's counts keep `UNREAD_WORDS`.
+ */
+export const UNREAD_TRANSACTION_WORDS = 'Created a cell this explorer could not read';
 
 /**
  * A `.cell` name's protocol actions in the boards' voice (".cell · register" read beside
@@ -133,6 +143,14 @@ export function dotcellActionWord(action: string): string {
   if (!Object.prototype.hasOwnProperty.call(DOTCELL_ACTION_WORDS, action))
     throw new Error(`event words: unknown .cell action "${action}"`);
   return DOTCELL_ACTION_WORDS[action as keyof typeof DOTCELL_ACTION_WORDS];
+}
+
+/**
+ * A `.cell` action's word where it names a transaction: the action's own word, but for `unread`,
+ * whose words there say what the transaction did (`UNREAD_TRANSACTION_WORDS`).
+ */
+export function dotcellTransactionWord(action: string): string {
+  return action === 'unread' ? UNREAD_TRANSACTION_WORDS : dotcellActionWord(action);
 }
 
 /**

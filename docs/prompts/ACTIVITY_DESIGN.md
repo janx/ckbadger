@@ -40,7 +40,8 @@ CKB delta is a **dimension**, not a classification. A DAO deposit has `ckb_delta
 
 **Who is a participant.** A participant is any party the transaction affects: the holder of a lock
 on one of its cells, and the party a protocol _names_ in cell data or script args — by a full lock
-hash, or by the first 20 bytes of one. A named party is a participant whether or not it happened
+hash, or by the first 20 bytes of one. A prefix and the full lock hash it begins are one party. A
+named party is a participant whether or not it happened
 to hold a cell; when it did not, its CKB position is exactly zero. Nothing is invented — the zero
 is what happened. A named party that turns out to be one of the cell holders is not a second
 participant: it _is_ that one, with the protocol's item changes and roles attached.
@@ -65,6 +66,9 @@ Layer 2 records **only position changes** (delta != 0):
 #### What Layer 2 does NOT record
 
 - **delta=0 interactions** — If a participant still holds the same item after the transaction (e.g., patting a pet, updating .bit records, requesting DAO withdrawal), their balance sheet didn't change. The interaction is an item action interpreted at Layer 3.
+
+- **An item whose cell the index can no longer read** — an unknown is not a change. A re-read is
+  the late consume of the frozen state.
 
 - **DAO operations** — A DAO cell is CKB in a different state (locked vs free), not a separate item in the portfolio. The CKB movement is captured at Layer 1; the protocol semantics belong at Layer 3.
 
@@ -106,6 +110,9 @@ Layer 1:  +500 CKB              <- explains HOW MUCH CKB changed
 ```
 
 All three layers are simultaneously true and should be simultaneously visible to the user.
+
+A contract's rule is an observation of a binary, not an invariant of the index, unless the binary
+is fixed by a data hash and its source is read.
 
 #### Catch-All Entries
 

@@ -20,12 +20,13 @@ export function withArticle(protocol: string): string {
 /**
  * The cell page's sentence after a cell's type script: that this explorer could not read it as
  * that protocol's item, and why; or, for the protocol's own cell that is never an item (the DAS
- * root AccountCell), what it is: not a read that failed.
+ * root AccountCell), what it is: not a read that failed. A sentence, so it ends with a full stop
+ * (the gate's D2, 2026-12-06); no reason the read writes ends with one of its own.
  */
 export function unreadableSentence(unreadable: UnreadableCell): string {
   return unreadable.infrastructure
-    ? `It is the ${unreadable.protocol} protocol’s own cell, not an item: ${unreadable.reason}`
-    : `This explorer could not read it as ${withArticle(unreadable.protocol)}: ${unreadable.reason}`;
+    ? `It is the ${unreadable.protocol} protocol’s own cell, not an item: ${unreadable.reason}.`
+    : `This explorer could not read it as ${withArticle(unreadable.protocol)}: ${unreadable.reason}.`;
 }
 
 /** A cell row's word for such a cell (an address's cell rows, from `unreadable`). */

@@ -70,7 +70,8 @@ describe('the cell page of the DAS root AccountCell, fed the API’s answer', ()
     // the registry's name is read first ("This cell carries a type script" meanwhile)
     await screen.findByRole('link', { name: '.bit Account' });
     expect(screen.getByTestId('cell-kind')).toHaveTextContent(
-      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account$/
+      // re-pinned (the gate's D2, 2026-12-06): the sentence ends with a full stop
+      /^This cell carries the type script \.bit Account\. It is the \.bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account\.$/
     );
     expect(screen.queryByTestId('cell-inventory-error')).toBeNull();
     expect(screen.queryByTestId('cell-inventory')).toBeNull();

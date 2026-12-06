@@ -48,17 +48,20 @@ describe('the words of what the read could not read (lane U)', () => {
       '.cell name',
       'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
     );
+    // re-pinned (the gate's D2, 2026-12-06): the cell page's sentence ends with a full stop
     expect(unreadableSentence(firstByte0x05)).toBe(
-      'This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
+      'This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84).'
     );
+    // a row's mark is no sentence: no stop
     expect(unreadableRowWords(firstByte0x05)).toBe(
       'not read as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
     );
   });
   it('says the DAS root AccountCell is the protocol’s own cell, not a read that failed', () => {
     const root = reason('.bit AccountCell', 'DAS root AccountCell, not an account', true);
+    // re-pinned (the gate's D2, 2026-12-06): the cell page's sentence ends with a full stop
     expect(unreadableSentence(root)).toBe(
-      'It is the .bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account'
+      'It is the .bit AccountCell protocol’s own cell, not an item: DAS root AccountCell, not an account.'
     );
     expect(unreadableRowWords(root)).not.toContain('not read');
   });
