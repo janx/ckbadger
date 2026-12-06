@@ -105,7 +105,7 @@ fn fixture(upgraded: bool) -> (Chain, Vec<BlockResponseWithCycles>) {
 /// the script list refuses a registered reference with cells and no binding.
 /// Written after the sync, so the family rows do not count the default lock's
 /// cells (no route this test asks reads them).
-fn genesis_default_lock(store: &ckbadger_store::CkbadgerStore) {
+pub(crate) fn genesis_default_lock(store: &ckbadger_store::CkbadgerStore) {
     let default_lock = default_lock_code_hash();
     let (binary, _) = store
         .list_script_versions()

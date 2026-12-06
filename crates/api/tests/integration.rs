@@ -16,6 +16,7 @@ mod api_collection_feed;
 mod api_dao;
 mod api_dao_consumed_cells;
 mod api_dao_unspendable;
+mod api_dotcell_layouts;
 mod api_fiber;
 mod api_forks;
 mod api_frontend_formats;

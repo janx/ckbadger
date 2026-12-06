@@ -1216,7 +1216,9 @@ fn rpc_script(script: &Script) -> ckb_store_reader::RpcScript {
 }
 
 /// The node's answer for a transaction of the chain.
-fn rpc_tx(tx: &ckbadger_indexer::rpc::TransactionView) -> ckb_store_reader::RpcTransactionView {
+pub(crate) fn rpc_tx(
+    tx: &ckbadger_indexer::rpc::TransactionView,
+) -> ckb_store_reader::RpcTransactionView {
     ckb_store_reader::RpcTransactionView {
         hash: tx.hash.clone(),
         version: tx.version.clone(),
@@ -1247,7 +1249,7 @@ fn rpc_tx(tx: &ckbadger_indexer::rpc::TransactionView) -> ckb_store_reader::RpcT
     }
 }
 
-fn hash32(hex_hash: &str) -> [u8; 32] {
+pub(crate) fn hash32(hex_hash: &str) -> [u8; 32] {
     hex::decode(hex_hash.trim_start_matches("0x"))
         .unwrap()
         .try_into()
@@ -1257,9 +1259,9 @@ fn hash32(hex_hash: &str) -> [u8; 32] {
 /// The node of a chain whose pool holds one pending transaction: every
 /// committed transaction answers with its block, the pending one as
 /// pending.
-struct ChainPool {
-    lookups: std::collections::HashMap<[u8; 32], ckbadger_api::pool::PoolTxLookup>,
-    pending: [u8; 32],
+pub(crate) struct ChainPool {
+    pub(crate) lookups: std::collections::HashMap<[u8; 32], ckbadger_api::pool::PoolTxLookup>,
+    pub(crate) pending: [u8; 32],
 }
 
 #[async_trait::async_trait]

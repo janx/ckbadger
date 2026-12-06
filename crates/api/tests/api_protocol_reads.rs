@@ -29,6 +29,14 @@ pub(crate) const DELIVERED_CELL_TX: [u8; 32] = [0xb1; 32];
 /// Type ID held, lane X).
 const XUDT_BINARY: &str = "50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95";
 const OTHER_FAMILY_BLOCK: i64 = 23_201_600;
+/// The binary testnet's `.cell` Type ID runs since block 23,213,534, in the
+/// code cell `0x188d2103…:0` (`docs/metadata/scripts/dotcell-account.toml`,
+/// listed since lane "protocol drift", V, with the two before it).
+const DOTCELL_TESTNET_SINCE_23213534: &str =
+    "ae2f3f10432e7635774b5a2cd9f9496482db53d001fff2461f54358d245d94e5";
+const SINCE_23213534_BLOCK: i64 = 23_213_534;
+const SINCE_23213534_CELL_TX: &str =
+    "188d2103c980b03d5eca008f30686e2fb92c34894467431b08e557971ca3cd93";
 const OTHER_FAMILY_CELL_TX: [u8; 32] = [0xc1; 32];
 
 fn bytes(hex_str: &str) -> Vec<u8> {
@@ -50,6 +58,9 @@ pub(crate) enum DotCellTypeId {
     /// The chain replaced its binary with one the registry lists under
     /// another family (the xUDT binary).
     OtherFamily,
+    /// Its code cell holds the binary it runs on testnet since block
+    /// 23,213,534 ([`DOTCELL_TESTNET_SINCE_23213534`]), as the chain has it.
+    Since23213534,
 }
 
 /// A testnet store as label import and the indexer leave it: the bundled
@@ -106,6 +117,22 @@ pub(crate) fn dotcell_testnet_store(state: DotCellTypeId) -> Arc<CkbadgerStore> 
                 &DELIVERED_CELL_TX,
                 0,
                 &code_cell_row(&DELIVERED, true, &secp, 1, &[0x21; 20]),
+            );
+        }
+        DotCellTypeId::Since23213534 => {
+            let binary = bytes(DOTCELL_TESTNET_SINCE_23213534);
+            let mut version = store.get_script_version(&binary).unwrap().unwrap();
+            version
+                .type_id_deployments
+                .push((reference.clone(), SINCE_23213534_BLOCK));
+            batch.put_script_version(&binary, &version);
+            batch.put_script_reference_to_version(1, &reference, &binary);
+            let cell_tx: [u8; 32] = bytes(SINCE_23213534_CELL_TX).try_into().unwrap();
+            batch.put_live_code_cell(
+                &reference,
+                &cell_tx,
+                0,
+                &code_cell_row(&binary, true, &secp, 1, &[0x21; 20]),
             );
         }
         DotCellTypeId::OtherFamily => {
@@ -449,4 +476,46 @@ async fn f11_names_another_familys_binary_as_that_familys() {
             hex0x(&OTHER_FAMILY_CELL_TX)
         )]
     );
+}
+
+/// Lane "protocol drift", V, second dispatch: testnet's `.cell` Type ID as
+/// the chain has it since block 23,213,534 runs the binary
+/// [`DOTCELL_TESTNET_SINCE_23213534`], which the registry lists for the
+/// family since lane V's first dispatch (with the two binaries before it,
+/// each `binary_pairs = "unread"`: their data-hash pairs are not `.cell`'s).
+/// The route answers it `registered: true` of `.cell`'s family, and F11
+/// passes on it: the inconclusive F11 gave every testnet store (the registry
+/// listed one testnet binary, of 2026-09-23) is not the standing state of a
+/// testnet store synced with this read.
+#[tokio::test]
+async fn f11_passes_on_the_binary_testnets_dotcell_type_id_runs_since_block_23213534() {
+    use ckbadger_indexer::verify::api_checks::ProtocolBinariesRegistered;
+    use ckbadger_indexer::verify::checks::CheckStatus;
+    let store = dotcell_testnet_store(DotCellTypeId::Since23213534);
+    let app = testnet_router(store.clone()).await;
+    let (status, answer) = get_json(&app, "/protocol-reads").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        protocol(&answer, "dotcell-account")["references"][0]["binary"],
+        serde_json::json!({
+            "versionHash": format!("0x{DOTCELL_TESTNET_SINCE_23213534}"),
+            "registered": true,
+            "familyId": "dotcell-account",
+            "codeCell": {
+                "txHash": format!("0x{SINCE_23213534_CELL_TX}"),
+                "outputIndex": 0,
+                "blockNumber": SINCE_23213534_BLOCK,
+            },
+        }),
+        "{answer}"
+    );
+    let f11 = crate::api_verify::run_check_on_real_router(
+        testnet_router(store).await,
+        Box::new(ProtocolBinariesRegistered),
+    )
+    .await
+    .unwrap();
+    assert_eq!(f11.status, CheckStatus::Pass, "{f11:?}");
+    assert_eq!(f11.items_checked, 1, "{f11:?}");
+    assert!(f11.findings.is_empty(), "{f11:?}");
 }
