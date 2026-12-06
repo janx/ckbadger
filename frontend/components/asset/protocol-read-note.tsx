@@ -5,6 +5,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { StatusNote } from '@/components/ui/status-note';
 import { formatCount } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
+import { NoBreak } from '@/components/ui/no-break';
 import { retryTransientOnly } from '@/lib/query-client';
 
 /** `/protocol-reads`: the protocols this explorer reads as items here, and what each could not read. */
@@ -78,7 +79,13 @@ export function ProtocolReadNote({
         <Fragment key={`${reason.reasonCode}:${reason.detail}`}>
           {i > 0 && '; '}
           {reason.reason}
-          {several && <> ({unitText(formatCount(reason.total, 'cell'))})</>}
+          {/* the count in its parentheses, one unbreakable unit: a line never ends on "(" */}
+          {several && (
+            <>
+              {' '}
+              <NoBreak>({unitText(formatCount(reason.total, 'cell'))})</NoBreak>
+            </>
+          )}
         </Fragment>
       ))}
       .
