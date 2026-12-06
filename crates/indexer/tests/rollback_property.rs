@@ -18293,3 +18293,168 @@ async fn a_token_minted_while_its_class_cell_is_unreadable_is_counted_under_its_
     )
     .await;
 }
+
+// ---------------------------------------------------------------------------
+// The live path's `.bit` one-batch skip never skips (lane "protocol drift",
+// S, round 3: the owner's "2 按你的建议")
+// ---------------------------------------------------------------------------
+
+/// Where, relative to the transaction that creates a `.bit` account's cell
+/// again, the account's live cell A is consumed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConsumeOrder {
+    /// A consumed by an earlier transaction of the same block.
+    BeforeInOneBlock,
+    /// A consumed by the transaction that creates the account again.
+    InTheTransaction,
+    /// A consumed by a later transaction of the same block (the account
+    /// created again first, a second live cell of it).
+    AfterInOneBlock,
+    /// A consumed in the block before the one that creates the account again.
+    BeforeInTheBlockBefore,
+    /// A consumed in the block after the one that creates the account again.
+    AfterInTheBlockAfter,
+}
+
+const CONSUME_ORDERS: [ConsumeOrder; 5] = [
+    ConsumeOrder::BeforeInOneBlock,
+    ConsumeOrder::InTheTransaction,
+    ConsumeOrder::AfterInOneBlock,
+    ConsumeOrder::BeforeInTheBlockBefore,
+    ConsumeOrder::AfterInTheBlockAfter,
+];
+
+/// Block 1 creates the `.bit` account's cell A (0x61, transaction 0x7101);
+/// then A's consume (0x72a1 or 0x73a1, nothing created) and the account's
+/// creation again for 0x62 (0x72b1 or 0x73b1) in `order`; in
+/// [`ConsumeOrder::InTheTransaction`] one transaction, 0x7201, does both.
+fn dotbit_consume_order_chain(order: ConsumeOrder) -> Vec<BlockResponseWithCycles> {
+    let shape = unread_shape(UnreadItem::DotbitAccount);
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..6).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut first = shape.created.clone();
+    first.push(plain(FUND - 2_001, 0x20));
+    chain.push(
+        t(1),
+        vec![tx(
+            0x7101,
+            vec![funding(0)],
+            first,
+            shape.creation_witnesses.clone(),
+        )],
+    );
+    let consume = |tag: u16, funding_index: u32| {
+        tx(
+            tag,
+            vec![input(tx_hash(0x7101), 0), funding(funding_index)],
+            vec![plain(FUND, 0x30 + funding_index as u8)],
+            vec!["0x".to_string(); 2],
+        )
+    };
+    let create_again = |tag: u16, funding_index: u32| {
+        tx(
+            tag,
+            vec![funding(funding_index)],
+            vec![
+                readable_item_cell(UnreadItem::DotbitAccount, 0x62),
+                plain(FUND - 1_001, 0x30 + funding_index as u8),
+            ],
+            reread_witnesses(UnreadItem::DotbitAccount),
+        )
+    };
+    match order {
+        ConsumeOrder::BeforeInOneBlock => {
+            chain.push(t(2), vec![consume(0x72a1, 1), create_again(0x72b1, 2)]);
+        }
+        ConsumeOrder::InTheTransaction => {
+            chain.push(
+                t(2),
+                vec![tx(
+                    0x7201,
+                    vec![input(tx_hash(0x7101), 0), funding(1)],
+                    vec![
+                        readable_item_cell(UnreadItem::DotbitAccount, 0x62),
+                        plain(FUND - 1, 0x31),
+                    ],
+                    reread_witnesses(UnreadItem::DotbitAccount),
+                )],
+            );
+        }
+        ConsumeOrder::AfterInOneBlock => {
+            chain.push(t(2), vec![create_again(0x72b1, 2), consume(0x72a1, 1)]);
+        }
+        ConsumeOrder::BeforeInTheBlockBefore => {
+            chain.push(t(2), vec![consume(0x72a1, 1)]);
+            chain.push(t(3), vec![create_again(0x73b1, 2)]);
+        }
+        ConsumeOrder::AfterInTheBlockAfter => {
+            chain.push(t(2), vec![create_again(0x72b1, 2)]);
+            chain.push(t(3), vec![consume(0x73a1, 1)]);
+        }
+    }
+    chain.blocks
+}
+
+/// The live path's `should_consume_dotbit_account` (the one-batch skip of
+/// a `.bit` consume when the batch creates the account again later) answers
+/// "consume" for every order a batch can hold: A's consume before, in and
+/// after the transaction that creates the account again, in one block and
+/// in two blocks, the whole chain in one live batch. Proved by the rows: the
+/// live path in one batch writes the store the bulk sync (which has no such
+/// skip) and the live path a block a batch write, and where A's consume
+/// comes before the account's creation again, that creation is a Mint over a
+/// row A's consume left not live (a skipped consume would have left the row
+/// live, and the creation a transfer). Its rollback byte-equal.
+#[tokio::test]
+async fn the_live_dotbit_consume_is_never_skipped_whatever_the_order_in_a_batch() {
+    use ckbadger_store::types::AssetAction;
+    let id = unread_shape(UnreadItem::DotbitAccount).id;
+    let mut failures = Vec::new();
+    for order in CONSUME_ORDERS {
+        let chain = dotbit_consume_order_chain(order);
+        let tip = chain.len() - 1;
+        let outcome = std::panic::AssertUnwindSafe(async {
+            let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, tip)
+                .await
+                .unwrap_or_else(|stops| panic!("{order:?}: {stops}"));
+            // Where A's consume comes before the account's creation again,
+            // a skipped consume would leave the row live and make that
+            // creation a transfer; a consume makes it a Mint.
+            let created_after_the_consume = match order {
+                ConsumeOrder::BeforeInOneBlock => Some(0x72b1),
+                ConsumeOrder::BeforeInTheBlockBefore => Some(0x73b1),
+                _ => None,
+            };
+            if let Some(tag) = created_after_the_consume {
+                for (path, store) in [
+                    ("bulk", &bulk.domain),
+                    ("live, a block a batch", &per_block.domain),
+                    ("live, one batch", &one_batch.domain),
+                ] {
+                    assert_eq!(
+                        store.get_dotbit_item_action(&id, &tx_hash(tag), 0).unwrap(),
+                        AssetAction::Mint,
+                        "{order:?}, {path}: the creation again after A's consume"
+                    );
+                }
+            }
+            assert_three_ways_write_one_store_at(
+                &format!("{order:?}: "),
+                &bulk,
+                &per_block,
+                &one_batch,
+            );
+            assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1]).await;
+        });
+        if let Err(panic) = futures::FutureExt::catch_unwind(outcome).await {
+            let message = panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            failures.push(message);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
