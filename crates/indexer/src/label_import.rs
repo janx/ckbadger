@@ -976,42 +976,21 @@ fn registered_versions(
     Ok(versions)
 }
 
-/// Binaries already attributed by Type ID lineage to another family. Metadata
-/// that lists the same data hash under a different family must yield — lineage
-/// owns attribution — instead of failing startup or stealing the family_id.
-fn type_id_lineage_owns_binary(
-    store: &CkbadgerStore,
-    version: &ckbadger_store::ScriptVersionInfo,
-    owner_family: &str,
-) -> Result<bool> {
-    if version.type_id_deployments.is_empty() {
-        return Ok(false);
-    }
-    let mut registered_to_owner = std::collections::HashSet::new();
-    for (_, other) in store.list_script_versions()? {
-        if other.family_id.as_deref() != Some(owner_family) {
-            continue;
-        }
-        for (reference, kind) in &other.registered_references {
-            if *kind == 1 {
-                registered_to_owner.insert(reference.clone());
-            }
-        }
-    }
-    Ok(version
-        .type_id_deployments
-        .iter()
-        .any(|(reference, _)| registered_to_owner.contains(reference)))
-}
-
-/// Returns binaries that metadata wants to register but Type ID lineage already
-/// bound to a different family. Callers must skip importing those hashes.
+/// Refuses a binary the active registry lists under `family` that the store
+/// holds under another family: a family move, which the store's rows (its
+/// version row, its indexes, what each family counted) were not written for.
+/// The store's family may be one the registry gave or one Type ID lineage gave
+/// while the registry listed the binary nowhere (the first registered Type ID
+/// to deploy it); either way a store rebuilt with the edited registry holds the
+/// registry's family from the first block, so the refusal names the rebuild
+/// (protocol drift round 2, lane X2: label import yielded to a lineage family
+/// with a WARN, keeping a family a rebuild would not give). Listing a binary
+/// under the family the store holds it under is no move and passes.
 fn validate_existing_family(
     store: &CkbadgerStore,
     family: &str,
     registrations: &std::collections::BTreeMap<Vec<u8>, ImportedVersionRegistration>,
-) -> Result<std::collections::HashSet<Vec<u8>>> {
-    let mut lineage_owned = std::collections::HashSet::new();
+) -> Result<()> {
     for hash in registrations.keys() {
         let Some(version) = store.get_script_version(hash)? else {
             continue;
@@ -1022,16 +1001,6 @@ fn validate_existing_family(
         if existing == family {
             continue;
         }
-        if type_id_lineage_owns_binary(store, &version, existing)? {
-            warn!(
-                binary = %format!("0x{}", hex::encode(hash)),
-                existing_family = existing,
-                imported_family = family,
-                "Type ID lineage owns binary; skipping conflicting metadata family registration"
-            );
-            lineage_owned.insert(hash.clone());
-            continue;
-        }
         anyhow::bail!(
             "binary registered in conflicting families: binary=0x{} existing_family={} imported_family={}; correct metadata and rebuild",
             hex::encode(hash),
@@ -1039,7 +1008,7 @@ fn validate_existing_family(
             family
         );
     }
-    Ok(lineage_owned)
+    Ok(())
 }
 
 /// Active metadata is resolved once before any label writes. Excluded entries
@@ -1115,8 +1084,7 @@ fn validate_script_registrations(
         store.get_script_family(family).with_context(context)?;
         let (active, excluded) = selected_script_deployments(script, network);
         let registrations = registered_versions(&active).with_context(context)?;
-        let lineage_owned =
-            validate_existing_family(store, family, &registrations).with_context(context)?;
+        validate_existing_family(store, family, &registrations).with_context(context)?;
         // Every entry's reference is checked before any write, the file
         // (family) and the entry named.
         let entry_pair = |deployment: &ImportDeployment| {
@@ -1167,9 +1135,6 @@ fn validate_script_registrations(
             active_registrations.label_pairs.insert(pair);
         }
         for (hash, registration) in registrations {
-            if lineage_owned.contains(&hash) {
-                continue;
-            }
             if let Some(previous) = active_registrations
                 .binaries
                 .insert(hash.clone(), family.into())
@@ -1601,21 +1566,6 @@ fn import_single_deployment(
             ..Default::default()
         }
     });
-    // Type ID lineage priority: do not let a metadata-by-data-hash registration
-    // steal a binary already rebound to another family's Type ID template.
-    if let Some(existing_family) = version_info.family_id.as_deref() {
-        if existing_family != family_id
-            && type_id_lineage_owns_binary(store, &version_info, existing_family)?
-        {
-            warn!(
-                family = family_id,
-                existing_family,
-                binary = %format!("0x{}", hex::encode(&version_hash)),
-                "skipping metadata version write: Type ID lineage owns binary"
-            );
-            return Ok(());
-        }
-    }
     if let Some(existing_name) = version_info.name.as_deref() {
         if existing_name != script.name {
             store.delete_script_version_by_label(existing_name, &version_hash)?;
