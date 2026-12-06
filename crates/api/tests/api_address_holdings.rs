@@ -803,8 +803,20 @@ async fn address_holdings_rejects_inconsistent_persisted_balance() {
     assert!(j.to_string().contains("aggregate disagrees"), "{j}");
 }
 
+/// RE-PINNED 2026-12-06 by the owner's ruling (round 3 after the gate's
+/// question; his answer "2 按你的建议", the recommendation "我建议算较早的，因为
+/// 持有人一直没变"): this test pinned the refusal of a cell whose creating
+/// transaction consumed two cells of its did:ckb id ("multiple predecessors
+/// in one transaction"). An id that can have several cells
+/// (`several_live_cells_an_id`) can have two consumed by one transaction, and
+/// a cell made from cells of its own holder is held since the EARLIEST of
+/// their starts: here both were created at block 2, so the did:ckb cell
+/// (created at 7) is held since 2. An id that keeps one cell a transaction
+/// (a `.cell` name) still refuses a second predecessor
+/// (`a_cell_from_its_holders_cells_is_held_since_the_earliest`, the unit
+/// test of `identity_held_since`).
 #[tokio::test]
-async fn address_identity_history_rejects_multiple_predecessors() {
+async fn address_identity_history_reads_two_predecessors_of_its_holder_from_the_earlier() {
     let f = fixture().await;
     let cell = f
         .store
@@ -821,11 +833,18 @@ async fn address_identity_history_rejects_multiple_predecessors() {
     b.commit().unwrap();
     let (s, j) = get(
         &f.app,
-        &format!("/api/v1/addresses/{}/cells?class=identity&limit=1", f.owner),
+        &format!(
+            "/api/v1/addresses/{}/cells?class=identity&limit=10",
+            f.owner
+        ),
     )
     .await;
-    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{j}");
-    assert!(j.to_string().contains("multiple predecessors"), "{j}");
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let did = j["data"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["outputIndex"] == 8))
+        .unwrap_or_else(|| panic!("the did:ckb cell: {j}"));
+    assert_eq!(did["heldSinceBlock"], 2, "{did}");
 }
 
 #[tokio::test]
