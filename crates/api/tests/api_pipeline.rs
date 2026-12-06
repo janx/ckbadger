@@ -272,7 +272,10 @@ fn put_block_rows(batch: &mut StoreBatch, chain: &FixtureChain, number: u64, see
             transactions_count: block.transactions().len() as i32,
             uncles_count: block.uncles().data().len() as i32,
             proposals_count: block.data().proposals().len() as i32,
-            compact_target: 0,
+            // A real target (mainnet's at genesis): the block and network
+            // statistics routes read a difficulty from it (round 3 after the
+            // gate, A3, asks them of this fixture).
+            compact_target: 0x1a08_a97e,
             miner_lock_hash: None,
             cycles: header_cycles,
             chain_time_ms: block.timestamp() as i64,
@@ -291,7 +294,7 @@ fn put_block_rows(batch: &mut StoreBatch, chain: &FixtureChain, number: u64, see
             number as i64,
             index as i32,
             &TxIndexEntry {
-                tx_hash: [0u8; 32],
+                tx_hash,
                 is_cellbase: index == 0 && seed.no_cellbase != Some(number),
                 timestamp: block.timestamp() as i64,
                 inputs_count: 1,
@@ -2833,4 +2836,265 @@ async fn pipeline_holds_no_read_view_while_the_node_is_asked_a_reward() {
         2,
         "{json}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Round 3 after the gate, lane A3: no handler asks the node with a read view
+// pinned
+// ---------------------------------------------------------------------------
+
+/// The node-RPC requests for `rpc` the node received.
+async fn rpc_calls(server: &MockServer, rpc: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .expect("wiremock records requests")
+        .iter()
+        .filter(|request| {
+            let body: serde_json::Value =
+                serde_json::from_slice(&request.body).expect("node RPC request bodies are JSON");
+            body["method"] == rpc
+        })
+        .count()
+}
+
+/// `path` asks the node `rpc` with no read view pinned: the node holds its
+/// `answer` for [`NODE_HOLDS`] (a mock of the first priority, before every
+/// other of the fixture's), and while it does the process shows no pinned
+/// view. Returns the route's answer once the node has answered.
+async fn asks_the_node_unpinned(
+    fixture: &PipelineApp,
+    path: &str,
+    rpc: &str,
+    answer: ResponseTemplate,
+) -> (StatusCode, serde_json::Value) {
+    Mock::given(method("POST"))
+        .and(body_partial_json(serde_json::json!({ "method": rpc })))
+        .respond_with(answer.set_delay(NODE_HOLDS))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    // No other test's request runs while this one counts pinned views.
+    let exclusive = REQUESTS.write().await;
+    let app = fixture.ungated_app.clone();
+    let request_path = path.to_string();
+    let request = tokio::spawn(async move { get_json(&app, &request_path).await });
+    let started = std::time::Instant::now();
+    while rpc_calls(&fixture.server, rpc).await == 0 {
+        assert!(
+            started.elapsed() < FIRST_POOL_READ_BOUND,
+            "{path} never asked the node {rpc}"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_no_view_pinned_while_the_node_answers(&request, &format!("{rpc} for {path}")).await;
+    drop(exclusive);
+    request.await.unwrap()
+}
+
+/// A node answer: `result` as its JSON-RPC result.
+fn rpc_answer(result: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": result
+    }))
+}
+
+/// A transaction hash no store and no node holds.
+const UNKNOWN_TX: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+
+/// The node-only `/mempool` routes ask with no view pinned.
+#[tokio::test]
+async fn the_mempool_routes_hold_no_read_view_while_the_node_answers() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let info = serde_json::json!({
+        "tip_hash": chain.hash_hex(13),
+        "tip_number": "0xd",
+        "last_txs_updated_at": "0x1",
+        "pending": "0x0",
+        "proposed": "0x0",
+        "orphan": "0x0",
+        "total_tx_size": "0x0",
+        "total_tx_cycles": "0x0",
+        "min_fee_rate": "0x3e8"
+    });
+    let empty_pool = serde_json::json!({ "pending": {}, "proposed": {} });
+    for (path, rpc, result) in [
+        ("/mempool/info", "tx_pool_info", info),
+        (
+            "/mempool/transactions",
+            "get_raw_tx_pool",
+            empty_pool.clone(),
+        ),
+        ("/mempool/blocks", "get_raw_tx_pool", empty_pool),
+    ] {
+        let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+        let (status, json) = asks_the_node_unpinned(&fixture, path, rpc, rpc_answer(result)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+    }
+}
+
+/// A block's detail and the block list ask the node for each block's reward
+/// (`get_block_economic_state`) with no view pinned.
+#[tokio::test]
+async fn the_block_routes_hold_no_read_view_while_the_node_is_asked_a_reward() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    for path in ["/blocks/2", "/blocks?cursor=3&limit=3"] {
+        let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+        let (status, json) = asks_the_node_unpinned(
+            &fixture,
+            path,
+            "get_block_economic_state",
+            block_economic_state_answer(&chain.hash_hex(13), MOCK_MINER_REWARD),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+    }
+}
+
+/// Every route that asks the node about a transaction the store does not
+/// hold (`get_transaction`) asks with no view pinned.
+#[tokio::test]
+async fn the_transaction_lookups_hold_no_read_view_while_the_node_answers() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    for (path, expected) in [
+        (
+            format!("/graph/transaction/{UNKNOWN_TX}"),
+            StatusCode::NOT_FOUND,
+        ),
+        (format!("/search?q={UNKNOWN_TX}"), StatusCode::OK),
+        (
+            format!("/transactions/{UNKNOWN_TX}/detail"),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            format!("/transactions/{UNKNOWN_TX}/lifecycle"),
+            StatusCode::OK,
+        ),
+    ] {
+        let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+        let (status, json) = asks_the_node_unpinned(
+            &fixture,
+            &path,
+            "get_transaction",
+            rpc_answer(serde_json::Value::Null),
+        )
+        .await;
+        assert_eq!(status, expected, "{path}: {json}");
+    }
+}
+
+/// The hard-fork routes ask the node for its consensus features
+/// (`get_consensus`, on every request) with no view pinned.
+#[tokio::test]
+async fn the_hardfork_routes_hold_no_read_view_while_the_node_answers() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    for path in ["/hardforks", "/hardforks/events"] {
+        let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+        let (status, json) = asks_the_node_unpinned(
+            &fixture,
+            path,
+            "get_consensus",
+            rpc_answer(mainnet_get_consensus_result()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+    }
+}
+
+/// The network statistics ask the node for its tip (`get_tip_block_number`)
+/// with no view pinned.
+#[tokio::test]
+async fn the_network_statistics_hold_no_read_view_while_the_node_answers() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+    let (status, json) = asks_the_node_unpinned(
+        &fixture,
+        "/statistics/network",
+        "get_tip_block_number",
+        rpc_answer(serde_json::json!("0xd")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+}
+
+/// The pipeline fixture over `chain` whose router has its consensus
+/// parameters `loaded`, or loads them from the node on first use. For the
+/// proposal fees (`fees`), the node's reward for block 2 has a proposal part
+/// of 0: block 2 proposes nothing (the proposal fees' own test's node).
+async fn consensus_fixture(chain: &FixtureChain, fees: bool, loaded: bool) -> PipelineApp {
+    let fixture = pipeline_app_configured(
+        chain,
+        StoreSeed::default(),
+        &chain.blocks,
+        !fees,
+        Some(pool_at_tip(chain, vec![], vec![])),
+        |config| {
+            if !loaded {
+                config.consensus = None;
+            }
+        },
+    )
+    .await;
+    if fees {
+        mount_block_economic_state_rpc_with(
+            &fixture.server,
+            &[(&chain.hash_hex(2), &chain.hash_hex(13))],
+            MockMinerReward {
+                proposal: 0,
+                ..MOCK_MINER_REWARD
+            },
+            Duration::ZERO,
+        )
+        .await;
+    }
+    fixture
+}
+
+/// The first `state.consensus()` of a router asks the node (`get_consensus`)
+/// with no view pinned, from every route that reads the consensus
+/// parameters: each route on a router that has not loaded them yet. Its
+/// answer is the one the same route gives on a router whose parameters are
+/// loaded (asks the node nothing): what a client sees does not change, an
+/// error of this fixture (no cell payloads for the transaction routes)
+/// included.
+#[tokio::test]
+async fn the_first_consensus_load_holds_no_read_view_while_the_node_answers() {
+    let chain = FixtureChain::build(13, BTreeMap::new());
+    let cellbase = format!(
+        "0x{}",
+        hex::encode(chain.blocks[2].transactions()[0].hash().as_slice())
+    );
+    for path in [
+        "/blocks/2".to_string(),
+        "/blocks?cursor=3&limit=3".to_string(),
+        "/blocks/2/proposals".to_string(),
+        "/blocks/2/proposal-fees".to_string(),
+        "/graph/proposals/2".to_string(),
+        "/charts/epoch-time-length".to_string(),
+        "/charts/uncle-rate".to_string(),
+        "/transactions?limit=5".to_string(),
+        format!("/transactions/{cellbase}"),
+        format!("/transactions/{cellbase}/detail"),
+        format!("/transactions/{cellbase}/lifecycle"),
+        "/mempool/blocks".to_string(),
+        "/pipeline".to_string(),
+    ] {
+        // The proposal fees check the node's proposal reward against the
+        // fees they count: block 2 proposes nothing, so its reward's
+        // proposal part is 0 (the proposal fees' own test's node).
+        let fees = path.ends_with("/proposal-fees");
+        let loaded = consensus_fixture(&chain, fees, true).await;
+        let expected = get_json(&loaded.app, &path).await;
+        let fixture = consensus_fixture(&chain, fees, false).await;
+        let answered = asks_the_node_unpinned(
+            &fixture,
+            &path,
+            "get_consensus",
+            rpc_answer(mainnet_get_consensus_result()),
+        )
+        .await;
+        assert_eq!(answered, expected, "{path}");
+    }
 }
