@@ -54,8 +54,9 @@ export interface CollectionItemsProps {
 // ── F2 identities (round 2): R3 owners on item rows (ID-COL-2 / ID-COL-3) ──
 /**
  * An item row's owner as the API names it: its address; a lock hash whose script is not
- * indexed, as a hash; a `.cell` owner prefix no indexed lock has, as that prefix. A lock hash is
- * never passed off as an address, and a named owner is never reported as "No live owner".
+ * indexed, as a hash (a layout 4 `.cell` owner whose lock no cell is under, lane V); a layout 3
+ * `.cell` owner prefix no indexed lock has, as that prefix. A lock hash is never passed off as an
+ * address, and a named owner is never reported as "No live owner".
  */
 function ItemOwner({ item }: { item: CollectionItem }) {
   // a value in a list's cell, at the cells' 13 px; its note under it at 12 (readability B)

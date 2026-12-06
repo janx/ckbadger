@@ -189,16 +189,17 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                           <Separator /> reactivated
                         </>
                       )}
-                      {/* a binary the registry lists under another family (lane X: also
-                          `registered: false`) says whose it is, in lane X's words (lane U's third
-                          follow-up); one it lists nowhere, that it is not in the registry
-                          (protocol drift round, lane W) */}
+                      {/* another family's binary, by the family rule (the registry's family, or
+                          the first registered Type ID's to deploy it; lane X: also `registered:
+                          false`), says whose it is, in lane X's words (lane U's third follow-up);
+                          any other the registry does not list for the Type ID's family, that it is
+                          not in the registry (protocol drift round, lane W) */}
                       {item.otherFamily ? (
                         <>
                           <Separator />{' '}
                           <span
                             data-testid="type-id-version-other-family"
-                            title={otherFamilyTitle(item.otherFamily)}
+                            title={otherFamilyTitle(item.otherFamily, 'Type ID')}
                           >
                             <OtherFamilyBinary
                               other={{
@@ -286,7 +287,11 @@ function BuiltWith({ elf }: { elf: CellElfAnalysis }) {
       ) : (
         <span className="text-text">No .comment section</span>
       )}
-      <span>
+      {/* the target is one token as long as the toolchain writes it ("rv64i2p1_m2p0_a2p1_c2p0_
+          zmmul1p0_zba1p0_zbb1p0_zbc1p0_zbs1p0", 60 characters, 468 px at 13 px): it breaks inside
+          itself, as a long hash does on the page, so the column holds it (the lead's look at
+          97c3c803: USDI's code cell scrolled the page sideways at 390 and at 1280 px) */}
+      <span className="[overflow-wrap:anywhere]">
         <Facts>
           {attributes?.status === 'parsed' && attributes.arch ? `target ${attributes.arch} · ` : ''}
           {attributes?.status === 'unparsed' && (

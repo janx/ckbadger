@@ -85,6 +85,7 @@ export function dotcellItem(): DotCellItem {
     createdAtBlock: v.cell.blockNumber,
     createdAtTx: v.cell.txHash,
     layoutVersion: d.layoutVersion,
+    firstByte: d.firstByte,
     namespaceArgs: '0x' + '34'.repeat(20),
     expiredAt: Number(d.expiredAt),
     state: 'active',

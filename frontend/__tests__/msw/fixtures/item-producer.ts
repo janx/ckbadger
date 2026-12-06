@@ -1607,6 +1607,7 @@ export const dotcellProtocolProducer = {
         expiredAt: '1900000000',
         label: 'alice',
         layoutVersion: 3,
+        firstByte: '0x03',
         manager: {
           address: null,
           hashPrefix: '0x6262626262626262626262626262626262626262',
@@ -1627,7 +1628,7 @@ export const dotcellProtocolProducer = {
       fields: [
         {
           end: 1,
-          name: 'layoutVersion',
+          name: 'firstByte',
           start: 0,
           valueHex: '0x03',
         },

@@ -121,6 +121,11 @@ export const DOTCELL_ACTION_WORDS = {
   // `changes`). As the unattributed ring link's words, it says what changed, never an action of
   // the contract: not "renewed", not "shortened by the owner".
   expiry_decrease: 'Expiry moved earlier',
+  // The indexer's record of a name whose cell's first byte alone was rewritten, every other field
+  // the same (protocol drift round, lane V; not observed on a chain yet; metadata `changes`:
+  // `layout`, `high_bit`). As the two above, it says what changed, never an action of the
+  // contract, and it names nothing of the byte: the owner's ruling keeps its high bit unnamed.
+  first_byte_change: 'First byte changed',
 } as const satisfies Record<string, string>;
 
 /** A `.cell` action's word. */

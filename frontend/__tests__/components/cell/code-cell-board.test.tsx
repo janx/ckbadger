@@ -214,9 +214,10 @@ describe('CodeCellBoard', () => {
   // the registry lists under ANOTHER family that the Type ID ran (testnet's USDI Asset Type ID ran
   // the xUDT binary first, at block 15,069,956: its code cell page drew "not in the registry" of
   // it, measured by the lead). With `otherFamily` the row says whose binary it is, in lane X's
-  // words, and never "not in the registry"; with none, the tag as before. The lineage entry follows
-  // the contract of lane-u/BRIEF-7.md (`otherFamily: { familyId, familyName | null } | null`), to
-  // be replaced by the API's own answer.
+  // words, and never "not in the registry"; with none, the tag as before. The lineage entry is in
+  // the API's shape (`otherFamily: { familyId, familyName | null } | null`, the Rust catch-up's
+  // sixth dispatch); `otherFamily` is the binary's family by the family rule, so a binary the
+  // registry lists nowhere can carry it too (lane U's BRIEF-9).
   it('says of a lineage version that is another family’s binary whose it is, never "not in the registry"', () => {
     const [first, second, third] = cell.codeCell!.typeIdVersions;
     render(
@@ -246,15 +247,21 @@ describe('CodeCellBoard', () => {
     expect(others).toHaveLength(2);
     expect(others[0]).toHaveTextContent(/^xUDT's binary$/);
     expect(others[0].querySelector('a')).toHaveAttribute('href', '/mainnet/scripts/xUDT');
+    // re-pinned (lane U's BRIEF-9): the title says whose binary it is, another family's than the
+    // Type ID's, and nothing of the registry: `otherFamily` is the binary's family by the family
+    // rule (the registry's, or the first registered Type ID's to deploy it), so a binary the
+    // registry lists nowhere answers it too ("The registry lists this binary under another family,
+    // xUDT." stood here, false of that case)
     expect(others[0]).toHaveAttribute(
       'title',
-      'The registry lists this binary under another family, xUDT.'
+      "This is xUDT's binary, another family's than the Type ID's."
     );
+    for (const other of others) expect(other.getAttribute('title')).not.toMatch(/registry|list/i);
     // a family with no name: its binary by its hash, lane X's fallback; the title names its id
     expect(others[1]).toHaveTextContent(third.versionHash);
     expect(others[1]).toHaveAttribute(
       'title',
-      'The registry lists this binary under another family, no-name.'
+      "This is no-name's binary, another family's than the Type ID's."
     );
     // the one binary the registry lists nowhere keeps the tag
     expect(screen.getAllByTestId('type-id-version-unlisted')).toHaveLength(1);
@@ -262,6 +269,38 @@ describe('CodeCellBoard', () => {
     expect(
       screen.getByText(fullText(/^Version 2 · these bytes · not in the registry$/))
     ).toBeInTheDocument();
+  });
+  // Lane V's third dispatch, item 9 (the lead's look at 97c3c803, there before this round): USDI
+  // Asset's code cell (testnet 0xaec423c2…204fee:0) names its target as the toolchain writes it,
+  // one 60-character token with no break in it, and the "built with" column scrolled the page
+  // sideways at 390 and at 1280 px. The column holds it: the token breaks inside itself, as a long
+  // hash does on the page (docs/RESPONSIVE_LAYOUT.md, principle 1; jsdom lays nothing out, so the
+  // rule is read off the boxes, as the long-value tests read it).
+  it('lets a long ELF target break inside itself, so the built-with column holds it', () => {
+    const target = 'rv64i2p1_m2p0_a2p1_c2p0_zmmul1p0_zba1p0_zbb1p0_zbc1p0_zbs1p0';
+    if (cell.elf?.status !== 'parsed') throw new Error('fixture');
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          elf: { ...cell.elf, riscvAttributes: { status: 'parsed', arch: target } },
+        }}
+      />
+    );
+    const column = screen.getByTestId('code-built-with');
+    expect(column).toHaveClass('min-w-0');
+    expect(column).toHaveTextContent(`target ${target} · entry 0x20000000000001`);
+    // the innermost box that holds the whole target (its words may be drawn in several pieces)
+    const holder = [...column.querySelectorAll<HTMLElement>('*')]
+      .filter((el) => el.textContent?.includes(target))
+      .find((el) => ![...el.children].some((child) => child.textContent?.includes(target)));
+    if (!holder) throw new Error('no box holds the target');
+    const boxes: HTMLElement[] = [];
+    for (let el: HTMLElement | null = holder; el && el !== column; el = el.parentElement)
+      boxes.push(el);
+    // a box around it lets it break anywhere, and none holds it to one line
+    expect(boxes.some((el) => el.classList.contains('[overflow-wrap:anywhere]'))).toBe(true);
+    expect(boxes.filter((el) => /nowrap/.test(el.className))).toEqual([]);
   });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.

@@ -1262,12 +1262,14 @@ interface Cell {
       /**
        * Whether the registry names this version for the Type ID's family (the API's one decision,
        * `is_registered_for_reference`); `false` for a binary the chain delivered under the Type ID
-       * that the registry does not list, and for a binary it lists under another family.
+       * that the registry does not list, and for another family's binary (by the family rule: the
+       * registry's family, or the first registered Type ID's to deploy it).
        */
       registered: boolean;
       /**
-       * The family whose binary this is when it is not the Type ID's (lane X's rule; the contract
-       * of `lane-u/BRIEF-7.md`, the Rust catch-up's sixth dispatch); null otherwise. Non-null only
+       * The family whose binary this is when it is another than the Type ID's, by the family rule
+       * (lane X: the registry's family, or the first registered Type ID's to deploy it); null
+       * otherwise. It says whose the binary is, not whether the registry lists it. Non-null only
        * with `registered: false`: the page then says whose binary it is, never "not in the
        * registry".
        */
@@ -2439,7 +2441,13 @@ export interface BitCellProtocol {
 export interface DotCellProtocol {
   name: string;
   label: string;
+  /** The data layout: the first byte's low seven bits (3 or 4). */
   layoutVersion: number;
+  /**
+   * The version's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`; lane V): its low
+   * seven bits are `layoutVersion`; its high bit is kept as stored, and nothing more is known of it.
+   */
+  firstByte: string;
   expiredAt: string;
   recordsHash: string;
   nextId: string;
@@ -3174,7 +3182,11 @@ interface CollectionItem {
   // F2 identities (round 2) — R3 / R4 (contracts.md, ID-COL-2 / ID-COL-3):
   /** The owner lock's address; null only when there is no owner or its script is not indexed. */
   ownerAddress: string | null;
-  /** `.cell` rows only: the owner prefix in the name's data (`ownerLockHash` is what it resolves to). */
+  /**
+   * `.cell` rows only: the owner's first 20 bytes. Under data layout 3 they are what the name stores
+   * (`ownerLockHash` is the one known lock they begin); under layout 4 the name stores the whole
+   * hash, `ownerLockHash` (lane V).
+   */
   ownerHashPrefix?: string;
   /** did:ckb rows only (R2b-b-22): the DID string, the protocol view's one encoder. */
   did?: string;
@@ -3275,10 +3287,14 @@ interface CollectionHolder {
 
 // ── `.cell` (DotCell) names ────────────────────────────────────────────────
 //
-// A `.cell` name stores its owner and manager as the FIRST 20 BYTES of a lock
-// script hash. The API reports that prefix verbatim and resolves it to a full
-// lock hash/address only when exactly one known lock matches, so an
-// unresolved prefix must never be displayed as an address.
+// A `.cell` name of data layout 3 stores its owner and manager as the FIRST 20
+// BYTES of a lock script hash. The API reports that prefix verbatim and
+// resolves it to a full lock hash/address only when exactly one known lock
+// matches, so an unresolved prefix must never be displayed as an address. A
+// name of data layout 4 stores the WHOLE lock hash (lane V): `lockHash` is the
+// stored hash, `address` its lock's exact address (null only when no cell
+// under it is indexed), `hashPrefix` its first 20 bytes (the owner index's key,
+// and what a page compares parties by across a 3 → 4 rewrite).
 
 interface DotCellPartyRef {
   hashPrefix: string;
@@ -3333,7 +3349,13 @@ interface DotCellItem {
   isLive: boolean;
   createdAtBlock: number;
   createdAtTx: string;
+  /** The data layout of the name's cell: its first byte's low seven bits (3 or 4). */
   layoutVersion: number;
+  /**
+   * The name's cell's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`; lane V): its
+   * low seven bits are `layoutVersion`; its high bit is kept as stored, and nothing more is known.
+   */
+  firstByte: string;
   namespaceArgs: string;
   expiredAt: number;
   state: DotCellState;
@@ -4017,7 +4039,11 @@ interface ScriptFamilyDetailApi {
   binariesOfOtherFamilies?: ScriptBinaryOfOtherFamilyApi[];
 }
 
-/** The family a binary is a version of, where it is not the family in question (lane U, BRIEF-7). */
+/**
+ * The family a binary is, by the family rule (lane X: the registry's family, or the first registered
+ * Type ID's to deploy it), where it is not the family in question; it does not say whether the
+ * registry lists the binary.
+ */
 export interface OtherFamily {
   familyId: string;
   /** Null where the family has no name: the page writes the binary by its hash. */
@@ -4104,9 +4130,10 @@ interface ScriptLookupInfo {
    */
   registered?: boolean | null;
   /**
-   * The family whose binary the pair resolves to when it is not the pair's own (the contract of
-   * `lane-u/BRIEF-7.md`, where the Rust catch-up's sweep finds the lookup can say it); null or
-   * absent otherwise. Non-null: the page says whose binary it is, never "not in the registry".
+   * The family whose binary the pair resolves to when it is not the pair's own, by the family rule
+   * (lane X: the registry's family, or the first registered Type ID's to deploy it); null or absent
+   * otherwise. It says whose the binary is, not whether the registry lists it. Non-null: the page
+   * says whose binary it is, never "not in the registry".
    */
   otherFamily?: OtherFamily | null;
   /** `unresolved`: no binary resolves the pair; its name and usage stand. */

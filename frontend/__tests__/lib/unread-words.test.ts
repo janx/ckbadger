@@ -44,12 +44,15 @@ describe('the words of what the read could not read (lane U)', () => {
     ]);
   });
   it('says a refused cell was not read as its protocol’s item, and why', () => {
-    const layout4 = reason('.cell name', 'dotcell layout version 4 unsupported (expected 3)');
-    expect(unreadableSentence(layout4)).toBe(
-      'This explorer could not read it as a .cell name: dotcell layout version 4 unsupported (expected 3)'
+    const firstByte0x05 = reason(
+      '.cell name',
+      'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
     );
-    expect(unreadableRowWords(layout4)).toBe(
-      'not read as a .cell name: dotcell layout version 4 unsupported (expected 3)'
+    expect(unreadableSentence(firstByte0x05)).toBe(
+      'This explorer could not read it as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
+    );
+    expect(unreadableRowWords(firstByte0x05)).toBe(
+      'not read as a .cell name: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)'
     );
   });
   it('says the DAS root AccountCell is the protocol’s own cell, not a read that failed', () => {

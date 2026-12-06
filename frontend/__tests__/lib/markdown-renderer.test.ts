@@ -9,6 +9,7 @@ import { blockUncle } from '@/__tests__/msw/fixtures/block-uncle';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead } from '@/__tests__/utils/activity-read';
 import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
+import layout4NameDetail from '@/__tests__/fixtures/dotcell/layout-4-name-detail.json';
 
 // the module's own constants (its tags, which an activity's classification reads) beside the
 // mocked reads (the lead's final round, item 7: a called lock's activity reaches the tags)
@@ -1589,6 +1590,62 @@ describe('renderMarkdownPage', () => {
     });
   });
 
+  // Lane V (protocol drift round): a name of data layout 4 stores its owner and manager as whole
+  // lock hashes, and its first byte is the byte as the chain has it. The detail is the API's answer
+  // for up1127consent.cell on a real test store (first byte 0x04); its activity carries the
+  // indexer's `first_byte_change` (the API's answer for held20.cell's rewrite), written as it is.
+  it('renders a .cell name of layout 4 by its first byte and its parties as stored', async () => {
+    const { _source, ...detail } = layout4NameDetail;
+    expect(_source).toMatch(/^testnet test store/);
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue(detail as any);
+    vi.mocked(api.getDotCellItemActivities).mockResolvedValue(
+      pagedRead({
+        data: [
+          {
+            txHash: '0x92c71fca507e458f1053b0ef690527a981d978a5ca324c7085850bc72b3cdcea',
+            blockNumber: 9,
+            txIndex: 1,
+            timestamp: '1790044200000',
+            actions: ['first_byte_change'],
+          },
+        ],
+        limit: 20,
+        hasMore: false,
+        nextCursor: null,
+      }) as any
+    );
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath(
+        '/identities/dotcell/0xac6a428172e92e0def5062bd3bdb130370d70040'
+      ),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toContain('| layoutVersion | 4 |');
+    expect(result.body).toContain('| firstByte | 0x04 |');
+    const whole = '0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42';
+    expect(result.body).toContain(`| ownerAsStored | ${whole} |`);
+    expect(result.body).toContain(`| managerAsStored | ${whole} |`);
+    expect(result.body).toContain(`| ownerLockHash | ${whole} |`);
+    expect(result.body).toContain(`| ownerAddress | ${detail.owner.address} |`);
+    expect(result.body).toContain('| first_byte_change |');
+    // a layout 4 party with no lock hash is the API contradicting itself
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
+      ...detail,
+      owner: { ...detail.owner, lockHash: null, address: null },
+    } as any);
+    await expect(
+      renderMarkdownPage({
+        page: parseMarkdownSourcePath(
+          '/identities/dotcell/0xac6a428172e92e0def5062bd3bdb130370d70040'
+        ),
+        searchParams: new URLSearchParams(),
+        origin: 'http://localhost:3000',
+      })
+    ).rejects.toThrow('up1127consent.cell: its layout 4 owner carries no lock hash');
+  });
+
   it('renders .cell item detail markdown with the owner prefix, never a guessed address', async () => {
     vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
       identityId: '0x62d71147ac82b83c8531126cacb0d2f072bfd94a',
@@ -1598,6 +1655,7 @@ describe('renderMarkdownPage', () => {
       createdAtBlock: 18_000_000,
       createdAtTx: `0x${'7'.repeat(64)}`,
       layoutVersion: 3,
+      firstByte: '0x03',
       namespaceArgs: `0x${'5'.repeat(64)}`,
       expiredAt: 1_821_507_678,
       state: 'active',
@@ -1659,6 +1717,12 @@ describe('renderMarkdownPage', () => {
     expect(result.body).toContain('# .cell support.cell');
     expect(result.body).toContain('## Name');
     expect(result.body).toContain('ownerHashPrefix');
+    // lane V: a layout 3 name stores its parties as their 20 bytes, and says its first byte
+    expect(result.body).toContain('| firstByte | 0x03 |');
+    expect(result.body).toContain('| ownerAsStored | 0x1e3a88ca5cc39f1bd38c091b53e33b7c29ebd019 |');
+    expect(result.body).toContain(
+      '| managerAsStored | 0x57d926a44d83fc13b21ce037b1e31f4223e3c867 |'
+    );
     // lane P2's third round (item 12): the manager's lock in the page's words, the decision's
     expect(result.body).toContain('| managerLock | SECP256K1_BLAKE160 |');
     expect(result.body).toContain('0x1e3a88ca5cc39f1bd38c091b53e33b7c29ebd019');
@@ -1681,8 +1745,8 @@ describe('renderMarkdownPage', () => {
             protocolCode: 9,
             protocol: '.cell name',
             reasonCode: 22,
-            detail: 4,
-            reason: 'dotcell layout version 4 unsupported (expected 3)',
+            detail: 5,
+            reason: 'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
           },
         ],
       },
@@ -1718,6 +1782,7 @@ describe('renderMarkdownPage', () => {
       createdAtBlock: 18_000_000,
       createdAtTx: `0x${'7'.repeat(64)}`,
       layoutVersion: 3,
+      firstByte: '0x03',
       namespaceArgs: `0x${'5'.repeat(64)}`,
       expiredAt: 1_821_507_678,
       state: 'active',
@@ -2058,7 +2123,10 @@ describe('the .cell AI view on an API older than this page', () => {
       isLive: true,
       createdAtBlock: 18_000_000,
       createdAtTx: `0x${'1'.repeat(64)}`,
-      layoutVersion: 1,
+      // re-pinned (lane V): a layout the API answers (it read 1, which no read knows; the AI view
+      // now names each party as its layout stores it, and refuses a layout it does not know)
+      layoutVersion: 3,
+      firstByte: '0x03',
       namespaceArgs: '0x' + '34'.repeat(20),
       expiredAt: 1900000000,
       state: 'active',

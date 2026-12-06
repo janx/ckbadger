@@ -289,12 +289,14 @@ function partyClause(party: DotCellPartyRef): string {
   return party.lockHash ? partyLockSentence(party, 'row') : UNRESOLVED_PARTY_PHRASE;
 }
 
-/** A `.cell` named party as a metric: the resolved address, else the 20-byte prefix (C7). */
+/** A `.cell` named party as a metric: its address, else its lock hash, else the 20-byte prefix (C7). */
 /**
  * A `.cell` party's fact. Its owner line is drawn as every identity page's owner line is (lane D2,
  * PB-22: one owner line on the four pages): an address is the `Address` at the row size in the
  * body step, its lock named in the note (`ownerFact`); a lock hash the API sends with no address
- * (its script not indexed) is its hash, linked; a bare prefix is the prefix, unlinked.
+ * (its script not indexed: a seller, or a layout 4 party whose lock no cell is under, lane V) is
+ * its hash, linked; a bare prefix (a layout 3 party no one known lock begins) is the prefix,
+ * unlinked. A layout 4 party always carries its whole lock hash, so it is never drawn as a prefix.
  */
 function partyFact(label: string, party: DotCellPartyRef, also?: ReactNode): AssetMetric {
   return {

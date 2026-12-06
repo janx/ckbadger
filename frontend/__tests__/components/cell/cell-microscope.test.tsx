@@ -14,6 +14,7 @@ import { CELL_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { color, inkOnFill, type PaletteKey } from '@/lib/palette';
 import { HEX_BOX_INSET_PX, hexRowBytes, hexRowWidth } from '@/lib/cell-byte-layout';
 import codeCellFixture from '@/__tests__/fixtures/d5/cell-code-board.json';
+import dotcell0x84 from '@/__tests__/fixtures/cell-inventory/dotcell-0x84.json';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
 
@@ -103,6 +104,29 @@ describe('cell microscope', () => {
     render(<CellMicroscope cell={cell} />);
     expect(screen.getByLabelText('CellOutput byte map')).toBeInTheDocument();
     expect(screen.getByLabelText('CellData byte map')).toBeInTheDocument();
+  });
+
+  // Lane V (protocol drift round): a `.cell` name cell of data layout 4 (the API's answer for
+  // `deedctl1128.cell`, first byte 0x84, on a real test store): the map names its 122-byte header
+  // byte for byte, its two 32-byte parties whole, and its first byte in the API's words.
+  it('names a layout 4 name cell’s header to scale, the first byte as the API words it', () => {
+    render(<CellMicroscope cell={dotcell0x84 as unknown as Cell} />);
+    const index = screen.getByLabelText('Field index');
+    for (const pill of [
+      /^first byte \[0\.\.1\)$/,
+      /^owner lock hash \[58\.\.90\)$/,
+      /^manager lock hash \[90\.\.122\)$/,
+      /^label \[122\.\.133\)$/,
+    ])
+      expect(within(index).getByRole('button', { name: pill })).toBeInTheDocument();
+    fireEvent.click(within(index).getByRole('button', { name: /^first byte \[0\.\.1\)$/ }));
+    const detail = screen.getByLabelText('Field detail');
+    expect(detail).toHaveTextContent('0x84: layout 4, high bit 1');
+    expect(detail).toHaveTextContent(
+      'First byte: its low seven bits are the data layout; its high bit is kept as the chain has it'
+    );
+    // every data byte is named by the decode: no gap
+    expect(within(index).queryByRole('button', { name: /^unclassified bytes/ })).toBeNull();
   });
 
   // Lane B (B1): the API describes an ELF it cannot parse; the map says so and draws no layout.

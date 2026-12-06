@@ -9,7 +9,9 @@ import {
   type Cell,
   type ChartResponse,
   type DaoDeposit,
+  type DotCellItem,
   type DotCellOutPoint,
+  type DotCellPartyRef,
   type UnreadMark,
   type GlobalActivity,
   type GlobalActivityFilter,
@@ -159,6 +161,23 @@ function hashShort(value: string, start: number = 10, end: number = 8): string {
  */
 function formatUnread(mark: UnreadMark | null): string {
   return mark ? `not read since block ${mark.blockNumber}, transaction ${mark.txHash}` : '-';
+}
+
+/**
+ * A `.cell` party as its name stores it (lane V, protocol drift round): under data layout 3 the
+ * first 20 bytes of its lock hash (`hashPrefix`; `lockHash` / `address` are the one known lock they
+ * begin, where one does), under layout 4 the whole lock hash (`lockHash`; `hashPrefix` is only its
+ * first 20 bytes). A layout 4 party with no lock hash, or any other layout, is the API
+ * contradicting itself.
+ */
+function dotcellPartyAsStored(item: DotCellItem, party: DotCellPartyRef, role: string): string {
+  if (item.layoutVersion === 3) return party.hashPrefix;
+  if (item.layoutVersion === 4) {
+    if (party.lockHash === null)
+      throw new Error(`${item.name}: its layout 4 ${role} carries no lock hash`);
+    return party.lockHash;
+  }
+  throw new Error(`${item.name}: data layout ${item.layoutVersion} is no layout the read knows`);
 }
 
 function formatDotCellOutPoint(outPoint: DotCellOutPoint | null): string {
@@ -1658,6 +1677,9 @@ export async function renderMarkdownPage(
             ['expiredAt', item.expiredAt],
             ['graceEndsAt', item.graceEndsAt],
             ['layoutVersion', item.layoutVersion],
+            // the first byte as the chain has it; its low seven bits are `layoutVersion`, its high
+            // bit is kept as stored and nothing more is known of it (lane V)
+            ['firstByte', item.firstByte],
             ['namespaceArgs', item.namespaceArgs],
             ['createdAtBlock', item.createdAtBlock],
             ['createdAtTx', item.createdAtTx],
@@ -1670,15 +1692,20 @@ export async function renderMarkdownPage(
         '',
         '## Ownership',
         '',
-        // A 20-byte prefix is what the chain stores; `lockHash`/`address` are
-        // reported only when exactly one known lock matches it.
+        // Each party at the width its name stores it (lane V): under data layout 3 a
+        // 20-byte prefix, `lockHash`/`address` reported only when exactly one known
+        // lock matches it; under layout 4 the whole lock hash, `address` its lock's
+        // exact address (`-` when no cell under it is indexed), `hashPrefix` its
+        // first 20 bytes. `ownerAsStored` / `managerAsStored` are the stored values.
         markdownTable(
           ['field', 'value'],
           [
+            ['ownerAsStored', dotcellPartyAsStored(item, item.owner, 'owner')],
             ['ownerHashPrefix', item.owner.hashPrefix],
             ['ownerLockHash', item.owner.lockHash ?? '-'],
             ['ownerAddress', item.owner.address ?? '-'],
             ['ownerLock', item.owner.lockHash ? partyLockWordsText(item.owner, 'row') : '-'],
+            ['managerAsStored', dotcellPartyAsStored(item, item.manager, 'manager')],
             ['managerHashPrefix', item.manager.hashPrefix],
             ['managerLockHash', item.manager.lockHash ?? '-'],
             ['managerAddress', item.manager.address ?? '-'],

@@ -248,6 +248,52 @@ it('names each identity owner by address, a .cell owner by its prefix when unres
   expect(within(carol).queryByRole('link', { name: /0x4646/ })).not.toBeInTheDocument();
   expect(carol).toHaveTextContent('address not indexed');
 });
+// Lane V (protocol drift round): a `.cell` name of data layout 4 stores its owner's WHOLE lock
+// hash; the names list answers it as `ownerLockHash` with that lock's exact `ownerAddress`, and
+// `ownerHashPrefix` is only its first 20 bytes (lane V's hand-back, item 2; the owner is
+// up1127consent.cell's on a real test store). The row names the owner by its lock, never by the
+// prefix; a lock no cell is under (no address) by its whole hash.
+it('names a layout 4 .cell owner by its lock, never by its first 20 bytes (lane V)', async () => {
+  const item = identityItem('dotbit');
+  const lockHash = '0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42';
+  const address =
+    'ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv8596vksa3v8yagv5l6p888u5fgdthygq43tf4k';
+  const nobody = '0x' + '3c'.repeat(32);
+  vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+    emptyPage([
+      {
+        ...item,
+        nftId: '0xac6a428172e92e0def5062bd3bdb130370d70040',
+        name: 'up1127consent.cell',
+        standard: 'dotcell',
+        ownerLockHash: lockHash,
+        ownerAddress: address,
+        ownerHashPrefix: lockHash.slice(0, 42),
+      },
+      {
+        ...item,
+        nftId: '0x' + '47'.repeat(20),
+        name: 'nobody.cell',
+        standard: 'dotcell',
+        ownerLockHash: nobody,
+        ownerAddress: null,
+        ownerHashPrefix: nobody.slice(0, 42),
+      },
+    ])
+  );
+  render(<Page collectionId="dotcell" />);
+  const region = await screen.findByRole('region', { name: 'Collection items' });
+  const held = (await within(region).findByText('up1127consent.cell')).closest('tr')!;
+  expect(within(held).getByRole('link', { name: `ckt1…${address.slice(-8)}` })).toHaveAttribute(
+    'href',
+    `/mainnet/address/${address}`
+  );
+  expect(held).not.toHaveTextContent(/prefix/);
+  const unheld = within(region).getByText('nobody.cell').closest('tr')!;
+  expect(unheld).toHaveTextContent('address not indexed');
+  expect(unheld).not.toHaveTextContent(/prefix|resolved/);
+  expect(unheld).not.toHaveTextContent(nobody.slice(0, 42));
+});
 // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is — the eyebrow over
 // its one figure, the live count with what was minted and what is gone beside it — and states "CKB
 // held" once: the metrics row said it with its share, and the partition under it said it again.
@@ -584,7 +630,7 @@ describe('what this explorer could not read, on an identity collection (lane U)'
     render(<Page collectionId="dotcell" />);
     const note = await screen.findByTestId('protocol-read-note');
     expect(note).toHaveTextContent(
-      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell layout version 4 unsupported \(expected 3\)\./
+      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell first byte 0x05 unsupported \(the read knows 0x03, 0x04, 0x83, 0x84\)\./
     );
     expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
       'href',
