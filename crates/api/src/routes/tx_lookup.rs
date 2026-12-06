@@ -187,8 +187,17 @@ pub(crate) async fn fetch_transaction_lookup(
 }
 
 /// [`fetch_transaction_lookup`] over a caller-chosen client — the tx-pool
-/// source uses its own, bounded one.
+/// source uses its own, bounded one. Through [`crate::ask_node`]: no read
+/// view pinned while the node answers.
 pub(crate) async fn fetch_transaction_lookup_with(
+    client: &reqwest::Client,
+    url: &str,
+    hash: &str,
+) -> Result<Option<TransactionLookup>, String> {
+    crate::ask_node(ask_transaction(client, url, hash)).await
+}
+
+async fn ask_transaction(
     client: &reqwest::Client,
     url: &str,
     hash: &str,

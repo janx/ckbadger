@@ -47,7 +47,6 @@ use super::indexer::{
 use super::live_cell_summary::{
     CellSummaryContext, LiveCellSummaryCounter, LiveCellSummaryProjection,
 };
-use super::nft_helpers::*;
 use super::sync_mode::*;
 use super::token_helpers::*;
 use super::types::{
@@ -3514,7 +3513,6 @@ impl Indexer {
                 .store()
                 .list_unreadable_protocol_outpoints(None, 1)?
                 .is_empty();
-            let mut batch_dotbit_latest_create_order: HashMap<Vec<u8>, u64> = HashMap::new();
             let mut spore_state = self.writer.new_spore_batch_state(entity_stats.clone());
             let mut dotbit_state = self.writer.new_dotbit_batch_state(entity_stats.clone());
             let mut mnft_state = self.writer.new_mnft_batch_state(entity_stats.clone());
@@ -3523,8 +3521,8 @@ impl Indexer {
             let bulk_sync_active = self.is_bulk_sync_active();
             let mut all_prev_tx_hashes: Vec<Vec<u8>> = Vec::new();
             let mut all_prev_indices: Vec<i16> = Vec::new();
-            // For each flat input index, record (block_idx, tx_idx_in_block, dotbit_consume_order, tx_global_index).
-            let mut input_meta: Vec<(usize, usize, u64, usize)> = Vec::new();
+            // For each flat input index, record (block_idx, tx_idx_in_block, tx_global_index).
+            let mut input_meta: Vec<(usize, usize, usize)> = Vec::new();
             {
                 let mut pre_block_tx_idx = 0usize;
                 for (block_idx, block_response) in blocks.iter().enumerate() {
@@ -3538,7 +3536,6 @@ impl Indexer {
                             continue;
                         }
                         let tx_global_index = pre_block_tx_idx + tx_idx;
-                        let dotbit_consume_order = dotbit_consume_event_order(tx_global_index)?;
                         let tx = &block_response.block.transactions[tx_idx];
                         for input in &tx.inputs {
                             let prev_tx_hash =
@@ -3557,12 +3554,7 @@ impl Indexer {
                             })?;
                             all_prev_tx_hashes.push(prev_tx_hash);
                             all_prev_indices.push(prev_index);
-                            input_meta.push((
-                                block_idx,
-                                tx_idx,
-                                dotbit_consume_order,
-                                tx_global_index,
-                            ));
+                            input_meta.push((block_idx, tx_idx, tx_global_index));
                         }
                     }
                     pre_block_tx_idx += tx_count_for_block;
@@ -3607,7 +3599,7 @@ impl Indexer {
 
             // Group flat input indices by (block_idx, tx_idx) for per-tx access.
             let mut inputs_by_tx: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-            for (flat_idx, &(block_idx, tx_idx, _, _)) in input_meta.iter().enumerate() {
+            for (flat_idx, &(block_idx, tx_idx, _)) in input_meta.iter().enumerate() {
                 inputs_by_tx
                     .entry((block_idx, tx_idx))
                     .or_default()
@@ -3721,8 +3713,7 @@ impl Indexer {
                                 all_prev_tx_hashes[flat_idx].clone(),
                                 all_prev_indices[flat_idx],
                             );
-                            let (_, _, dotbit_consume_order, consume_tx_global_index) =
-                                input_meta[flat_idx];
+                            let (_, _, consume_tx_global_index) = input_meta[flat_idx];
 
                             // Augment maps with in-batch cache (outpoints from earlier txs).
                             if !bulk_sync_active && !spore_map.contains_key(&key) {
@@ -4363,12 +4354,7 @@ impl Indexer {
                                 .as_ref()
                                 .filter(|_| dotbit_frozen.is_none())
                             {
-                                let latest_create_order =
-                                    batch_dotbit_latest_create_order.get(account_id).copied();
-                                if should_consume_dotbit_account(
-                                    latest_create_order,
-                                    dotbit_consume_order,
-                                ) && self
+                                if self
                                     .writer
                                     .consume_dotbit_account_with_state(
                                         account_id,
@@ -4726,7 +4712,6 @@ impl Indexer {
                     }
 
                     // ===== OUTPUTS SECOND (inserts) =====
-                    let dotbit_create_order = dotbit_create_event_order(tx_global_index)?;
                     // The one read of every output under an item protocol's
                     // type script (re-sync round C, rule 1): the items it
                     // reads, and the cells it cannot read, which are ordinary
@@ -5093,16 +5078,9 @@ impl Indexer {
                                 (tx_data.hash.to_vec(), account.output_index),
                                 account.account.account_id.clone(),
                             );
-                            let account_id = account.account.account_id.clone();
-                            batch_dotbit_latest_create_order
-                                .entry(account_id.clone())
-                                .and_modify(|current| {
-                                    if dotbit_create_order > *current {
-                                        *current = dotbit_create_order;
-                                    }
-                                })
-                                .or_insert(dotbit_create_order);
-                            activity.items.record_created(&account_id, action);
+                            activity
+                                .items
+                                .record_created(&account.account.account_id, action);
                         }
                     }
                 }

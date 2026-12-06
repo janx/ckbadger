@@ -330,7 +330,12 @@ pub async fn load_hardfork_features(node: &NodeRpc) -> Result<Vec<HardforkFeatur
     parse_hardfork_features(&result)
 }
 
+/// Through [`crate::ask_node`]: no read view pinned while the node answers.
 async fn fetch_consensus_result(node: &NodeRpc) -> Result<serde_json::Value, String> {
+    crate::ask_node(ask_consensus(node)).await
+}
+
+async fn ask_consensus(node: &NodeRpc) -> Result<serde_json::Value, String> {
     let rpc_url = node.url();
     let response: RpcResponse = node
         .client()

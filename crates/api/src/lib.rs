@@ -608,6 +608,57 @@ impl RequestReadView {
     pub fn release(&self) {
         let _ = self.0.lock().expect("request read view poisoned").take();
     }
+
+    /// Let go of the pin; whether there was one to let go of.
+    fn release_pinned(&self) -> bool {
+        self.0
+            .lock()
+            .expect("request read view poisoned")
+            .take()
+            .is_some()
+    }
+
+    /// Pin a fresh view for the rest of this request.
+    fn pin_fresh(&self) {
+        let guard = read_view::acquire_read();
+        *self.0.lock().expect("request read view poisoned") = Some(guard);
+    }
+}
+
+tokio::task_local! {
+    /// The pin of the request whose handler runs on this task
+    /// ([`pin_read_view`]): what [`ask_node`] lets go of while the node
+    /// answers.
+    static REQUEST_VIEW: RequestReadView;
+}
+
+/// THE way the API asks the CKB node: with no read view pinned (round 3
+/// after the gate, lane A3). Catch-up is exclusive with pinned views, so a
+/// node that accepts a call and does not answer would otherwise hold back
+/// every secondary's catch-up for as long as the client waits (2026-12-06:
+/// a test binary hung 46 minutes on `/pipeline`'s). Every node call goes
+/// through it: `get_consensus`, `get_block_economic_state`, `tx_pool_info`,
+/// `get_raw_tx_pool`, `get_transaction`, `get_tip_block_number` and the pool
+/// source's calls.
+///
+/// A request whose handler still pins its view lets the pin go before the
+/// call and pins a FRESH view after it, for whatever the handler reads next:
+/// a read after the node's answer is of a newer view than one before it, and
+/// each handler says what holds the two together (or reads nothing of the
+/// store after, or asks before its first read). A request that released its
+/// view already (`/pipeline`, the proposal fees, the cycles long-poll, a
+/// pending transaction's detail) stays released, and a call outside any
+/// request (the pool mirror, the block broadcaster) just asks.
+pub(crate) async fn ask_node<T>(ask: impl std::future::Future<Output = T>) -> T {
+    let view = REQUEST_VIEW.try_with(RequestReadView::clone).ok();
+    let released = view.as_ref().is_some_and(RequestReadView::release_pinned);
+    let answer = ask.await;
+    if released {
+        if let Some(view) = view {
+            view.pin_fresh();
+        }
+    }
+    answer
 }
 
 /// Pin one read view per request, released when the response is produced.
@@ -620,7 +671,7 @@ pub async fn pin_read_view(
 ) -> axum::response::Response {
     let view = RequestReadView::pin();
     request.extensions_mut().insert(view.clone());
-    let response = next.run(request).await;
+    let response = REQUEST_VIEW.scope(view.clone(), next.run(request)).await;
     drop(view);
     response
 }

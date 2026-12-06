@@ -530,9 +530,10 @@ pub(crate) fn checked_versions(
 /// What one lifecycle transaction was for an item, as its feed row and its
 /// versions both state it (one join): the versions it created and consumed,
 /// one each, the one created last (block, transaction index, output index:
-/// rule M, re-sync round E, round 4, J1; an m-NFT token id can have several
-/// cells, every other item one an id, so a second is the store contradicting
-/// itself), and the context: `itemId`, `action`, `protocolActions`,
+/// rule M, re-sync round E, round 4, J1; an id of a standard that can have
+/// several cells, [`several_live_cells_an_id`], can have two made or spent by
+/// one transaction, every other item one an id, so a second is the store
+/// contradicting itself), and the context: `itemId`, `action`, `protocolActions`,
 /// `ringRelink`, `actedOn` (the lifecycle computation's, never re-derived) and
 /// `versionDiff` (the two versions the transaction moves between; a mint or a
 /// burn has one, so none).
@@ -559,7 +560,10 @@ pub(super) fn item_tx_context<'a>(
         .iter()
         .filter(|v| v.response.consumed_by_tx.as_deref() == Some(hash))
         .collect();
-    let several = standard == NftLifecycleStandard::MnftToken;
+    // An id that can have two live cells ([`several_live_cells_an_id`], the
+    // one list: the token's rule since round 3 after the gate, A3) can have
+    // two made, or two spent, by one transaction.
+    let several = several_live_cells_an_id(standard);
     if !several && (created.len() > 1 || consumed.len() > 1) {
         return Err(ApiError::internal(format!(
             "item=0x{} transaction={hash} has multiple item cell versions",
