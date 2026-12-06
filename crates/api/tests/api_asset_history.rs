@@ -3501,6 +3501,48 @@ async fn item_history_rejects_reverse_forward_identity_mismatch() {
         "{json}"
     );
 }
+/// Round 2 after the gate, lane A2: the did:ckb detail refuses a reverse /
+/// forward out-point mismatch as itself whatever its row's state: also
+/// beside a row a consume left not live (a did:ckb id can have two live
+/// cells, so a row not live may stand beside a live cell, and the detail
+/// then states no live cell; the history is still held to the forward
+/// index before anything is answered).
+#[tokio::test]
+async fn a_did_ckb_detail_refuses_a_reverse_forward_mismatch_beside_a_row_not_live() {
+    let (store, id) = history_fixture();
+    let mut batch = StoreBatch::new(&store);
+    batch.put_identity(
+        &id,
+        &IdentityEntry {
+            unread: None,
+            standard: IdentityStandard::DidCkb,
+            owner_lock_hash: None,
+            name: None,
+            is_live: false,
+            created_at_block: 100,
+            created_at_tx: vec![0x51; 32],
+            extra: IdentityExtra::DidCkb,
+        },
+    );
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::DidCkb,
+        &[0x52; 32],
+        0,
+        &[0x99; 20],
+    );
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(
+        &app,
+        &format!("/assets/identities/did/items/0x{}", hex::encode(&id)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert!(
+        json["message"].as_str().unwrap().contains("forward"),
+        "{json}"
+    );
+}
 #[tokio::test]
 async fn burned_item_cannot_report_empty_canonical_history() {
     let store = test_store();
