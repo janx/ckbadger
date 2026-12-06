@@ -245,6 +245,10 @@ async fn the_protocol_reads_name_a_type_id_binary_the_registry_does_not_list() {
                 "versionHash": hex0x(&DELIVERED),
                 "registered": false,
                 "familyId": "dotcell-account",
+                // A binary the registry lists nowhere is no other family's
+                // (lane U, sixth dispatch: the key every answer stating a
+                // binary's `registered` carries).
+                "otherFamily": null,
                 "codeCell": {
                     "txHash": hex0x(&DELIVERED_CELL_TX),
                     "outputIndex": 0,
@@ -317,6 +321,7 @@ async fn a_type_id_running_the_listed_binary_is_registered_and_one_unbound_runs_
             "versionHash": format!("0x{DOTCELL_TESTNET_LISTED}"),
             "registered": true,
             "familyId": "dotcell-account",
+            "otherFamily": null,
             "codeCell": {
                 "txHash": hex0x(&LISTED_CELL_TX),
                 "outputIndex": 0,
@@ -447,6 +452,13 @@ async fn f11_names_another_familys_binary_as_that_familys() {
     );
     assert_eq!(reference["binary"]["registered"], false, "{reference}");
     assert_eq!(reference["binary"]["familyId"], "xudt", "{reference}");
+    // Lane U, sixth dispatch: the same fact in the shape every answer that
+    // states a binary's `registered` gives it.
+    assert_eq!(
+        reference["binary"]["otherFamily"],
+        serde_json::json!({ "familyId": "xudt", "familyName": "xUDT" }),
+        "{reference}"
+    );
 
     let app = testnet_router(store).await;
     let f11 =
@@ -501,6 +513,7 @@ async fn f11_passes_on_the_binary_testnets_dotcell_type_id_runs_since_block_2321
             "versionHash": format!("0x{DOTCELL_TESTNET_SINCE_23213534}"),
             "registered": true,
             "familyId": "dotcell-account",
+            "otherFamily": null,
             "codeCell": {
                 "txHash": format!("0x{SINCE_23213534_CELL_TX}"),
                 "outputIndex": 0,

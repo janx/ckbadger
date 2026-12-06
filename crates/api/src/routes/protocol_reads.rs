@@ -45,7 +45,7 @@ use crate::response::{ok, ApiError, ApiResult};
 use crate::utils::unread::{UnreadableOutPointResponse, UnreadableReasonResponse};
 use crate::utils::{hash_type_to_string, is_registered_for_reference, HASH_TYPE_LANES};
 use crate::AppState;
-use ckbadger_store::types::IdentityStandard;
+use ckbadger_store::types::{IdentityStandard, ScriptFamilyInfo};
 use ckbadger_store::unread::protocol_code;
 use ckbadger_store::UnreadableProtocolMarker;
 use std::collections::HashMap;
@@ -161,6 +161,14 @@ pub struct ProtocolBinaryResponse {
     /// registry validates for the other network's deployment: its pairs by a
     /// data hash type run here too, and label import writes no row for it).
     pub family_id: Option<String>,
+    /// The binary's family where it is another family's than the protocol's
+    /// (its Type ID, registered for the protocol, running another family's
+    /// binary: lane X's rule, `utils::other_family`), `null` otherwise (a
+    /// data-hash reference is the protocol's own binary): the same fact as
+    /// `familyId` against the protocol's, in the shape every answer that
+    /// states a binary's `registered` gives it (protocol drift round, lane U,
+    /// sixth dispatch).
+    pub other_family: Option<crate::response::OtherFamilyResponse>,
     /// By `type`: the live code cell under the Type ID that holds the binary
     /// and the block that created it; `null` for a data-hash reference.
     pub code_cell: Option<ProtocolCodeCellResponse>,
@@ -194,6 +202,9 @@ pub fn protocol_reads(
 ) -> anyhow::Result<ProtocolReadsResponse> {
     let mut unreadable = unreadable_cells_by_protocol(store)?;
     let unread_items = unread_items_by_protocol(store)?;
+    // The family membership and the family rows, read once and only where a
+    // Type ID is bound (its binary's `otherFamily`).
+    let mut registry: Option<ScriptRegistryRows> = None;
     let mut protocols = Vec::new();
     for (family_id, mut pairs) in item_protocol_pairs(network) {
         let code = family_protocol_code(family_id)?;
@@ -213,7 +224,7 @@ pub fn protocol_reads(
                 )
             })?;
             let binary = if hash_type == HASH_TYPE_TYPE {
-                type_binding(store, family_id, &code_hash)?
+                type_binding(store, family_id, &code_hash, &mut registry)?
             } else {
                 Some(ProtocolBinaryResponse {
                     version_hash: hex0x(&code_hash),
@@ -221,6 +232,7 @@ pub fn protocol_reads(
                     family_id: store
                         .get_script_version(&code_hash)?
                         .and_then(|version| version.family_id),
+                    other_family: None,
                     code_cell: None,
                 })
             };
@@ -295,6 +307,7 @@ fn type_binding(
     store: &CkbadgerStore,
     family_id: &str,
     reference: &[u8; 32],
+    registry: &mut Option<ScriptRegistryRows>,
 ) -> anyhow::Result<Option<ProtocolBinaryResponse>> {
     let Some(version_hash) = store.get_script_reference_version_hash(HASH_TYPE_TYPE, reference)?
     else {
@@ -343,11 +356,32 @@ fn type_binding(
                 context()
             )
         })?;
+    if registry.is_none() {
+        let versions = store.list_script_versions()?;
+        let families: HashMap<String, ScriptFamilyInfo> =
+            store.list_script_families()?.into_iter().collect();
+        let membership = crate::utils::script_membership(store, &versions, families.values())?;
+        *registry = Some(ScriptRegistryRows {
+            membership,
+            families,
+        });
+    }
+    let rows = registry
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("{}: the script registry was not read", context()))?;
+    let other_family = crate::utils::other_family(
+        &version_hash,
+        &version,
+        reference,
+        &rows.membership,
+        &rows.families,
+    )?;
     Ok(Some(ProtocolBinaryResponse {
         version_hash: hex0x(&version_hash),
         // Registered for the protocol's family (lane X): its Type ID running a
         // binary the registry lists only under another family is not.
         registered: is_registered_for_reference(&version_hash, &version, Some(family_id))?,
+        other_family,
         family_id: version.family_id,
         code_cell: Some(ProtocolCodeCellResponse {
             tx_hash: hex0x(&cell.tx_hash),
@@ -355,6 +389,13 @@ fn type_binding(
             block_number,
         }),
     }))
+}
+
+/// The family membership and the family rows `/protocol-reads` reads a
+/// bound binary's `otherFamily` by.
+struct ScriptRegistryRows {
+    membership: ckbadger_store::ScriptFamilyMembershipIndex,
+    families: HashMap<String, ScriptFamilyInfo>,
 }
 
 /// The protocol code (`ckbadger_store::unread::protocol_code`: the first

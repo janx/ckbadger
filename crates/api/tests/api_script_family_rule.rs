@@ -294,3 +294,72 @@ async fn every_route_naming_a_script_answers_a_store_where_a_registered_type_id_
         }
     }
 }
+
+/// Lane U, sixth dispatch: every answer that states a binary's `registered`
+/// for a reference says whose the binary is where it is another family's
+/// (`otherFamily: {familyId, familyName}`, lane X's rule), so `registered:
+/// false` of the xUDT binary under USDI Asset's Type ID is told from a binary
+/// the registry lists nowhere: the code cell's Type ID lineage (the lead's
+/// measurement on a real testnet store: the entry said `registered: false`
+/// and nothing more) and the lookup of USDI's Type ID while it runs the xUDT
+/// binary. Where the binary is the reference's family's (USDI Asset's own
+/// binary after the upgrade, the xUDT binary by `data1`) it is `null`.
+#[tokio::test]
+async fn every_answer_that_says_registered_false_of_another_familys_binary_says_whose() {
+    let xudt = serde_json::json!({ "familyId": "xudt", "familyName": "xUDT" });
+    for written in [Written::Live, Written::Bulk] {
+        for upgraded in [false, true] {
+            let case = format!("{written:?}, upgraded {upgraded}");
+            let app =
+                app_on_seeded("testnet", written, fixture(upgraded), &genesis_default_lock).await;
+            let tx = |tag: u16| hex32(app.chain.tx_hash(tag));
+
+            let mut cells = vec![tx(DEPLOY)];
+            if upgraded {
+                cells.push(tx(UPGRADE));
+            }
+            for code_cell in cells {
+                let (status, answer) = get_json(&app.app, &format!("/cells/{code_cell}/0")).await;
+                assert_eq!(status, axum::http::StatusCode::OK, "{case}: {answer}");
+                let lineage = answer["codeCell"]["typeIdVersions"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{case}: {answer}"));
+                for marker in lineage {
+                    let (registered, other) = if marker["versionHash"] == XUDT_BINARY {
+                        (false, xudt.clone())
+                    } else {
+                        (true, serde_json::Value::Null)
+                    };
+                    assert_eq!(marker["registered"], registered, "{case}: {marker}");
+                    assert_eq!(marker["otherFamily"], other, "{case}: {marker}");
+                }
+                assert!(
+                    lineage
+                        .iter()
+                        .any(|marker| marker["versionHash"] == XUDT_BINARY),
+                    "{case}: the xUDT binary's entry under USDI's Type ID: {answer}"
+                );
+            }
+
+            let (status, looked_up) =
+                lookup(&app, &[(USDI_TYPE_ID, "type"), (XUDT_BINARY, "data1")]).await;
+            assert_eq!(status, axum::http::StatusCode::OK, "{case}: {looked_up}");
+            let usdi_pair = &looked_up[&format!("{USDI_TYPE_ID}:type")];
+            if upgraded {
+                assert_eq!(usdi_pair["registered"], true, "{case}: {usdi_pair}");
+                assert!(usdi_pair["otherFamily"].is_null(), "{case}: {usdi_pair}");
+            } else {
+                assert_eq!(usdi_pair["registered"], false, "{case}: {usdi_pair}");
+                assert_eq!(usdi_pair["otherFamily"], xudt, "{case}: {usdi_pair}");
+            }
+            let xudt_pair = &looked_up[&format!("{XUDT_BINARY}:data1")];
+            assert!(xudt_pair["otherFamily"].is_null(), "{case}: {xudt_pair}");
+            assert!(
+                xudt_pair
+                    .as_object()
+                    .is_some_and(|pair| pair.contains_key("otherFamily")),
+                "{case}: the key is there, null: {xudt_pair}"
+            );
+        }
+    }
+}

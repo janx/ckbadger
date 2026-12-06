@@ -352,6 +352,35 @@ impl<'a> ScriptNamer<'a> {
             .and_then(|family_id| registry.families.get(family_id));
         version_words(version_hash, version, family)
     }
+
+    /// The family of a binary a pair runs, where it is not the pair's
+    /// family ([`other_family`]): only a `type` pair is a Type ID; read from
+    /// the registry this namer loads once a request.
+    pub fn other_family(
+        &mut self,
+        version_hash: &[u8],
+        version: &ScriptVersionInfo,
+        reference: &[u8],
+        hash_type: u8,
+    ) -> anyhow::Result<Option<crate::response::OtherFamilyResponse>> {
+        if hash_type != 1 {
+            return Ok(None);
+        }
+        if self.registry.is_none() {
+            self.registry = Some(ScriptRegistry::load(self.store)?);
+        }
+        let registry = self
+            .registry
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the script registry was not loaded"))?;
+        other_family(
+            version_hash,
+            version,
+            reference,
+            &registry.membership,
+            &registry.families,
+        )
+    }
 }
 
 /// THE name of a family, as every reader prints it (lane I6B fix round, R9):
@@ -527,6 +556,23 @@ pub struct DeploymentAcrossFamilies {
     pub block_number: i64,
 }
 
+/// THE rule of a binary and a Type ID of two families (lane X): where
+/// `reference` is a registered Type ID (observed) whose family is not the
+/// family of the binary `version`, that Type ID's family and the binary's
+/// (`None` for a binary of no family); else `None`. Every answer that tells
+/// the two apart reads it: [`deployments_across_families`] (a family's
+/// `binariesOfOtherFamilies`, a version's `deployedUnderOtherFamilies`) and
+/// [`other_family`] (an answer's `otherFamily`).
+pub fn family_across<'a>(
+    version: &'a ScriptVersionInfo,
+    reference: &[u8],
+    membership: &'a ScriptFamilyMembershipIndex,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let type_id_family = membership.registered_type_id_family(reference)?;
+    let version_family = version.family_id.as_deref();
+    (version_family != Some(type_id_family)).then_some((type_id_family, version_family))
+}
+
 /// THE list of [`DeploymentAcrossFamilies`] of `versions` (every version
 /// row), in their order and each row's deployments' (chain) order: a family
 /// page reads it both ways, the binaries its registered Type IDs ran that are
@@ -543,19 +589,51 @@ pub fn deployments_across_families(
                 .type_id_deployments
                 .iter()
                 .filter_map(move |(reference, block)| {
-                    let family = membership.registered_type_id_family(reference)?;
-                    (version.family_id.as_deref() != Some(family)).then(|| {
-                        DeploymentAcrossFamilies {
-                            version_hash: version_hash.clone(),
-                            version_family: version.family_id.clone(),
-                            type_script_hash: reference.clone(),
-                            type_id_family: family.to_string(),
-                            block_number: *block,
-                        }
+                    let (type_id_family, version_family) =
+                        family_across(version, reference, membership)?;
+                    Some(DeploymentAcrossFamilies {
+                        version_hash: version_hash.clone(),
+                        version_family: version_family.map(str::to_string),
+                        type_script_hash: reference.clone(),
+                        type_id_family: type_id_family.to_string(),
+                        block_number: *block,
                     })
                 })
         })
         .collect()
+}
+
+/// An answer's `otherFamily` for the binary `version` (`version_hash`) run by
+/// `reference` (protocol drift round, lane U, sixth dispatch): the binary's
+/// family and its name where [`family_across`] holds (the reference is a
+/// registered Type ID of another family than the binary's), `None`
+/// otherwise. So an answer whose `registered` is `false` says whether the
+/// binary is another family's (this) or one the registry lists nowhere
+/// (`None`). A binary of no family is no family's, other or not (`None`: the
+/// registry lists no binary without giving it a family, and the Type ID
+/// lineage gives every binary a registered Type ID deploys one, so such a
+/// binary is listed nowhere). A family with no row is the store
+/// contradicting itself: refused, naming it.
+pub fn other_family(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    reference: &[u8],
+    membership: &ScriptFamilyMembershipIndex,
+    families: &HashMap<String, ScriptFamilyInfo>,
+) -> anyhow::Result<Option<crate::response::OtherFamilyResponse>> {
+    let Some((_, Some(family_id))) = family_across(version, reference, membership) else {
+        return Ok(None);
+    };
+    let family = families.get(family_id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "binary 0x{} is family {family_id}'s, which has no family row",
+            hex::encode(version_hash)
+        )
+    })?;
+    Ok(Some(crate::response::OtherFamilyResponse {
+        family_id: family_id.to_string(),
+        family_name: Some(family_name(family).to_string()),
+    }))
 }
 
 #[cfg(test)]

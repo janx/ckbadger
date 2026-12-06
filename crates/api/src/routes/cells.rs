@@ -2073,10 +2073,20 @@ pub struct CodeCellTypeIdVersion {
     pub observed_at_block: i64,
     pub reactivation: bool,
     pub this_binary: bool,
-    /// Whether the registry names this version (`utils::is_registered_version`,
-    /// the one decision): `false` for a binary the chain delivered under the
-    /// Type ID that the registry does not list.
+    /// Whether the registry lists this version for the Type ID's family (a
+    /// registered Type ID's family is its registration's, an unregistered
+    /// one's the version's own): listed AND a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X).
+    /// `false` for a binary the chain delivered under the Type ID that the
+    /// registry does not list, and for another family's binary
+    /// (`otherFamily` says whose).
     pub registered: bool,
+    /// The binary's family where it is another family's than the Type ID's
+    /// (a registered Type ID running another family's binary: lane X's rule,
+    /// `utils::other_family`), `null` otherwise: with it a `registered:
+    /// false` entry tells another family's binary from one the registry
+    /// lists nowhere.
+    pub other_family: Option<crate::response::OtherFamilyResponse>,
 }
 
 #[derive(Debug, Serialize)]
@@ -2854,15 +2864,16 @@ fn code_cell_type_id_versions(
     let versions = state.store.list_script_versions().map_err(|error| {
         ApiError::internal(format!("cell {outpoint} script versions read: {error}"))
     })?;
-    let families = state.store.list_script_families().map_err(|error| {
-        ApiError::internal(format!("cell {outpoint} script families read: {error}"))
-    })?;
-    let membership = crate::utils::script_membership(
-        &state.store,
-        &versions,
-        families.iter().map(|(_, family)| family),
-    )
-    .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
+    let families: HashMap<String, ckbadger_store::types::ScriptFamilyInfo> = state
+        .store
+        .list_script_families()
+        .map_err(|error| {
+            ApiError::internal(format!("cell {outpoint} script families read: {error}"))
+        })?
+        .into_iter()
+        .collect();
+    let membership = crate::utils::script_membership(&state.store, &versions, families.values())
+        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
     for reference in references {
         let history = super::scripts::script_type_id_history(state, &reference)?;
         let mut first_appearance = HashMap::<String, usize>::new();
@@ -2874,10 +2885,12 @@ fn code_cell_type_id_versions(
                 ))
             })?;
             let (ordinal, reactivation) = version_ordinal(&mut first_appearance, marker_version);
-            let registered = type_id_version_registered(
+            let (registered, other_family) = type_id_version_reading(
                 state,
                 marker_version,
-                membership.registered_type_id_family(&reference),
+                &reference,
+                &membership,
+                &families,
                 outpoint,
             )?;
             result.push(CodeCellTypeIdVersion {
@@ -2890,6 +2903,7 @@ fn code_cell_type_id_versions(
                 reactivation,
                 this_binary: *marker_version == this_hash,
                 registered,
+                other_family,
             });
         }
     }
@@ -2900,15 +2914,19 @@ fn code_cell_type_id_versions(
 /// Type ID history marker names for the Type ID's family
 /// ([`crate::utils::is_registered_for_reference`], lane X): a registered Type
 /// ID's is its registration's (`registered_type_id_family`), an unregistered
-/// one's the family of what it ran, the version's own. The history is read
-/// from the version rows, so a marker's version has one; a marker naming a
-/// version with no row is the store contradicting itself.
-fn type_id_version_registered(
+/// one's the family of what it ran, the version's own; and the version's
+/// family where it is another family's than the Type ID's
+/// ([`crate::utils::other_family`]). The history is read from the version
+/// rows, so a marker's version has one; a marker naming a version with no row
+/// is the store contradicting itself.
+fn type_id_version_reading(
     state: &AppState,
     version_hex: &str,
-    registered_type_id_family: Option<&str>,
+    reference: &[u8],
+    membership: &ckbadger_store::ScriptFamilyMembershipIndex,
+    families: &HashMap<String, ckbadger_store::types::ScriptFamilyInfo>,
     outpoint: &str,
-) -> Result<bool, ApiRouteError> {
+) -> Result<(bool, Option<crate::response::OtherFamilyResponse>), ApiRouteError> {
     let version_hash = hex::decode(version_hex.trim_start_matches("0x")).map_err(|error| {
         ApiError::internal(format!(
             "cell {outpoint} Type ID version {version_hex} is not hex: {error}"
@@ -2928,9 +2946,15 @@ fn type_id_version_registered(
                  script_versions row"
             ))
         })?;
-    let family = registered_type_id_family.or(info.family_id.as_deref());
-    crate::utils::is_registered_for_reference(&version_hash, &info, family)
-        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))
+    let family = membership
+        .registered_type_id_family(reference)
+        .or(info.family_id.as_deref());
+    let registered = crate::utils::is_registered_for_reference(&version_hash, &info, family)
+        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
+    let other_family =
+        crate::utils::other_family(&version_hash, &info, reference, membership, families)
+            .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
+    Ok((registered, other_family))
 }
 
 fn version_ordinal(first_appearance: &mut HashMap<String, usize>, version: &str) -> (usize, bool) {

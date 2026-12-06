@@ -1260,10 +1260,18 @@ interface Cell {
       reactivation: boolean;
       thisBinary: boolean;
       /**
-       * Whether the registry names this version (the API's one decision); `false` for a binary
-       * the chain delivered under the Type ID that the registry does not list.
+       * Whether the registry names this version for the Type ID's family (the API's one decision,
+       * `is_registered_for_reference`); `false` for a binary the chain delivered under the Type ID
+       * that the registry does not list, and for a binary it lists under another family.
        */
       registered: boolean;
+      /**
+       * The family whose binary this is when it is not the Type ID's (lane X's rule; the contract
+       * of `lane-u/BRIEF-7.md`, the Rust catch-up's sixth dispatch); null otherwise. Non-null only
+       * with `registered: false`: the page then says whose binary it is, never "not in the
+       * registry".
+       */
+      otherFamily: OtherFamily | null;
     }>;
     upgradeCohort: Array<{
       previousTxHash: string;
@@ -3852,7 +3860,8 @@ interface ScriptVersionDetailApi {
   website: string | null;
   deprecated: boolean;
   /**
-   * Whether the registry names this version (the API's one decision, `utils::is_registered_version`).
+   * Whether the registry names this version for this family (the API's one decision,
+   * `utils::is_registered_for_reference` since lane X).
    * `false` for a binary the chain delivered under the family's type id that the registry does not
    * list: a version of the family by its Type ID lineage, observed on chain, not in the registry.
    */
@@ -4008,6 +4017,13 @@ interface ScriptFamilyDetailApi {
   binariesOfOtherFamilies?: ScriptBinaryOfOtherFamilyApi[];
 }
 
+/** The family a binary is a version of, where it is not the family in question (lane U, BRIEF-7). */
+export interface OtherFamily {
+  familyId: string;
+  /** Null where the family has no name: the page writes the binary by its hash. */
+  familyName: string | null;
+}
+
 /** A binary a family's registered Type ID deployed that is another family's version (lane X). */
 export interface ScriptBinaryOfOtherFamilyApi {
   versionHash: string;
@@ -4087,6 +4103,12 @@ interface ScriptLookupInfo {
    * resolves to no one binary.
    */
   registered?: boolean | null;
+  /**
+   * The family whose binary the pair resolves to when it is not the pair's own (the contract of
+   * `lane-u/BRIEF-7.md`, where the Rust catch-up's sweep finds the lookup can say it); null or
+   * absent otherwise. Non-null: the page says whose binary it is, never "not in the registry".
+   */
+  otherFamily?: OtherFamily | null;
   /** `unresolved`: no binary resolves the pair; its name and usage stand. */
   resolutionState?: 'resolved' | 'ambiguous' | 'unresolved';
   ambiguity?: ScriptResolutionAmbiguity | null;
