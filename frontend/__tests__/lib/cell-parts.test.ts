@@ -3,6 +3,9 @@ import type { Cell } from '@/lib/api';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
 import daoDeposit from '@/__tests__/fixtures/cell-inventory/dao.json';
 import daoWithdraw from '@/__tests__/fixtures/cell-inventory/dao-withdraw.json';
+import dotcell0x04 from '@/__tests__/fixtures/cell-inventory/dotcell.json';
+import dotcell0x84 from '@/__tests__/fixtures/cell-inventory/dotcell-0x84.json';
+import dotcellLayout3 from '@/__tests__/fixtures/item-display/item-display-cell-dotcell-name.json';
 import { cellDataParts, cellOutputParts } from '@/lib/cell-parts';
 import { CELL_COLORS, ELF_REGION_COLORS } from '@/lib/design-tokens';
 import { contrastRatio, PALETTE, THEMES, type PaletteKey } from '@/lib/palette';
@@ -101,3 +104,54 @@ describe('cell parts (Cell board: every byte named once)', () => {
 });
 
 const GROUNDS: PaletteKey[] = ['base-void', 'base-bg', 'base-surface', 'base-elevated'];
+
+// Lane V (protocol drift round): a `.cell` name cell of data layout 4 stores its owner and manager
+// as whole 32-byte lock hashes, a 122-byte header (layout 3: two 20-byte prefixes, 98 bytes), and
+// its first byte is the byte as the chain has it, high bit and all (0x03, 0x04, 0x83, 0x84). The
+// board's data map is the API's decode, read by its segments alone: no label is keyed (the first
+// segment was `layout_version`). The answers are the API's for two real name cells on a test store
+// (`up1127consent.cell` of 0x04, `deedctl1128.cell` of 0x84) and the item-display fixture's layout 3.
+describe('a .cell name cell’s data, by the layout its first byte says', () => {
+  const tiles = (c: unknown) =>
+    cellDataParts(c as Cell).map(({ label, start, end, value }) => [label, start, end, value]);
+  it('tiles a layout 4 header to scale: the first byte, then two 32-byte parties, 122 bytes', () => {
+    const owner = '0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42';
+    expect(tiles(dotcell0x04)).toEqual([
+      ['first byte', 0, 1, '0x04: layout 4, high bit 0'],
+      ['records hash', 1, 33, '0x95752a88016c9e17b3f5e854d6609b2cbfb779433aeb07fa045e3fb5ddad1883'],
+      ['next id', 33, 53, '0xae096547eb6cd8907e7bb4902727882f0ba1e5e5'],
+      ['expired at', 53, 58, '2027-11-27T13:39:29+00:00 (unix 1827322769)'],
+      ['owner lock hash', 58, 90, owner],
+      ['manager lock hash', 90, 122, `${owner} (same as owner)`],
+      ['label', 122, 135, 'up1127consent.cell · id 0xac6a428172e92e0def5062bd3bdb130370d70040'],
+    ]);
+    const deed = tiles(dotcell0x84);
+    // the byte as the chain has it, its value as the API words it; every byte named once
+    expect(deed[0]).toEqual(['first byte', 0, 1, '0x84: layout 4, high bit 1']);
+    expect(deed.map(([label, start, end]) => [label, start, end])).toEqual([
+      ['first byte', 0, 1],
+      ['records hash', 1, 33],
+      ['next id', 33, 53],
+      ['expired at', 53, 58],
+      ['owner lock hash', 58, 90],
+      ['manager lock hash', 90, 122],
+      ['label', 122, 133],
+    ]);
+    for (const part of cellDataParts(dotcell0x84 as unknown as Cell)) {
+      expect(part.occupied).toBe(true);
+      expect(part.label).not.toBe('unclassified bytes');
+    }
+  });
+  it('tiles a layout 3 header as before: two 20-byte prefixes, 98 bytes', () => {
+    expect(tiles(dotcellLayout3).map(([label, start, end]) => [label, start, end])).toEqual([
+      ['first byte', 0, 1],
+      ['records hash', 1, 33],
+      ['next id', 33, 53],
+      ['expired at', 53, 58],
+      ['owner hash20', 58, 78],
+      ['manager hash20', 78, 98],
+      ['label', 98, 106],
+    ]);
+    expect(tiles(dotcellLayout3)[0][3]).toBe('0x03: layout 3, high bit 0');
+  });
+});

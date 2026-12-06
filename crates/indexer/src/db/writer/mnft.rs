@@ -301,6 +301,7 @@ impl BatchWriter {
     ) -> Result<()> {
         let existing = state.get_token(self.store.as_ref(), &issuer.issuer_id)?;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftIssuer,
             collection_id: None,
             token_id: None,
@@ -345,6 +346,7 @@ impl BatchWriter {
             _ => None,
         });
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(class.issuer_id.clone()),
             token_id: None,
@@ -464,6 +466,7 @@ impl BatchWriter {
             None
         };
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(token.class_id.clone()),
             token_id: Some(token.token_id.clone()),
@@ -643,6 +646,116 @@ impl BatchWriter {
             })
     }
 
+    /// The row of an m-NFT issuer, class or token when it is frozen (store
+    /// layout 15: it carries the unread mark), else `None`.
+    pub(crate) fn frozen_mnft_row(
+        &self,
+        id: &[u8],
+        state: &mut MnftBatchState,
+    ) -> Result<Option<ObjectEntry>> {
+        Ok(state
+            .get_token(self.store.as_ref(), id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen m-NFT issuer, class or token read again
+    /// (store layout 15, the way back): the ordinary consume of its row, a
+    /// token's class unread count back where its freeze counted it. Nothing
+    /// when the row is not frozen. Without a consumed side of the item (the
+    /// frozen state, `protocol_cell::reads_back_with_consumed_side`, or a
+    /// readable cell of it the transaction consumes), the record that this
+    /// transaction consumed the token (which makes its insert a move) is
+    /// taken back; with one it stays, also where a grouped token's input
+    /// deferred its consume to this one. The item dailies' debit is
+    /// `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_mnft(
+        &self,
+        id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_mnft_row(id, state)? else {
+            return Ok(());
+        };
+        match entry.standard {
+            ObjectStandard::MnftToken => {
+                let class =
+                    self.consume_mnft_token_with_state(id, block_number, tx_hash, batch, state)?;
+                if !with_consumed_side {
+                    state
+                        .tokens_consumed_in_tx
+                        .remove(&(id.to_vec(), tx_hash.to_vec()));
+                }
+                if let Some(class) = class {
+                    if let Some(mut agg) =
+                        state.get_collection_aggregate(self.store.as_ref(), &class)?
+                    {
+                        agg.unread_count = super::checked_unread_dec(agg.unread_count, id)?;
+                        state.put_collection_aggregate(&class, agg, batch);
+                    }
+                }
+            }
+            standard @ (ObjectStandard::MnftIssuer | ObjectStandard::MnftClass) => {
+                if !self.consume_mnft_issuer_or_class(
+                    id,
+                    standard,
+                    block_number,
+                    tx_hash,
+                    batch,
+                    state,
+                )? {
+                    anyhow::bail!(
+                        "a frozen m-NFT row vanished at its late consume: 0x{}",
+                        hex::encode(id)
+                    );
+                }
+            }
+            other => anyhow::bail!(
+                "an m-NFT row of the {other:?} standard: 0x{}",
+                hex::encode(id)
+            ),
+        }
+        Ok(())
+    }
+
+    /// Freeze an m-NFT issuer, class or token (the freeze rule,
+    /// `protocol_cell::freezes`): its row gets the unread mark; a token's
+    /// class aggregate, where one exists, counts it unread; nothing else
+    /// changes.
+    pub(crate) fn freeze_mnft(
+        &self,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut MnftBatchState,
+    ) -> Result<()> {
+        let mut entry = state.get_token(self.store.as_ref(), id)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "frozen m-NFT item 0x{} has no row: block={} tx_index={}",
+                hex::encode(id),
+                mark.block_number,
+                mark.tx_index
+            )
+        })?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
+        entry.unread = Some(mark);
+        let class = (entry.standard == ObjectStandard::MnftToken && first)
+            .then(|| entry.collection_id.clone())
+            .flatten();
+        batch.put_mnft(id, &entry);
+        state.put_token(id, entry);
+        if let Some(class) = class {
+            if let Some(mut agg) = state.get_collection_aggregate(self.store.as_ref(), &class)? {
+                agg.unread_count = super::checked_unread_inc(agg.unread_count, id)?;
+                state.put_collection_aggregate(&class, agg, batch);
+            }
+        }
+        Ok(())
+    }
+
     /// The consumption of an m-NFT issuer or class cell its creation read as
     /// one (re-sync round C, rule 5): its entry is no longer live and has no
     /// owner, the bulk sync's `ObjectOwner::consume_mnft_issuer` /
@@ -653,10 +766,21 @@ impl BatchWriter {
     /// `Ok(false)` when the id has no entry: its caller, which found no
     /// unindexed-protocol marker either, names the out point (a readable
     /// cell's creation writes the entry, an unreadable one's the marker). The
-    /// entry must be of `standard`, and an issuer's must be live:
+    /// entry must be of `standard`: ids are 20 (issuer), 24 (class) and 28 or
+    /// more (token) bytes, so no id names two standards, and that check is the
+    /// store contradicting itself.
     ///
-    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
-    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// An issuer's entry that is already not live is a chain shape, as a
+    /// class's (store layout 15, lane "protocol drift", S): what the issuer
+    /// contract's source says below holds for the binaries read, and the
+    /// issuer type is referenced by a Type ID whose code cell's lock is a
+    /// multisig (read on both networks' nodes 2026-12-06), so the next binary
+    /// may admit two live cells of one issuer id; the protocol-drift plan's
+    /// section 0, rule 3, makes no contract's rule an invariant of ours. Its
+    /// consume then changes nothing, as a class's.
+    ///
+    /// What the issuer contract's source says (ckb-nft-scripts v0.1.0, v0.2.0,
+    /// v0.3.0, v0.4.0, develop): its
     /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
     /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
     /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
@@ -667,11 +791,10 @@ impl BatchWriter {
     /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
     /// first_output_index)`): one creation an args, which holds the conclusion
     /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
-    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
-    /// more (token) bytes, so no id names two standards. The checks below are the
-    /// store contradicting itself (re-sync round C, round 2, R1).
+    /// 20 bytes of the script's hash: one script, one live cell, by that source.
     ///
-    /// A class's need not be: one class id can have two live cells, by two
+    /// A class's need not be live even by the source read: one class id can
+    /// have two live cells, by two
     /// routes in ckb-nft-scripts (re-sync round C, round 2, R1):
     /// - (a) one transaction creates the class id under the class's `type`
     ///   reference and again under its binary by a data hash type (both are
@@ -713,14 +836,6 @@ impl BatchWriter {
             bail!(
                 "consume_mnft_issuer_or_class expected a {standard:?} entry, found {:?}: id=0x{}, block={}, tx=0x{}",
                 entry.standard,
-                hex::encode(id),
-                block_number,
-                hex::encode(tx_hash)
-            );
-        }
-        if standard == ObjectStandard::MnftIssuer && !entry.is_live {
-            bail!(
-                "mNFT issuer already consumed: issuer_id=0x{}, block={}, tx=0x{}",
                 hex::encode(id),
                 block_number,
                 hex::encode(tx_hash)

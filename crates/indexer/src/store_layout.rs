@@ -520,6 +520,36 @@ pub(crate) mod tests {
         assert_eq!(store.get_store_layout().unwrap(), Some(12));
     }
 
+    /// Lane "protocol drift", T (layout 15): a store stamped 14 recorded an
+    /// item whose successor the read cannot read as gone, and its item and
+    /// aggregate rows lack the unread fields. Refused before anything is
+    /// written, both layouts named, the words saying what layout 15 is.
+    #[test]
+    fn a_store_stamped_before_unread_items_were_frozen_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CkbadgerStore::open_domain(dir.path()).unwrap();
+        store.set_network_identity("testnet").unwrap();
+        store.set_store_layout(14).unwrap();
+        let before = domain_rows(&store);
+
+        let error = ensure_store_layout(&store).unwrap_err();
+        assert!(crate::lifecycle::is_rebuild_required(&error), "{error:#}");
+        let words = error.to_string();
+        assert!(
+            words.contains("store layout 14")
+                && words.contains(&format!("store layout {STORE_LAYOUT}"))
+                && words.contains(
+                    "an item whose successor the read cannot read frozen with an unread mark \
+                     rather than recorded as gone, and the unreadable-protocol marker naming the \
+                     protocol and the reason"
+                )
+                && words.contains("delete RocksDB and re-sync from genesis"),
+            "{words}"
+        );
+        assert_eq!(domain_rows(&store), before, "a refusal writes nothing");
+        assert_eq!(store.get_store_layout().unwrap(), Some(14));
+    }
+
     /// Lane "the `.bit` collection row says what its items' cells did"
     /// (layout 14): a store stamped 13 holds identity collection activity
     /// rows of another classification: `.bit` rows of the transaction's DAS

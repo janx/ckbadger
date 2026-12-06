@@ -1136,10 +1136,20 @@ fn dotcell_decode(
     name: &ckbadger_store::types::DotCellNameData,
 ) -> anyhow::Result<Option<CellDeterministicDecode>> {
     use ckbadger_indexer::parser::dotcell::{
-        DOTCELL_EXPIRY_RANGE, DOTCELL_HEADER_LEN, DOTCELL_LAYOUT_VERSION_RANGE,
-        DOTCELL_MANAGER_RANGE, DOTCELL_NEXT_ID_RANGE, DOTCELL_OWNER_RANGE,
-        DOTCELL_RECORDS_HASH_RANGE, DOTCELL_ZERO_ID,
+        DotCellLayout, DOTCELL_FIRST_BYTE_RANGE, DOTCELL_ZERO_ID,
     };
+
+    // The parser's ONE table of the name's layout (store layout 15, lane
+    // "protocol drift", V): every first byte the read reads (0x03, 0x04,
+    // 0x83, 0x84) has its byte map; the owner and manager segments span the
+    // width the layout stores.
+    let layout = DotCellLayout::of_first_byte(name.first_byte).ok_or_else(|| {
+        anyhow::anyhow!(
+            ".cell name read with first byte 0x{:02x}, no layout the read knows",
+            name.first_byte
+        )
+    })?;
+    let table = layout.table();
 
     let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
     let segment = |label: &str,
@@ -1170,11 +1180,26 @@ fn dotcell_decode(
     } else {
         hex(&name.next_id)
     };
-    let owner = hex(&name.owner_hash20);
-    let manager = if name.manager_hash20 == name.owner_hash20 {
-        format!("{} (same as owner)", hex(&name.manager_hash20))
+    let owner = hex(name.owner.as_bytes());
+    // The owner and manager segments by the width the layout stores them.
+    let (owner_label, owner_meaning, manager_label, manager_meaning) = match layout {
+        DotCellLayout::Three => (
+            "owner_hash20",
+            "Owner: first 20 bytes of the owner's lock script hash",
+            "manager_hash20",
+            "Manager: first 20 bytes of the manager's lock script hash",
+        ),
+        DotCellLayout::Four => (
+            "owner_lock_hash",
+            "Owner: the owner's lock script hash",
+            "manager_lock_hash",
+            "Manager: the manager's lock script hash",
+        ),
+    };
+    let manager = if name.manager == name.owner {
+        format!("{} (same as owner)", hex(name.manager.as_bytes()))
     } else {
-        format!("{} (delegated)", hex(&name.manager_hash20))
+        format!("{} (delegated)", hex(name.manager.as_bytes()))
     };
     let label = if name.is_root() {
         "(empty)".to_string()
@@ -1188,45 +1213,51 @@ fn dotcell_decode(
 
     let segments = vec![
         segment(
-            "layout_version",
-            DOTCELL_LAYOUT_VERSION_RANGE,
-            "Layout version (u8)",
-            name.layout_version.to_string(),
+            "first_byte",
+            DOTCELL_FIRST_BYTE_RANGE,
+            "First byte: its low seven bits are the data layout; its high bit is kept as the \
+             chain has it",
+            format!(
+                "0x{:02x}: layout {}, high bit {}",
+                name.first_byte,
+                name.layout(),
+                u8::from(name.first_byte_high_bit())
+            ),
         ),
         segment(
             "records_hash",
-            DOTCELL_RECORDS_HASH_RANGE,
+            table.records_hash.clone(),
             "blake2b of the records payload, carried in WitnessArgs.output_type of the \
              creating transaction's witness at this output index",
             hex(&name.records_hash),
         ),
         segment(
             "next_id",
-            DOTCELL_NEXT_ID_RANGE,
+            table.next_id.clone(),
             "Next name id in the ordered uniqueness ring (zero = end of ring)",
             next_id.clone(),
         ),
         segment(
             "expired_at",
-            DOTCELL_EXPIRY_RANGE,
+            table.expiry.clone(),
             "Expiry, unix seconds (u40 little-endian)",
             format!("{expired_at} (unix {})", name.expired_at),
         ),
         segment(
-            "owner_hash20",
-            DOTCELL_OWNER_RANGE,
-            "Owner: first 20 bytes of the owner's lock script hash",
+            owner_label,
+            table.owner.clone(),
+            owner_meaning,
             owner.clone(),
         ),
         segment(
-            "manager_hash20",
-            DOTCELL_MANAGER_RANGE,
-            "Manager: first 20 bytes of the manager's lock script hash",
+            manager_label,
+            table.manager.clone(),
+            manager_meaning,
             manager,
         ),
         segment(
             "label",
-            DOTCELL_HEADER_LEN..data.len(),
+            table.header_len..data.len(),
             "Name label, UTF-8 (empty only on the ring root); id = blake2b(label)[..20]",
             label,
         ),
@@ -1250,7 +1281,8 @@ fn dotcell_decode(
         summary: format!(
             "{}.cell name cell (layout v{}); owner {owner}; expires {expired_at}; records are in \
              the creating transaction's witness at this output index",
-            name.label, name.layout_version
+            name.label,
+            name.layout()
         ),
         segments,
     }))
@@ -2041,6 +2073,20 @@ pub struct CodeCellTypeIdVersion {
     pub observed_at_block: i64,
     pub reactivation: bool,
     pub this_binary: bool,
+    /// Whether the registry lists this version for the Type ID's family (a
+    /// registered Type ID's family is its registration's, an unregistered
+    /// one's the version's own): listed AND a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X).
+    /// `false` for a binary the chain delivered under the Type ID that the
+    /// registry does not list, and for another family's binary
+    /// (`otherFamily` says whose).
+    pub registered: bool,
+    /// The binary's family where it is another family's than the Type ID's
+    /// (a registered Type ID running another family's binary: lane X's rule,
+    /// `utils::other_family`), `null` otherwise: with it a `registered:
+    /// false` entry tells another family's binary from one the registry
+    /// lists nowhere.
+    pub other_family: Option<crate::response::OtherFamilyResponse>,
 }
 
 #[derive(Debug, Serialize)]
@@ -2147,6 +2193,12 @@ pub struct CellDetailResponse {
     /// [`super::transaction_cells::from_parts`] as the transaction detail
     /// builds it for this cell; `null` when its type script has none.
     pub display: Option<super::transaction_cells::CellDisplay>,
+    /// Set when the cell is under an item protocol's type script and the
+    /// protocol's one read refused it (its `display` is then `null`: an
+    /// ordinary cell, ruling A): the protocol and why, by code and in words,
+    /// from the read the route runs, held to the store's record of it
+    /// (`utils::unread::unreadable_cell`). `null` otherwise.
+    pub unreadable: Option<crate::utils::unread::UnreadableCellResponse>,
     pub lock_script_hash: String,
     /// The cell's owner address: every lock has one.
     pub address: String,
@@ -2808,6 +2860,20 @@ fn code_cell_type_id_versions(
     references.dedup();
     let mut result = Vec::new();
     let this_hash = format!("0x{}", hex::encode(binary_hash));
+    // Each Type ID's family by the family rule (lane X), for "registered".
+    let versions = state.store.list_script_versions().map_err(|error| {
+        ApiError::internal(format!("cell {outpoint} script versions read: {error}"))
+    })?;
+    let families: HashMap<String, ckbadger_store::types::ScriptFamilyInfo> = state
+        .store
+        .list_script_families()
+        .map_err(|error| {
+            ApiError::internal(format!("cell {outpoint} script families read: {error}"))
+        })?
+        .into_iter()
+        .collect();
+    let membership = crate::utils::script_membership(&state.store, &versions, families.values())
+        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
     for reference in references {
         let history = super::scripts::script_type_id_history(state, &reference)?;
         let mut first_appearance = HashMap::<String, usize>::new();
@@ -2819,6 +2885,14 @@ fn code_cell_type_id_versions(
                 ))
             })?;
             let (ordinal, reactivation) = version_ordinal(&mut first_appearance, marker_version);
+            let (registered, other_family) = type_id_version_reading(
+                state,
+                marker_version,
+                &reference,
+                &membership,
+                &families,
+                outpoint,
+            )?;
             result.push(CodeCellTypeIdVersion {
                 type_script_hash: format!("0x{}", hex::encode(&reference)),
                 ordinal,
@@ -2828,10 +2902,59 @@ fn code_cell_type_id_versions(
                 observed_at_block: marker.block_number,
                 reactivation,
                 this_binary: *marker_version == this_hash,
+                registered,
+                other_family,
             });
         }
     }
     Ok(result)
+}
+
+/// Whether the registry names the version `version_hex` (`0x` + its hash) a
+/// Type ID history marker names for the Type ID's family
+/// ([`crate::utils::is_registered_for_reference`], lane X): a registered Type
+/// ID's is its registration's (`registered_type_id_family`), an unregistered
+/// one's the family of what it ran, the version's own; and the version's
+/// family where it is another family's than the Type ID's
+/// ([`crate::utils::other_family`]). The history is read from the version
+/// rows, so a marker's version has one; a marker naming a version with no row
+/// is the store contradicting itself.
+fn type_id_version_reading(
+    state: &AppState,
+    version_hex: &str,
+    reference: &[u8],
+    membership: &ckbadger_store::ScriptFamilyMembershipIndex,
+    families: &HashMap<String, ckbadger_store::types::ScriptFamilyInfo>,
+    outpoint: &str,
+) -> Result<(bool, Option<crate::response::OtherFamilyResponse>), ApiRouteError> {
+    let version_hash = hex::decode(version_hex.trim_start_matches("0x")).map_err(|error| {
+        ApiError::internal(format!(
+            "cell {outpoint} Type ID version {version_hex} is not hex: {error}"
+        ))
+    })?;
+    let info = state
+        .store
+        .get_script_version(&version_hash)
+        .map_err(|error| {
+            ApiError::internal(format!(
+                "cell {outpoint} Type ID version {version_hex} read: {error}"
+            ))
+        })?
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "cell {outpoint} Type ID history names version {version_hex}, which has no \
+                 script_versions row"
+            ))
+        })?;
+    let family = membership
+        .registered_type_id_family(reference)
+        .or(info.family_id.as_deref());
+    let registered = crate::utils::is_registered_for_reference(&version_hash, &info, family)
+        .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
+    let other_family =
+        crate::utils::other_family(&version_hash, &info, reference, membership, families)
+            .map_err(|error| ApiError::internal(format!("cell {outpoint}: {error:#}")))?;
+    Ok((registered, other_family))
 }
 
 fn version_ordinal(first_appearance: &mut HashMap<String, usize>, version: &str) -> (usize, bool) {
@@ -4380,6 +4503,15 @@ async fn get_cell(
         true,
     )
     .map_err(|error| ApiError::internal(format!("cell {outpoint} display: {error:#}")))?;
+    let unreadable = match &protocol_read {
+        ProtocolCellRead::Unreadable(cell) => Some(
+            crate::utils::unread::unreadable_cell(&state.store, &hash_bytes, output_idx, cell)
+                .map_err(|error| {
+                    ApiError::internal(format!("cell {outpoint} unreadable: {error:#}"))
+                })?,
+        ),
+        ProtocolCellRead::NoItemProtocol | ProtocolCellRead::Item(_) => None,
+    };
 
     let current_spend_requirements = current_spend_requirements(&state, &info, &outpoint)?;
 
@@ -4393,6 +4525,7 @@ async fn get_cell(
         cell_type,
         type_cell_type,
         display,
+        unreadable,
         lock_script_hash: format!("0x{}", hex::encode(info.lock_script_hash())),
         address,
         type_script_hash: info
@@ -4611,6 +4744,11 @@ pub struct AddressDotCellNameResponse {
     pub label: String,
     pub name: String,
     pub expired_at: u64,
+    /// The name's unread mark as its row holds it (`utils::unread::row_mark`,
+    /// the row form every list row carries: `{blockNumber, txIndex}`): a
+    /// transaction made its cell one this explorer's read refuses, and the
+    /// row is the last state it read; `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// `GET /addresses/{addr}/dotcell-names` — the `.cell` names this address owns.
@@ -4629,6 +4767,12 @@ async fn get_address_dotcell_names(
     } else {
         parse_hash32(&addr, "address/lock script hash")?
     };
+    // Both give the 32 bytes of a lock script hash (a blake2b-256 output, a
+    // parsed 32-byte hash): a layout 4 name's owner is compared whole.
+    let lock_hash: [u8; 32] = lock_hash
+        .as_slice()
+        .try_into()
+        .expect("a lock script hash is 32 bytes");
     let owner20: [u8; 20] = lock_hash[..20].try_into().expect("20 bytes");
     let limit = params.limit.clamp(1, 100) as usize;
     let cursor: Option<[u8; 20]> = match params.cursor.as_deref() {
@@ -4672,10 +4816,13 @@ async fn get_address_dotcell_names(
                     hex::encode(id)
                 ))
             })?;
-        let (label, expired_at) = match &entry.extra {
+        let (label, expired_at, owner) = match &entry.extra {
             ckbadger_store::types::IdentityExtra::DotCell {
-                label, expired_at, ..
-            } => (label.clone(), *expired_at),
+                label,
+                expired_at,
+                owner,
+                ..
+            } => (label.clone(), *expired_at, *owner),
             _ => {
                 return Err(ApiError::internal(format!(
                     ".cell identity has wrong extra variant: identity_id=0x{}",
@@ -4683,11 +4830,20 @@ async fn get_address_dotcell_names(
                 )))
             }
         };
+        // The owner index keys a name by its owner's first 20 bytes; a name
+        // is this address's when its owner IS the address's lock as the
+        // name's data stores it (`ParticipantId::matches`): by those 20 bytes
+        // under layout 3, by the whole lock hash under layout 4 (store layout
+        // 15, lane "protocol drift", V).
+        if !owner.matches(&lock_hash) {
+            continue;
+        }
         rows.push(AddressDotCellNameResponse {
             identity_id: format!("0x{}", hex::encode(id)),
             name: format!("{label}.cell"),
             label,
             expired_at,
+            unread: crate::utils::unread::row_mark(entry.unread.as_ref()),
         });
     }
 
@@ -6638,6 +6794,61 @@ mod tests {
             .unwrap_or_else(|| panic!("segment {label} missing from {decode:?}"))
     }
 
+    /// `support.cell` re-encoded in data layout 4 (first byte 0x04 or 0x84,
+    /// its owner and manager the whole lock hash whose first 20 bytes are
+    /// layout 3's), with its own records: the byte map is the layout 4
+    /// table's (owner `[58..90]`, manager `[90..122]`, label from 122), and
+    /// the first byte's segment says the byte, the layout and the high bit
+    /// (lane "protocol drift", V).
+    #[test]
+    fn test_analyze_cell_data_decodes_a_layout_4_name_and_its_first_byte() {
+        let v3 = hex_bytes(DOTCELL_SUPPORT_DATA);
+        let mut owner = v3[58..78].to_vec();
+        owner.extend_from_slice(&[0xabu8; 12]);
+        for (first_byte, high_bit) in [(0x04u8, 0u8), (0x84, 1)] {
+            let mut data = vec![first_byte];
+            data.extend_from_slice(&v3[1..58]);
+            data.extend_from_slice(&owner);
+            data.extend_from_slice(&owner);
+            data.extend_from_slice(&v3[98..]);
+            let info = dotcell_name_info(&data);
+            let analysis =
+                analyze_with(&info, &data, Some(&support_witness())).expect("cell data analysis");
+            let decode = analysis.deterministic.expect("dotcell name decode");
+            assert_eq!(decode.kind, "dotcell_name");
+            assert!(decode.summary.contains("(layout v4)"), "{}", decode.summary);
+            let shape: Vec<(&str, i32, i32)> = decode
+                .segments
+                .iter()
+                .map(|s| (s.label.as_str(), s.start, s.end))
+                .collect();
+            assert_eq!(
+                shape,
+                vec![
+                    ("first_byte", 0, 1),
+                    ("records_hash", 1, 33),
+                    ("next_id", 33, 53),
+                    ("expired_at", 53, 58),
+                    ("owner_lock_hash", 58, 90),
+                    ("manager_lock_hash", 90, 122),
+                    ("label", 122, 129),
+                ]
+            );
+            assert_eq!(
+                decode.segments[0].human_value,
+                format!("0x{first_byte:02x}: layout 4, high bit {high_bit}")
+            );
+            assert_eq!(
+                dotcell_segment(&decode, "owner_lock_hash").human_value,
+                format!("0x{}", hex::encode(&owner))
+            );
+            assert_eq!(
+                dotcell_segment(&decode, "manager_lock_hash").human_value,
+                format!("0x{} (same as owner)", hex::encode(&owner))
+            );
+        }
+    }
+
     #[test]
     fn test_analyze_cell_data_decodes_dotcell_name() {
         let data = hex_bytes(DOTCELL_SUPPORT_DATA);
@@ -6661,7 +6872,10 @@ mod tests {
         assert_eq!(
             shape,
             vec![
-                ("layout_version", 0, 1),
+                // Re-pinned (lane "protocol drift", V): the first byte's
+                // segment says the byte, its layout and its high bit (it was
+                // `layout_version`, "3", while the read knew layout 3 alone).
+                ("first_byte", 0, 1),
                 ("records_hash", 1, 33),
                 ("next_id", 33, 53),
                 ("expired_at", 53, 58),
@@ -6670,7 +6884,7 @@ mod tests {
                 ("label", 98, 105),
             ]
         );
-        assert_eq!(decode.segments[0].human_value, "3");
+        assert_eq!(decode.segments[0].human_value, "0x03: layout 3, high bit 0");
         assert_eq!(
             decode.segments[1].human_value,
             "0x72ad09e23868d88a8e85519ebeee56f60eda6c5a564e8a369a4c9d8ea29087e2"

@@ -3073,6 +3073,25 @@ transaction, both under a binary's data-hash pair, are written alike by both pat
 decided against the item as the transaction found it). Still open for the later round: whether
 such a `.bit Cell`, `.bit` AccountCell or `.cell` name under a data-hash pair is the protocol's
 item at all, and the "already consumed" stops that hang on it.)
+(Lane "protocol drift", S, store layout 15: that later round. A contract's rule is no invariant of
+ours where its binary can change: the m-NFT issuer, did:ckb, the `.bit Cell` and the `.bit`
+AccountCell are referenced by a Type ID whose code cell's lock is a key's (secp256k1 or multisig,
+read on both networks' nodes 2026-12-06), so a second live cell of one of their ids, each spent, is
+no stop: both paths consume a row already consumed as they did the m-NFT class's and token's,
+changing nothing of the row or of what it counts
+(`two_live_cells_of_one_item_each_spent_are_written_alike_by_both_sync_paths`). Spore and Cluster
+keep "already consumed" and now stop both paths alike on one id of the two standards, either way
+round (`a_spore_and_a_cluster_of_one_id_stop_every_sync_path_alike`; the bulk sync stopped alone,
+the live path wrote the Spore over the Cluster): their binaries are referenced by data1, and their
+source makes each id the Type ID of its own creation, so only a store contradicting itself reaches
+them. A `.cell` expiry that goes down is the action `dotcell:expiry_decrease`, no stop
+(`a_dotcell_expiry_that_goes_down_is_recorded_as_what_changed_on_both_sync_paths`). Still open, as
+lane S's STOPs: a `.cell` name with two live cells ("dotcell identity already consumed", "consumed
+twice", "created twice": the live path's consumed name is the row's state, the bulk sync's the
+cell's own, so the two paths part before any second consume), and an identity re-created by the
+transaction that spends its second live cell after the first was consumed ("identity action
+missing prior owner" on the bulk sync and the live path a block a batch; one batch of the live path
+does not consume the `.bit` account at all there, `should_consume_dotbit_account`).)
 The two `.cell` regressions above are re-pinned as
 `dotcell_name_the_live_read_cannot_read_is_an_ordinary_cell` and
 `a_dotcell_name_neither_path_can_read_is_an_ordinary_cell`; the `BatchFailureTracker` and its
@@ -3209,6 +3228,90 @@ has to be structural — asserting decoders called from `routes/` — not from m
 **Files**: `crates/ckbadger-store/src/keys.rs`, `crates/api/src/routes/identities.rs`
 
 ---
+
+### PROTO-014: An item whose successor the read cannot read was recorded as gone
+
+**Date**: 2026-12-05
+
+**Symptom**: Testnet block 23,206,788, tx `0x13a8b53a…e671`: an `edit_records` rewrote the `.cell`
+name `up1127consent` from data layout 3 into layout 4, which the read does not know. Both sync
+paths recorded the name as recycled: a `dotcell:recycle` action, the identity row not live, its
+owner index row deleted, the collection's live count and the owner's count each one lower, `-1`
+for the owner in the transaction's activity row, a Recycle in the `.cell` collection feed and the
+name's day debited. The chain said none of that: the name was still held, by the same owner, in a
+cell the indexer could not read. Every later change of it was invisible.
+
+**Root cause**: Re-sync round C made a cell its protocol's read refuses an ordinary cell (right:
+a shape the chain can carry never stops a sync), but stopped one step short. The spend side kept
+treating "the consumed item has no readable successor" as "the item is gone", so an unreadable
+successor was written as a burn or recycle at every decision point: the collection rows
+(`object_activity_acc`, `IdentityTxItems`), the item rows (each `consume_*`), the activity
+builder's `-1`, the item dailies, and the `.cell` classifier (`(Some(previous), None)` was always
+`Recycle`). An audit found the same pattern for every item protocol but did:ckb, whose read looks
+at the type args alone.
+
+**Fix** (store layout 15): a consumed item whose cell's type script is the type script of an
+output the read refused in the same transaction, and that has no readable output of the same item
+there, is FROZEN, not consumed (`protocol_cell::freezes`, the one rule both sync paths and the
+classifier ask): its row keeps its last readable state and gets an unread mark (the freezing
+transaction's block and position, and the frozen cell's capacity and occupied capacity), its
+collection aggregate counts it in `unread_count`, and nothing else about it moves (no Burn or
+Recycle, no `-1`, no daily debit, no owner index or count change). The cell itself is an ordinary
+consumed cell. The `.cell` classifier records the name as `dotcell:unread` (collection action
+Update), a word the contract does not use and not a chain event of the protocol. The
+unreadable-protocol marker now carries the protocol and the reason (protocol code, reason code,
+detail; the `.cell` layout byte for this case) and the DAS root AccountCell has its own kind, so
+the unreadable cells are listed by one prefix walk.
+
+The way back is part of the same fix. A transaction that creates a readable cell of a frozen item
+reads it again as a LATE CONSUME: the ordinary consume of the frozen state, from the item's row and
+its mark alone (the dailies debited by the frozen cell's capacities, never the unreadable cell's),
+then the ordinary insert, the mark cleared and `unread_count` back. When the transaction consumes
+a cell the read refused under the item's type script
+(`protocol_cell::reads_back_with_consumed_side`), the frozen state is also its consumed side in
+the activity, the feeds and the item's action: what the same two cells would have made had the
+unreadable one been readable and unchanged, an update or a transfer, never a Mint or Register.
+Without one, the activity records what the transaction's own cells show. Testnet's `.cell` names
+carry a high bit on their first byte after an owner's edit and lose it at the next renew or relink
+(observed 2026-12-05), so a read that knows one form and not the other sees a name go unreadable
+and come back within hours:
+without the way back, its next readable cell was inserted over the still-live frozen row, the
+dailies never debited and `unread_count` never brought back. The bulk sync's sequencer keeps
+each frozen item's state from its freeze for the consumed side, and ends that record at the
+item's next readable creation, with or without an unreadable input, where the object reducer
+clears the row's mark: a record that outlived a re-read with no unreadable input once stopped the
+bulk sync at a later registration of the item beside another unreadable cell, which the live
+path wrote as a registration. A transaction that also consumes a readable cell of the frozen item
+(two live cells of one item, which only the contract forbids) takes no consumed side from the
+frozen state: one rule, asked by both paths over their consume pass's facts (the live path had
+asked the row after the consume, and read the frozen state back a second time).
+
+**Why the tests missed it**: Round C's tests put an unreadable cell BESIDE a readable item (the
+item's rows had to be those of the item alone), never AFTER one under the same type script, and
+every real `.cell` fixture was layout 3. The new tests drive the real transaction through both
+paths (`sync::unread_tests`) and, for each item protocol, an item followed by an unreadable
+successor on the three ways (`rollback_property`
+`an_indexed_item_whose_successor_is_unreadable_is_never_recorded_as_gone`); for the way back, the
+real next transaction of the name with its output read again (`sync::unread_tests`
+`the_real_way_back_of_up1127consent_is_an_edit_not_a_register`) and, for each item protocol,
+the re-read compared with the same cells as if the unreadable one were readable
+(`a_reread_item_is_an_update_not_a_mint`), with its rollback, a re-read beside a freeze, two
+re-reads, a re-freeze, a re-read with no unreadable input, the same item registered again later
+beside an unreadable cell
+(`a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_input`) and the frozen
+holder taken from the row.
+
+**Later (lane "protocol drift", V, the same store layout)**: the read knows data layouts 3 and 4,
+with and without the first byte's high bit (first bytes 0x03, 0x04, 0x83, 0x84; any other first
+byte is still an ordinary cell, that byte the marker's detail), so testnet's names no longer
+freeze: the incident is an `edit_records` whose changes name the layout, its owner unchanged (a
+layout 3 owner is the first 20 bytes of the layout 4 one, and `ParticipantId::is_same_party`
+says so), and `v3-first-name`'s 0x83 then 0x03 are an edit and a renew. The freeze and the way
+back stand for every first byte the read does not know: their real-transaction tests change
+T10's output's first byte to 0x05 (`sync::unread_tests`), and the real bytes are asserted as the
+read reads them (`sync::dotcell_real_shapes`). A store whose names froze under the read that knew
+layout 3 alone is not a way-back case: store layout 15 is a re-sync from genesis, and a store
+synced with this read never froze them.
 
 ## Category: Tx-Pool Mirror
 
@@ -4413,4 +4516,52 @@ No service restart or user-store mutation is part of this source fix.
 `crates/indexer/src/db/writer/addresses.rs`,
 `crates/indexer/tests/fixtures/native_typeid_lineage_mainnet_startup_cases.json`
 
-_Last updated: 2026-10-27_
+### PROTO-015: A registered Type ID running another family's binary stopped a testnet sync
+
+**Date**: 2026-12-06
+
+**Symptom**: The protocol drift round's first testnet bed (a scratch store from genesis, by the
+integration build of 2026-12-05) read every block to 23,287,707 and stopped in bulk finalize,
+phase 5 `owners_build`: a WARN `type-id lineage priority: rebinding binary to registered template
+family block=15069956 reference=0xcc9dc33e…7037 binary=0x50bd8d66…1b95 expected=Some("usdi-asset")
+actual=xudt`, then `registered type-id resolved outside its observed binary family:
+reference=0x25c29dc3…75bb binary=0x50bd8d66…1b95 family=Some("xudt")`. No store of main had met
+testnet before; no release tag holds the code.
+
+**Chain facts** (a testnet node, read 2026-12-06): USDI Asset's registered Type ID
+`0xcc9dc33e…7037` (args `0xf0bad054…0f0b`, `usdi-asset.toml`) first deployed, at block 15,069,956
+(`0x03d02948…4e61:0`), the standard xUDT binary `0x50bd8d66…1b95` (33,696 bytes), which
+`xudt.toml` lists under xUDT's own Type ID `0x25c29dc3…75bb`; block 15,880,637
+(`0xaec423c2…4fee:0`) replaced it with USDI Asset's own `0x28a734e1…94d8` (107,920 bytes, live).
+For 810,681 blocks one binary ran under two registered Type IDs of two families. Mainnet met the
+shape once (USDI's mainnet Type ID deploys the xUDT binary) and it was answered by a registry
+edit (`ee1f3a1e`), which a later deployer undoes.
+
+**Root cause**: The script registry code held "one binary, one family" as an invariant about
+other people's deployments. `apply_type_id_lineage` re-labelled the binary as the Type ID's family
+(name, words, registrations cleared: a false row), the rollup then refused xUDT's own Type ID
+running its own binary, and the same assertion stood in `ScriptFamilyMembershipIndex::new` /
+`resolve_family` (which the API builds per request: every script route would answer 500) and in
+label import's preflight (every restart refused).
+
+**Fix** (lane X; the rule is the lead's proposal for the owner's gate): the two facts are stated
+by their own rows and never asserted to agree. A binary's family is the registry's word for it,
+else the family of the registered Type ID first observed deploying it (chain order on both sync
+paths: the bulk path recorded deployments by block only and ordered a block's by type hash; it
+now keeps block, transaction and output), else none; no deployment re-labels it. A registered Type
+ID reference's family is its registration's, whatever it runs. The rollup counts a version by the
+references that run it now and a family by its reference forms; nothing stops on the shape. The
+API answers which registered Type IDs of other families deployed a version and which binaries of
+other families a family's Type IDs ran, and "registered" (lane W) is registered for the
+reference's family.
+
+**Store boundary / re-sync required**: `domain` only (version and family rows, the same CFs);
+no append-only write. Layout 15 (unreleased) carries the change; a testnet store must be built by
+a build with the fix.
+
+**Files**: `crates/ckbadger-store/src/script_reference_ops.rs`,
+`crates/indexer/src/db/writer/addresses.rs`, `crates/indexer/src/sync/bulk_build/owners/script.rs`,
+`crates/indexer/src/label_import.rs`, `crates/api/src/utils/script_naming.rs`,
+`crates/api/src/routes/{scripts,cells,protocol_reads}.rs`
+
+_Last updated: 2026-12-06_

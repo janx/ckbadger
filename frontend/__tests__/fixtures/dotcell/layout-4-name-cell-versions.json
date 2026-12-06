@@ -1,0 +1,147 @@
+{
+  "_source": "testnet test store: the API's whole answer to GET /assets/identities/dotcell/items/up1127consent.cell/cell-versions on the test store of crates/api/tests/api_dotcell_layouts.rs (lane V, protocol drift round: seven real testnet transactions rebuilt, their outputs, data, locks and witnesses the chain's own, and three the test builds), written by the_hand_backs_examples_are_answered_alike_by_both_paths with CKBADGER_WRITE_DOTCELL_LAYOUT_EXAMPLES on 2026-12-06 (the bulk store's answer; the live store answers it alike); the store holds no code cell of the .cell scripts, so their names are null",
+  "data": [
+    {
+      "anatomy": {
+        "capacityBytes": 8,
+        "dataBytes": 111,
+        "lockBytes": 33,
+        "typeBytes": 53
+      },
+      "blockNumber": 1,
+      "capacity": "24000000000",
+      "consumedAtBlock": 2,
+      "consumedByTx": "0xebb0195f3e871cb7459467058405359a655bea4746bb816da50701aaf13bf3bf",
+      "createdBy": {
+        "actedOn": "self",
+        "action": "mint",
+        "itemId": "0xac6a428172e92e0def5062bd3bdb130370d70040",
+        "neighbourActions": [],
+        "protocolActions": ["register"],
+        "ringRelink": null,
+        "versionDiff": null
+      },
+      "dataHash": "0x3392c6b87bd5a16e5cbe1221f96aad699651a06ed5d1f3da6f3d549b26dbcde9",
+      "freeCapacity": "3500000000",
+      "isLive": false,
+      "lock": {
+        "args": "0x",
+        "codeHash": "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+        "hashType": "type"
+      },
+      "lockName": null,
+      "lockNameBy": null,
+      "occupiedCapacity": "20500000000",
+      "outputIndex": 0,
+      "ownerAddress": "ckt1qrk7dg7cqutu84uj0m4x0rgft2a7drdmpr9xlkammkw7jpj9tf906qgs5wznh",
+      "ownerLockHash": "0x70428db4f565d1a8c4ea9239558e152693038f6bb151a697f4d03b2230eae5ee",
+      "timestamp": "1790039400000",
+      "txHash": "0xa076897ec73a69b208f837dbd7b95e8796ea67d6904a18261b43e9cc0a9595be",
+      "txIndex": 1,
+      "type": {
+        "args": "0x2510c78057479c9b023fe6e98ce43979e92a1353",
+        "codeHash": "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9",
+        "hashType": "type"
+      },
+      "typeName": null,
+      "typeNameBy": null
+    },
+    {
+      "anatomy": {
+        "capacityBytes": 8,
+        "dataBytes": 135,
+        "lockBytes": 33,
+        "typeBytes": 53
+      },
+      "blockNumber": 2,
+      "capacity": "24000000000",
+      "consumedAtBlock": 3,
+      "consumedByTx": "0xd4a381adcc31bc14b663aea76979ab08fb7fb82d871ebf33ca422c7858a60c9e",
+      "createdBy": {
+        "actedOn": "self",
+        "action": "update",
+        "itemId": "0xac6a428172e92e0def5062bd3bdb130370d70040",
+        "neighbourActions": [],
+        "protocolActions": ["edit_records"],
+        "ringRelink": null,
+        "versionDiff": {
+          "dataChanged": true,
+          "ownerChanged": null
+        }
+      },
+      "dataHash": "0x38e0b754442a404f680ff2f11c0161eae30286e2c5f77f07b5139907e85f076d",
+      "freeCapacity": "1100000000",
+      "isLive": false,
+      "lock": {
+        "args": "0x",
+        "codeHash": "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+        "hashType": "type"
+      },
+      "lockName": null,
+      "lockNameBy": null,
+      "occupiedCapacity": "22900000000",
+      "outputIndex": 0,
+      "ownerAddress": "ckt1qrk7dg7cqutu84uj0m4x0rgft2a7drdmpr9xlkammkw7jpj9tf906qgs5wznh",
+      "ownerLockHash": "0x70428db4f565d1a8c4ea9239558e152693038f6bb151a697f4d03b2230eae5ee",
+      "timestamp": "1790040000000",
+      "txHash": "0xebb0195f3e871cb7459467058405359a655bea4746bb816da50701aaf13bf3bf",
+      "txIndex": 1,
+      "type": {
+        "args": "0x2510c78057479c9b023fe6e98ce43979e92a1353",
+        "codeHash": "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9",
+        "hashType": "type"
+      },
+      "typeName": null,
+      "typeNameBy": null
+    },
+    {
+      "anatomy": {
+        "capacityBytes": 8,
+        "dataBytes": 135,
+        "lockBytes": 33,
+        "typeBytes": 53
+      },
+      "blockNumber": 3,
+      "capacity": "24000000000",
+      "consumedAtBlock": null,
+      "consumedByTx": null,
+      "createdBy": {
+        "actedOn": "self",
+        "action": "update",
+        "itemId": "0xac6a428172e92e0def5062bd3bdb130370d70040",
+        "neighbourActions": [],
+        "protocolActions": ["edit_records"],
+        "ringRelink": null,
+        "versionDiff": {
+          "dataChanged": true,
+          "ownerChanged": null
+        }
+      },
+      "dataHash": "0xa816e58e7d507b63466e9423c830708dd2de56985de61505af0cfd93e2ba9f15",
+      "freeCapacity": "1100000000",
+      "isLive": true,
+      "lock": {
+        "args": "0x",
+        "codeHash": "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+        "hashType": "type"
+      },
+      "lockName": null,
+      "lockNameBy": null,
+      "occupiedCapacity": "22900000000",
+      "outputIndex": 0,
+      "ownerAddress": "ckt1qrk7dg7cqutu84uj0m4x0rgft2a7drdmpr9xlkammkw7jpj9tf906qgs5wznh",
+      "ownerLockHash": "0x70428db4f565d1a8c4ea9239558e152693038f6bb151a697f4d03b2230eae5ee",
+      "timestamp": "1790040600000",
+      "txHash": "0xd4a381adcc31bc14b663aea76979ab08fb7fb82d871ebf33ca422c7858a60c9e",
+      "txIndex": 1,
+      "type": {
+        "args": "0x2510c78057479c9b023fe6e98ce43979e92a1353",
+        "codeHash": "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9",
+        "hashType": "type"
+      },
+      "typeName": null,
+      "typeNameBy": null
+    }
+  ],
+  "total": 3
+}

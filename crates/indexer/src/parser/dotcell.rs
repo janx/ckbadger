@@ -1,14 +1,17 @@
 //! `.cell` (DotCell) name cell parsing.
 //!
-//! Layout and semantics are spec §1.2–§1.5, verified byte-for-byte against
-//! both networks on 2026-09-23. The data types live in `ckbadger_store::types`
-//! so the identity entry, the parser and the API read path share one
-//! vocabulary; this module owns the decoding.
+//! Data layout 3 is spec §1.2–§1.5, verified byte-for-byte against both
+//! networks on 2026-09-23. Data layout 4 has no public source: it is read from
+//! the 219 testnet name outputs of blocks 23,201,343 to 23,273,127 (2026-12-05;
+//! the review's `facts/V4-FACTS.md`), every one of which reads by its table
+//! below. The data types live in `ckbadger_store::types` so the identity
+//! entry, the parser and the API read path share one vocabulary; this module
+//! owns the decoding.
 
 use crate::parser::registry::Network;
 use anyhow::{anyhow, bail, Result};
 use ckb_hash::new_blake2b;
-use ckbadger_store::types::derive_dotcell_id;
+use ckbadger_store::types::{derive_dotcell_id, dotcell_layout, ParticipantId};
 use std::ops::Range;
 
 use super::cell::ParsedCell;
@@ -17,27 +20,110 @@ use crate::rpc::{parse_hex_to_bytes, CellOutput, TransactionView};
 
 pub use ckbadger_store::types::{DotCellNameData, DotCellRecord};
 
-/// The only layout version ever written on either network.
-pub const DOTCELL_LAYOUT_VERSION: u8 = 3;
-/// Fixed header length; the label runs from here to the end of the data.
-pub const DOTCELL_HEADER_LEN: usize = 98;
 pub const DOTCELL_ID_LEN: usize = 20;
 
-// Byte ranges of the name cell header (spec §1.2). The ONE offset table:
-// `parse_name_data` slices with these, and the API's cell-page segment view
-// labels the same bytes with them, so the two can never disagree.
-/// `[0..1]` layout version (u8).
-pub const DOTCELL_LAYOUT_VERSION_RANGE: Range<usize> = 0..1;
-/// `[1..33]` blake2b of the records payload.
-pub const DOTCELL_RECORDS_HASH_RANGE: Range<usize> = 1..33;
-/// `[33..53]` next id in the ordered ring (zero = end of ring).
-pub const DOTCELL_NEXT_ID_RANGE: Range<usize> = 33..53;
-/// `[53..58]` expiry, unix seconds, u40 little-endian.
-pub const DOTCELL_EXPIRY_RANGE: Range<usize> = 53..58;
-/// `[58..78]` owner = first 20 bytes of the owner's lock script hash.
-pub const DOTCELL_OWNER_RANGE: Range<usize> = 58..78;
-/// `[78..98]` manager = first 20 bytes of the manager's lock script hash.
-pub const DOTCELL_MANAGER_RANGE: Range<usize> = 78..98;
+/// `[0..1]` the data's first byte: the layout
+/// (`ckbadger_store::types::dotcell_layout`) and its high bit, under every
+/// layout.
+pub const DOTCELL_FIRST_BYTE_RANGE: Range<usize> = 0..1;
+
+/// The byte ranges of a name cell's header under one data layout. The ONE
+/// offset table of each layout: `parse_name_data` slices with it, and the
+/// API's cell-page segment view and its protocol page label the same bytes
+/// with it ([`DotCellLayout::table`]), so they can never disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DotCellLayoutTable {
+    /// The layout number (`dotcell_layout` of the first byte).
+    pub layout: u8,
+    /// blake2b of the records payload.
+    pub records_hash: Range<usize>,
+    /// Next id in the ordered ring (zero = end of ring).
+    pub next_id: Range<usize>,
+    /// Expiry, unix seconds, u40 little-endian.
+    pub expiry: Range<usize>,
+    /// The owner's lock script hash: its first 20 bytes under layout 3, all 32
+    /// under layout 4.
+    pub owner: Range<usize>,
+    /// The manager's lock script hash, at the owner's width.
+    pub manager: Range<usize>,
+    /// The fixed header's length; the label runs from here to the end of the
+    /// data.
+    pub header_len: usize,
+}
+
+/// Data layout 3 (spec §1.2): `[0] | [1..33] records hash | [33..53] next id |
+/// [53..58] expiry u40 LE | [58..78] owner 20 | [78..98] manager 20 | [98..]
+/// label`.
+pub const DOTCELL_LAYOUT_3: DotCellLayoutTable = DotCellLayoutTable {
+    layout: 3,
+    records_hash: 1..33,
+    next_id: 33..53,
+    expiry: 53..58,
+    owner: 58..78,
+    manager: 78..98,
+    header_len: 98,
+};
+
+/// Data layout 4 (observed on 219 testnet outputs, no public source): `[0] |
+/// [1..33] records hash | [33..53] next id | [53..58] expiry u40 LE | [58..90]
+/// owner 32 | [90..122] manager 32 | [122..] label`.
+pub const DOTCELL_LAYOUT_4: DotCellLayoutTable = DotCellLayoutTable {
+    layout: 4,
+    records_hash: 1..33,
+    next_id: 33..53,
+    expiry: 53..58,
+    owner: 58..90,
+    manager: 90..122,
+    header_len: 122,
+};
+
+/// The data layouts the read knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotCellLayout {
+    Three,
+    Four,
+}
+
+impl DotCellLayout {
+    /// THE one dispatch from a name cell's first byte to a layout the read
+    /// knows: first bytes `0x03`, `0x83` are layout 3 and `0x04`, `0x84`
+    /// layout 4 (`dotcell_layout`, the byte with its high bit cleared); every
+    /// other first byte is no layout the read knows.
+    pub fn of_first_byte(first_byte: u8) -> Option<Self> {
+        match dotcell_layout(first_byte) {
+            3 => Some(Self::Three),
+            4 => Some(Self::Four),
+            _ => None,
+        }
+    }
+
+    /// The layout's offset table.
+    pub fn table(self) -> &'static DotCellLayoutTable {
+        match self {
+            Self::Three => &DOTCELL_LAYOUT_3,
+            Self::Four => &DOTCELL_LAYOUT_4,
+        }
+    }
+
+    /// An owner or manager field at the width the layout stores it: a
+    /// 20-byte prefix under layout 3, a whole lock hash under layout 4. The
+    /// bytes are the table's own range, of its fixed width.
+    fn party(self, bytes: &[u8]) -> ParticipantId {
+        match self {
+            Self::Three => ParticipantId::LockPrefix(
+                bytes
+                    .try_into()
+                    .expect("layout 3's owner and manager ranges are 20 bytes"),
+            ),
+            Self::Four => ParticipantId::Lock(
+                bytes
+                    .try_into()
+                    .expect("layout 4's owner and manager ranges are 32 bytes"),
+            ),
+        }
+    }
+}
+
 /// `next == 0` marks the end of the uniqueness ring.
 pub const DOTCELL_ZERO_ID: [u8; 20] = [0u8; 20];
 /// Sale Lock args = `seller_lock_hash(32) ‖ price_shannons(u64 LE)`.
@@ -74,6 +160,42 @@ pub fn dotcell_namespace(network: Network) -> &'static [u8; 20] {
         Network::Mainnet => &DOTCELL_NAMESPACE_MAINNET,
         Network::Testnet => &DOTCELL_NAMESPACE_TESTNET,
     }
+}
+
+/// Why a `.cell` name cell's data is no name the read knows
+/// ([`DotCellParser::parse_name_data`]). The text is the read's reason, word
+/// for word as it always was (the unreadable-protocol log line and its
+/// marker's reason code: `protocol_cell::UnreadableReason`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DotCellNameError {
+    /// Shorter than its layout's header (`need`), or empty (`need` 1: no first
+    /// byte to tell the layout by).
+    #[error("dotcell name data too short: len={len} need>={need}")]
+    TooShort { len: usize, need: usize },
+    /// A first byte that is no layout the read knows
+    /// ([`DotCellLayout::of_first_byte`]); the byte as the chain has it.
+    #[error(
+        "dotcell first byte 0x{first_byte:02x} unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+    )]
+    UnsupportedLayout { first_byte: u8 },
+    #[error("dotcell label is not UTF-8: {0}")]
+    LabelNotUtf8(std::str::Utf8Error),
+}
+
+/// Why a name cell's records do not read
+/// ([`DotCellParser::parse_witness_records_bytes`]): the payload does not
+/// hash to the cell's records hash, or the witness or the payload does not
+/// decode (the decoder's own words).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DotCellRecordsError {
+    #[error(
+        "dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}",
+        hex::encode(cell),
+        hex::encode(payload)
+    )]
+    Mismatch { cell: [u8; 32], payload: [u8; 32] },
+    #[error("{message}")]
+    Unreadable { message: String },
 }
 
 pub struct DotCellParser;
@@ -124,50 +246,53 @@ impl DotCellParser {
         derive_dotcell_id(label)
     }
 
-    /// Decode a name cell's data. Spec §1.2:
+    /// Decode a name cell's data, by its first byte's layout
+    /// ([`DotCellLayout::of_first_byte`]) and that layout's table:
     ///
     /// ```text
-    /// [ 0.. 1] layout version = 3
-    /// [ 1..33] blake2b of the records payload
-    /// [33..53] next id in the ordered ring (zero = end of ring)
-    /// [53..58] expiry, unix seconds, u40 little-endian
-    /// [58..78] owner   = first 20 bytes of the owner's lock script hash
-    /// [78..98] manager = first 20 bytes of the manager's lock script hash
-    /// [98..  ] label, UTF-8 ("" only on the ring root)
+    ///            layout 3                      layout 4
+    /// [ 0.. 1]   first byte 0x03 or 0x83       first byte 0x04 or 0x84
+    /// [ 1..33]   blake2b of the records payload
+    /// [33..53]   next id in the ordered ring (zero = end of ring)
+    /// [53..58]   expiry, unix seconds, u40 little-endian
+    /// owner      [58..78]  first 20 bytes      [58..90]   whole lock hash
+    /// manager    [78..98]  first 20 bytes      [90..122]  whole lock hash
+    /// label      [98..]                        [122..]    UTF-8 ("" only on the ring root)
     /// ```
     ///
-    /// Anything that does not match is an error, not a cell to skip: a name
-    /// cell the indexer cannot decode is chain state it would silently lose.
-    pub fn parse_name_data(data: &[u8]) -> Result<DotCellNameData> {
-        if data.len() < DOTCELL_HEADER_LEN {
-            bail!(
-                "dotcell name data too short: len={} need>={}",
-                data.len(),
-                DOTCELL_HEADER_LEN
-            );
+    /// The first byte is kept as the chain has it, its high bit read as
+    /// nothing; the owner and manager at the width the layout stores them.
+    /// Anything that does not match is a [`DotCellNameError`] naming why (the
+    /// one read, `protocol_cell::read_dotcell_name`, makes it the cell's
+    /// unreadable reason: the cell is an ordinary cell).
+    pub fn parse_name_data(data: &[u8]) -> Result<DotCellNameData, DotCellNameError> {
+        let Some(&first_byte) = data.first() else {
+            return Err(DotCellNameError::TooShort { len: 0, need: 1 });
+        };
+        let layout = DotCellLayout::of_first_byte(first_byte)
+            .ok_or(DotCellNameError::UnsupportedLayout { first_byte })?;
+        let table = layout.table();
+        if data.len() < table.header_len {
+            return Err(DotCellNameError::TooShort {
+                len: data.len(),
+                need: table.header_len,
+            });
         }
-        if data[0] != DOTCELL_LAYOUT_VERSION {
-            bail!(
-                "dotcell layout version {} unsupported (expected {})",
-                data[0],
-                DOTCELL_LAYOUT_VERSION
-            );
-        }
-        let label = std::str::from_utf8(&data[DOTCELL_HEADER_LEN..])
-            .map_err(|e| anyhow!("dotcell label is not UTF-8: {e}"))?
+        let label = std::str::from_utf8(&data[table.header_len..])
+            .map_err(DotCellNameError::LabelNotUtf8)?
             .to_string();
         let mut expiry = [0u8; 8];
-        expiry[..DOTCELL_EXPIRY_RANGE.len()].copy_from_slice(&data[DOTCELL_EXPIRY_RANGE]);
+        expiry[..table.expiry.len()].copy_from_slice(&data[table.expiry.clone()]);
         let id = Self::derive_id(&label);
         Ok(DotCellNameData {
-            layout_version: data[DOTCELL_LAYOUT_VERSION_RANGE.start],
-            records_hash: data[DOTCELL_RECORDS_HASH_RANGE]
+            first_byte,
+            records_hash: data[table.records_hash.clone()]
                 .try_into()
                 .expect("32 bytes"),
-            next_id: data[DOTCELL_NEXT_ID_RANGE].try_into().expect("20 bytes"),
+            next_id: data[table.next_id.clone()].try_into().expect("20 bytes"),
             expired_at: u64::from_le_bytes(expiry),
-            owner_hash20: data[DOTCELL_OWNER_RANGE].try_into().expect("20 bytes"),
-            manager_hash20: data[DOTCELL_MANAGER_RANGE].try_into().expect("20 bytes"),
+            owner: layout.party(&data[table.owner.clone()]),
+            manager: layout.party(&data[table.manager.clone()]),
             label,
             id,
         })
@@ -309,26 +434,34 @@ impl DotCellParser {
     pub fn parse_witness_records_bytes(
         witness: &[u8],
         expected_hash: &[u8; 32],
-    ) -> Result<Vec<DotCellRecord>> {
-        let payload = Self::witness_output_type(witness)?.ok_or_else(|| {
-            anyhow!("dotcell name cell has no records payload in its witness output_type")
-        })?;
+    ) -> Result<Vec<DotCellRecord>, DotCellRecordsError> {
+        let unreadable = |error: anyhow::Error| DotCellRecordsError::Unreadable {
+            message: format!("{error:#}"),
+        };
+        let payload = Self::witness_output_type(witness)
+            .map_err(unreadable)?
+            .ok_or_else(|| DotCellRecordsError::Unreadable {
+                message: "dotcell name cell has no records payload in its witness output_type"
+                    .to_string(),
+            })?;
         let actual = Self::records_hash(payload);
         if &actual != expected_hash {
-            bail!(
-                "dotcell records hash mismatch: cell says 0x{}, witness payload hashes to 0x{}",
-                hex::encode(expected_hash),
-                hex::encode(actual)
-            );
+            return Err(DotCellRecordsError::Mismatch {
+                cell: *expected_hash,
+                payload: actual,
+            });
         }
-        Self::parse_records(payload)
+        Self::parse_records(payload).map_err(unreadable)
     }
 
     pub fn parse_witness_records(
         witness_hex: &str,
         expected_hash: &[u8; 32],
     ) -> Result<Vec<DotCellRecord>> {
-        Self::parse_witness_records_bytes(&parse_hex_to_bytes(witness_hex), expected_hash)
+        Ok(Self::parse_witness_records_bytes(
+            &parse_hex_to_bytes(witness_hex),
+            expected_hash,
+        )?)
     }
 
     /// Sale Lock args: `seller_lock_hash(32) ‖ price_shannons(u64 LE)`.
@@ -363,7 +496,7 @@ impl DotCellParser {
         ) {
             return Ok(None);
         }
-        Self::parse_name_data(&parse_hex_to_bytes(data_hex)).map(Some)
+        Ok(Some(Self::parse_name_data(&parse_hex_to_bytes(data_hex))?))
     }
 
     /// Bulk path: an already-parsed cell. Same contract as `parse_name_cell`.
@@ -382,7 +515,7 @@ impl DotCellParser {
         ) {
             return Ok(None);
         }
-        Self::parse_name_data(&cell.data).map(Some)
+        Ok(Some(Self::parse_name_data(&cell.data)?))
     }
 
     /// Every name cell a transaction creates, with its records decoded from
@@ -524,38 +657,69 @@ mod tests {
         }
     }
 
-    /// The published field ranges tile the fixed header exactly, in order,
-    /// with each field its declared width — the API labels segments with
-    /// them, so a gap or overlap would mislabel chain bytes.
+    /// Each layout's published field ranges tile its fixed header exactly,
+    /// in order, with each field its declared width: 98 bytes under layout 3
+    /// (owner and manager 20 bytes each), 122 under layout 4 (32 each). The
+    /// API labels segments with them, so a gap or overlap would mislabel
+    /// chain bytes.
     #[test]
-    fn header_ranges_tile_the_fixed_header() {
-        let ranges = [
-            DOTCELL_LAYOUT_VERSION_RANGE,
-            DOTCELL_RECORDS_HASH_RANGE,
-            DOTCELL_NEXT_ID_RANGE,
-            DOTCELL_EXPIRY_RANGE,
-            DOTCELL_OWNER_RANGE,
-            DOTCELL_MANAGER_RANGE,
-        ];
-        let mut cursor = 0;
-        for range in &ranges {
+    fn each_layouts_ranges_tile_its_fixed_header() {
+        for (table, header_len, party_width) in
+            [(&DOTCELL_LAYOUT_3, 98, 20), (&DOTCELL_LAYOUT_4, 122, 32)]
+        {
+            let ranges = [
+                DOTCELL_FIRST_BYTE_RANGE,
+                table.records_hash.clone(),
+                table.next_id.clone(),
+                table.expiry.clone(),
+                table.owner.clone(),
+                table.manager.clone(),
+            ];
+            let mut cursor = 0;
+            for range in &ranges {
+                assert_eq!(
+                    range.start, cursor,
+                    "layout {}: {range:?} must start where the previous ended",
+                    table.layout
+                );
+                cursor = range.end;
+            }
+            assert_eq!(cursor, header_len, "layout {}", table.layout);
+            assert_eq!(table.header_len, header_len, "layout {}", table.layout);
             assert_eq!(
-                range.start, cursor,
-                "{range:?} must start where the previous ended"
+                ranges.iter().map(|r| r.len()).collect::<Vec<_>>(),
+                vec![1, 32, DOTCELL_ID_LEN, 5, party_width, party_width],
+                "layout {}",
+                table.layout
             );
-            cursor = range.end;
         }
-        assert_eq!(cursor, DOTCELL_HEADER_LEN);
-        assert_eq!(
-            ranges.iter().map(|r| r.len()).collect::<Vec<_>>(),
-            vec![1, 32, DOTCELL_ID_LEN, 5, DOTCELL_ID_LEN, DOTCELL_ID_LEN]
-        );
+    }
+
+    /// The one dispatch: 0x03 and 0x83 are layout 3, 0x04 and 0x84 layout 4,
+    /// each with its own table; every other first byte is no layout the read
+    /// knows.
+    #[test]
+    fn the_first_byte_dispatches_to_layout_3_or_4_and_nothing_else() {
+        for byte in 0..=u8::MAX {
+            let expected = match byte {
+                0x03 | 0x83 => Some(DotCellLayout::Three),
+                0x04 | 0x84 => Some(DotCellLayout::Four),
+                _ => None,
+            };
+            assert_eq!(DotCellLayout::of_first_byte(byte), expected, "0x{byte:02x}");
+        }
+        assert_eq!(DotCellLayout::Three.table(), &DOTCELL_LAYOUT_3);
+        assert_eq!(DotCellLayout::Four.table(), &DOTCELL_LAYOUT_4);
+        assert_eq!(DOTCELL_LAYOUT_3.layout, 3);
+        assert_eq!(DOTCELL_LAYOUT_4.layout, 4);
     }
 
     #[test]
     fn parse_name_data_decodes_real_mainnet_support_cell() {
         let d = DotCellParser::parse_name_data(&parse_hex_to_bytes(fixture::M2_OUT1_DATA)).unwrap();
-        assert_eq!(d.layout_version, 3);
+        assert_eq!(d.first_byte, 3);
+        assert_eq!(d.layout(), 3);
+        assert!(!d.first_byte_high_bit());
         assert_eq!(d.label, "support");
         assert_eq!(
             d.id.to_vec(),
@@ -567,10 +731,15 @@ mod tests {
         );
         assert_eq!(d.expired_at, 1_821_507_678);
         assert_eq!(
-            d.owner_hash20.to_vec(),
-            parse_hex_to_bytes("0x57d926a44d83fc13b21ce037b1e31f4223e3c867")
+            d.owner,
+            ParticipantId::LockPrefix(
+                parse_hex_to_bytes("0x57d926a44d83fc13b21ce037b1e31f4223e3c867")
+                    .try_into()
+                    .unwrap()
+            ),
+            "layout 3 stores the owner's first 20 bytes"
         );
-        assert_eq!(d.manager_hash20, d.owner_hash20);
+        assert_eq!(d.manager, d.owner);
         assert_eq!(
             d.records_hash.to_vec(),
             parse_hex_to_bytes(
@@ -593,8 +762,8 @@ mod tests {
         let d = DotCellParser::parse_name_data(&parse_hex_to_bytes(fixture::M1_OUT0_DATA)).unwrap();
         assert!(d.is_root());
         assert_eq!(d.expired_at, 0);
-        assert_eq!(d.owner_hash20, [0u8; 20]);
-        assert_eq!(d.manager_hash20, [0u8; 20]);
+        assert_eq!(d.owner, ParticipantId::LockPrefix([0u8; 20]));
+        assert_eq!(d.manager, ParticipantId::LockPrefix([0u8; 20]));
         assert_eq!(d.next_id, DOTCELL_ZERO_ID);
         assert_eq!(
             d.id.to_vec(),
@@ -673,18 +842,48 @@ mod tests {
             .contains("truncated"));
     }
 
+    /// Re-pinned (lane "protocol drift", V). This test pinned "a first byte
+    /// of 4 is rejected" while the read knew layout 3 alone; the read now
+    /// knows the first bytes 0x03, 0x04, 0x83 and 0x84 (layouts 3 and 4,
+    /// with or without the byte's high bit), so it pins first bytes the read
+    /// does not know: each is refused with the byte as the chain has it.
     #[test]
-    fn parse_name_data_rejects_other_layout_versions_and_short_data() {
-        let mut d = parse_hex_to_bytes(fixture::M2_OUT1_DATA);
-        d[0] = 4;
-        assert!(DotCellParser::parse_name_data(&d)
-            .unwrap_err()
-            .to_string()
-            .contains("layout version 4"));
-        assert!(DotCellParser::parse_name_data(&[3u8; 97])
-            .unwrap_err()
-            .to_string()
-            .contains("too short"));
+    fn parse_name_data_rejects_first_bytes_it_does_not_know_and_short_data() {
+        for unknown in [0x05u8, 0xff, 0x80, 0x02] {
+            let mut d = parse_hex_to_bytes(fixture::M2_OUT1_DATA);
+            d[0] = unknown;
+            let err = DotCellParser::parse_name_data(&d).unwrap_err();
+            assert_eq!(
+                err,
+                DotCellNameError::UnsupportedLayout {
+                    first_byte: unknown
+                }
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "dotcell first byte 0x{unknown:02x} unsupported (the read knows 0x03, 0x04, 0x83, 0x84)"
+                )
+            );
+        }
+        assert_eq!(
+            DotCellParser::parse_name_data(&[]).unwrap_err(),
+            DotCellNameError::TooShort { len: 0, need: 1 },
+            "no first byte, no layout"
+        );
+        for (first_byte, header_len) in [(0x03u8, 98usize), (0x83, 98), (0x04, 122), (0x84, 122)] {
+            let short = vec![first_byte; header_len - 1];
+            let err = DotCellParser::parse_name_data(&short).unwrap_err();
+            assert_eq!(
+                err,
+                DotCellNameError::TooShort {
+                    len: header_len - 1,
+                    need: header_len
+                },
+                "0x{first_byte:02x}"
+            );
+            assert!(err.to_string().contains("too short"), "{err}");
+        }
         let mut bad_utf8 = parse_hex_to_bytes(fixture::M2_OUT1_DATA);
         bad_utf8.push(0xFF);
         assert!(DotCellParser::parse_name_data(&bad_utf8)
@@ -719,7 +918,120 @@ mod tests {
             fixture::T6_LIST_CARTAOPROVA.outputs[0].data,
         ))
         .unwrap();
-        assert_eq!(&listed.owner_hash20[..], &lock_hash[..20]);
+        assert_eq!(
+            listed.owner,
+            ParticipantId::LockPrefix(lock_hash[..20].try_into().unwrap())
+        );
+    }
+
+    /// Under layout 4 a listed name's owner is the Sale Lock cell's whole
+    /// script hash (`V4-FACTS.md` section 5), and the Sale Lock's args are
+    /// still the seller's whole lock hash and the price: the real listing of
+    /// `sdkdmko0l` (testnet block 23,206,997).
+    #[test]
+    fn a_listed_layout_4_names_owner_is_the_whole_sale_lock_script_hash() {
+        let listing = &fixture::T31_LIST_04;
+        let sale_lock = listing.outputs[1].lock_script();
+        let sale_hash: [u8; 32] = crate::parser::ScriptParser::compute_script_hash(&sale_lock)
+            .try_into()
+            .unwrap();
+        let listed =
+            DotCellParser::parse_name_data(&parse_hex_to_bytes(listing.outputs[0].data)).unwrap();
+        assert_eq!(listed.first_byte, 0x04);
+        assert_eq!(listed.owner, ParticipantId::Lock(sale_hash));
+        let (seller, price) =
+            DotCellParser::parse_sale_lock_args(&parse_hex_to_bytes(&sale_lock.args)).unwrap();
+        let previous =
+            DotCellParser::parse_name_data(&parse_hex_to_bytes(listing.inputs[0].data)).unwrap();
+        assert_eq!(
+            previous.owner,
+            ParticipantId::Lock(seller),
+            "the seller held it"
+        );
+        assert_eq!(price, 70_000_000_000);
+    }
+
+    /// The four first bytes, each from a real testnet cell (`dotcell_fixtures`
+    /// T10 … T33): the byte as the chain has it, the layout and the high bit
+    /// derived from it, the owner and manager at the layout's width, and the
+    /// other fields where the layout's table puts them.
+    #[test]
+    fn parse_name_data_reads_the_four_first_bytes_from_real_cells() {
+        let hex32 = |hex: &str| -> [u8; 32] { parse_hex_to_bytes(hex).try_into().unwrap() };
+        let hex20 = |hex: &str| -> [u8; 20] { parse_hex_to_bytes(hex).try_into().unwrap() };
+        let lock_58e6 = hex32("0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42");
+        let lock_9d60 = hex32("0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1");
+        let cases: [(&str, u8, u8, bool, ParticipantId, ParticipantId, &str); 4] = [
+            (
+                // up1127consent rewritten into layout 4 (the incident).
+                fixture::T10_EDIT_INTO_LAYOUT_4.outputs[0].data,
+                0x04,
+                4,
+                false,
+                ParticipantId::Lock(lock_58e6),
+                ParticipantId::Lock(lock_58e6),
+                "up1127consent",
+            ),
+            (
+                // deedctl1128 edited by its owner, from 0x04 to 0x84.
+                fixture::T21_EDIT_RECORDS_04_TO_84.outputs[0].data,
+                0x84,
+                4,
+                true,
+                ParticipantId::Lock(lock_9d60),
+                ParticipantId::Lock(lock_9d60),
+                "deedctl1128",
+            ),
+            (
+                // v3-first-name edited by its manager alone, 0x03 to 0x83.
+                fixture::T22_EDIT_RECORDS_BY_MANAGER_03_TO_83.outputs[0].data,
+                0x83,
+                3,
+                true,
+                ParticipantId::LockPrefix(hex20("0xd5026c2c742a379b0c422271a4e1f59b211a6c31")),
+                ParticipantId::LockPrefix(lock_58e6[..20].try_into().unwrap()),
+                "v3-first-name",
+            ),
+            (
+                // v3-first-name renewed, 0x83 back to 0x03.
+                fixture::T19_RENEW_83_TO_03.outputs[0].data,
+                0x03,
+                3,
+                false,
+                ParticipantId::LockPrefix(hex20("0xd5026c2c742a379b0c422271a4e1f59b211a6c31")),
+                ParticipantId::LockPrefix(lock_58e6[..20].try_into().unwrap()),
+                "v3-first-name",
+            ),
+        ];
+        for (data_hex, first_byte, layout, high_bit, owner, manager, label) in cases {
+            let data = parse_hex_to_bytes(data_hex);
+            let name = DotCellParser::parse_name_data(&data).unwrap();
+            let table = DotCellLayout::of_first_byte(first_byte).unwrap().table();
+            assert_eq!(name.first_byte, first_byte, "{label}");
+            assert_eq!(name.layout(), layout, "{label}");
+            assert_eq!(name.first_byte_high_bit(), high_bit, "{label}");
+            assert_eq!(name.owner, owner, "{label}");
+            assert_eq!(name.manager, manager, "{label}");
+            assert_eq!(name.label, label);
+            assert_eq!(name.id, DotCellParser::derive_id(label));
+            assert_eq!(&name.records_hash[..], &data[table.records_hash.clone()]);
+            assert_eq!(&name.next_id[..], &data[table.next_id.clone()]);
+            assert_eq!(name.owner.as_bytes(), &data[table.owner.clone()]);
+            assert_eq!(name.manager.as_bytes(), &data[table.manager.clone()]);
+            assert_eq!(data.len(), table.header_len + label.len(), "{label}");
+        }
+        // The incident's rewrite kept the owner's first 20 bytes: layout 3's
+        // owner is the prefix of layout 4's.
+        let before = DotCellParser::parse_name_data(&parse_hex_to_bytes(
+            fixture::T10_EDIT_INTO_LAYOUT_4.inputs[0].data,
+        ))
+        .unwrap();
+        assert_eq!(before.first_byte, 0x03);
+        assert_eq!(
+            before.owner,
+            ParticipantId::LockPrefix(lock_58e6[..20].try_into().unwrap())
+        );
+        assert!(before.owner.is_same_party(&ParticipantId::Lock(lock_58e6)));
     }
 
     /// PROTO-007: the live entry point and the bulk entry point must decode the
@@ -732,6 +1044,19 @@ mod tests {
             (Network::Mainnet, fixture::m2_out1()),
             (Network::Testnet, fixture::t2_out0()),
             (Network::Mainnet, fixture::m1_out0()),
+            // The three other first bytes (0x04, 0x84, 0x83).
+            (
+                Network::Testnet,
+                fixture::T10_EDIT_INTO_LAYOUT_4.outputs[0].cell(),
+            ),
+            (
+                Network::Testnet,
+                fixture::T21_EDIT_RECORDS_04_TO_84.outputs[0].cell(),
+            ),
+            (
+                Network::Testnet,
+                fixture::T22_EDIT_RECORDS_BY_MANAGER_03_TO_83.outputs[0].cell(),
+            ),
         ] {
             let live = DotCellParser::parse_name_cell(network, &output, data_hex)
                 .unwrap()
@@ -802,8 +1127,11 @@ mod tests {
             "{err}"
         );
 
+        // Re-pinned (lane "protocol drift", V): the first byte here was 0x04,
+        // a layout the read did not know; it knows layout 4 now, so the
+        // failure is pinned on a first byte it does not know (0x05).
         let mut bad_layout = base.clone();
-        bad_layout.outputs_data[1] = format!("0x04{}", &bad_layout.outputs_data[1][4..]);
+        bad_layout.outputs_data[1] = format!("0x05{}", &bad_layout.outputs_data[1][4..]);
         let err =
             DotCellParser::parse_name_cells_with_output_indices(network, &bad_layout).unwrap_err();
         assert!(
@@ -811,7 +1139,7 @@ mod tests {
                 .starts_with(&format!("dotcell name cell parse failed: {locator}: ")),
             "{err}"
         );
-        assert!(err.to_string().contains("layout version 4"), "{err}");
+        assert!(err.to_string().contains("first byte 0x05"), "{err}");
 
         let mut wrong_records = base;
         wrong_records.witnesses.swap(0, 1);

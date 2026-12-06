@@ -14,6 +14,7 @@ async fn asset_contract_real_api_verifies_burned_collection_without_token_transf
     batch.put_mnft(
         &class_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(vec![0x38; 20]),
             token_id: None,
@@ -39,6 +40,7 @@ async fn asset_contract_real_api_verifies_burned_collection_without_token_transf
         batch.put_mnft(
             &token_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(class_id.to_vec()),
                 token_id: Some(token_id.clone()),
@@ -157,6 +159,7 @@ fn put_burned_class(store: &CkbadgerStore, total: u32) {
     batch.put_mnft(
         &RACE_CLASS,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftClass,
             collection_id: Some(vec![0x50; 20]),
             token_id: None,
@@ -182,6 +185,7 @@ fn put_burned_class(store: &CkbadgerStore, total: u32) {
         batch.put_mnft(
             &token_id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(RACE_CLASS.to_vec()),
                 token_id: Some(token_id.clone()),

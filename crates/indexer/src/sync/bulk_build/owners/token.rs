@@ -1578,6 +1578,7 @@ mod tests {
                 protocol_facts: None,
             };
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcd; 32],
                 block_number: 500,
                 block_hash: [0x01; 32],
@@ -1630,6 +1631,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x41; 32],
             block_number: 100,
             block_hash: [0x03; 32],
@@ -1664,6 +1666,7 @@ mod tests {
             .into(),
         };
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x42; 32],
             block_number: 100,
             block_hash: [0x03; 32],
@@ -1743,6 +1746,7 @@ mod tests {
             .into(),
         };
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x43; 32],
             block_number: 100,
             block_hash: [0x03; 32],
@@ -1858,6 +1862,7 @@ mod tests {
 
         // Issuance: no UDT inputs, two sUDT outputs whose exact sum exceeds u128.
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x70; 32],
             block_number: 6_019_278,
             block_hash: [0x03; 32],
@@ -1908,6 +1913,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x55; 32],
             block_number: 123,
             block_hash: [0x66; 32],
@@ -1970,6 +1976,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x6d; 32],
             block_number: 1_001_688,
             block_hash: [0x66; 32],
@@ -2131,6 +2138,7 @@ mod tests {
 
         fn tx(inputs: Vec<ResolvedInputFacts>, cells: Vec<CellFacts>) -> ResolvedTxFacts<'static> {
             ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xcd; 32],
                 block_number: 500,
                 block_hash: [0x01; 32],
@@ -2330,6 +2338,7 @@ mod tests {
         // 2023-11-15 (UTC+8) for both transactions.
         let ts = 1_700_000_000_000;
         let create = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x01; 32],
             block_number: 10,
             block_hash: [0x66; 32],
@@ -2368,6 +2377,7 @@ mod tests {
             protocol_facts: None,
         };
         let consume = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x02; 32],
             block_number: 11,
             block_hash: [0x67; 32],
@@ -2513,6 +2523,7 @@ mod tests {
         let ctx = ReducerContext::new(&ids.frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd0; 32],
             block_number: 12_654_045,
             block_hash: [0x03; 32],
@@ -2547,6 +2558,7 @@ mod tests {
 
         // Prior mint (no unique cell) so the transfer's input balance exists.
         let mint_tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd1; 32],
             block_number: 12_654_045,
             block_hash: [0x03; 32],
@@ -2564,6 +2576,7 @@ mod tests {
         };
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd2; 32],
             block_number: 12_654_050,
             block_hash: [0x03; 32],
@@ -2670,6 +2683,7 @@ mod tests {
         xudt_b.type_args_id = Some(xudt_args_b);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd3; 32],
             block_number: 12_654_045,
             block_hash: [0x03; 32],
@@ -2738,6 +2752,7 @@ mod tests {
                 ..xudt_output_cell_facts(&ids, OutPointKey::new([0xd7; 32], 1))
             };
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0xd7; 32],
                 block_number: 12_654_046,
                 block_hash: [0x03; 32],
@@ -2811,6 +2826,7 @@ mod tests {
             .insert(vec![0x91; 32], hand_made_extension_binding(12_654_046));
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd6; 32],
             block_number: 12_654_046,
             block_hash: [0x03; 32],
@@ -2854,6 +2870,7 @@ mod tests {
             .insert(vec![0x91; 32], hand_made_extension_binding(12_654_045));
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xd6; 32],
             block_number: 12_654_046,
             block_hash: [0x03; 32],
@@ -3268,6 +3285,7 @@ mod tests {
         };
         let tx =
             |tx_byte: u8, inputs: Vec<ResolvedInputFacts>, cells: Vec<CellFacts>| ResolvedTxFacts {
+                unread: None,
                 tx_hash: [tx_byte; 32],
                 block_number: 10,
                 block_hash: [0x66; 32],

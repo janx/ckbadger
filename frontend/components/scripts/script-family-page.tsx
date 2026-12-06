@@ -17,6 +17,9 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
   ScriptCustodyEvidence,
   DEPRECATED_TITLE,
+  NOT_IN_REGISTRY,
+  NOT_IN_REGISTRY_TITLE,
+  OtherFamilyBinary,
   isRetiredClass,
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
@@ -39,7 +42,12 @@ import {
   noVersionRegistered,
   scriptCodeWord,
 } from '@/components/scripts/script-family-board';
-import type { Cell, ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
+import type {
+  Cell,
+  ProtocolReadsResponse,
+  ScriptFamilyDetail,
+  StackedAreaChartResponse,
+} from '@/lib/api';
 import { CAPACITY_RANGE_OPTIONS, type CapacityRangeKey } from '@/lib/capacity-range';
 import { formatCapacity, formatCkbAmount, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -85,6 +93,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { factList, Facts, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
+import { ProtocolReadNote } from '@/components/asset/protocol-read-note';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -105,6 +114,12 @@ export interface ScriptFamilyPageProps {
   codeCells: ReadonlyMap<string, CodeCellState>;
   /** Lane S: the newest live cells, from `/cells/by-script?order=desc` (one index). */
   newest: NewestCellsState;
+  /**
+   * `/protocol-reads` (protocol drift round, lane W): whether this family is a protocol this
+   * explorer reads as items, and the binary each of its registered references runs; none yet while
+   * it loads.
+   */
+  protocolReads: { data?: ProtocolReadsResponse; error: Error | null };
   /**
    * The family's cells, a page of them, merged from its references' pages, as the walk asked for
    * it: the pager's figures and ways are lib/pagination.ts rankedPageAt's, from the page alone.
@@ -261,10 +276,21 @@ function referenceFollows(reference: ReferenceRow): string {
   return reference.hashType === 'type' ? 'follows every upgrade' : 'pins this exact binary';
 }
 
-/** A reference's live code cells: the deployments of its current version that are live. */
+/**
+ * A reference's live code cells: the deployments of its current version that are live. A
+ * registered Type ID may run another family's binary (lane X): that binary is not among the
+ * family's versions, and `other` names its family (its code cells are on that family's page).
+ */
 function liveDeployments(family: ScriptFamilyDetail, reference: ReferenceRow) {
   const version = family.versions.find((v) => v.versionHash === reference.currentVersionHash);
-  return { version, live: version?.deployments.filter((d) => d.status === 'live') ?? [] };
+  const other = version
+    ? undefined
+    : family.binariesOfOtherFamilies?.find(
+        (binary) =>
+          binary.versionHash === reference.currentVersionHash &&
+          binary.typeScriptHash === reference.referenceHash
+      );
+  return { version, other, live: version?.deployments.filter((d) => d.status === 'live') ?? [] };
 }
 
 /** One registered reference in full: the former tier-2 definition list (table-rows L1-5). */
@@ -275,7 +301,7 @@ function ReferenceFacts({
   family: ScriptFamilyDetail;
   reference: ReferenceRow;
 }) {
-  const { version, live } = liveDeployments(family, reference);
+  const { version, other, live } = liveDeployments(family, reference);
   const term = 'text-text-dim';
   const value = 'm-0 min-w-0 [overflow-wrap:anywhere]';
   return (
@@ -328,6 +354,11 @@ function ReferenceFacts({
               </Facts>
             </span>
           ))
+        ) : other ? (
+          <span className="text-text">
+            <OtherFamilyBinary other={other} />
+            {": its code cells are on that family's page"}
+          </span>
         ) : (
           <span className="text-text">
             {reference.currentVersionHash
@@ -402,7 +433,13 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
     family.scriptKind === 'lock' || family.scriptKind === 'type' ? family.scriptKind : undefined;
   // a reference's live code cell, at the form's size (U-09): row in the table, tight in the row
   const depOf = (reference: ReferenceRow, size: ShortSize) => {
-    const { live } = liveDeployments(family, reference);
+    const { live, other } = liveDeployments(family, reference);
+    if (other)
+      return (
+        <span className="text-text">
+          <OtherFamilyBinary other={other} />
+        </span>
+      );
     if (!live.length)
       return (
         <span className="text-text">
@@ -425,15 +462,17 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   const holder = (reference: ReferenceRow) =>
     reference.custody ? scriptClassLabel(reference.custody.class) : 'Evidence unavailable';
   const title = (reference: ReferenceRow) => {
-    const { live } = liveDeployments(family, reference);
+    const { live, other } = liveDeployments(family, reference);
     return [
       `${reference.hashType} · ${referenceFollows(reference)}`,
       `code hash ${reference.referenceHash}`,
       `current code ${reference.currentVersionHash ?? 'retired'}`,
       formatCount(reference.liveCellsCount, 'live cell'),
-      live.length
-        ? `cell dep ${live.map((d) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`).join(', ')}`
-        : 'no live code cell',
+      other
+        ? `current code is ${other.familyName ?? other.versionHash}'s binary`
+        : live.length
+          ? `cell dep ${live.map((d) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`).join(', ')}`
+          : 'no live code cell',
       `held by: ${holder(reference)}`,
     ].join(' · ');
   };
@@ -546,6 +585,25 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
   );
 }
 
+/**
+ * The sentence of an item protocol whose type id runs a binary the registry does not list
+ * (protocol drift round, lane W): the reading of its cells was written against the registered
+ * versions and not checked against this binary. `binary` is its version number on this page.
+ */
+export function readingUnchecked(familyName: string, binary: string): string {
+  return `This explorer's reading of ${familyName} cells was written against the registered versions of its code and has not been checked against ${binary}, the binary its type id runs now.`;
+}
+
+/**
+ * A binary by its version number on the family page ("v11"); by its short hash where the page's
+ * versions do not hold it (the protocol reads answered after a version the family detail had not
+ * yet listed).
+ */
+function versionName(versionHash: string, numbers: ReadonlyMap<string, number>): string {
+  const number = numbers.get(versionHash);
+  return number === undefined ? shortenHash(versionHash, 'row') : `v${number}`;
+}
+
 /** A column head at 11 px (T5). */
 function Head({ label }: { label: string }) {
   return <span className="text-meta">{label}</span>;
@@ -598,6 +656,7 @@ export function ScriptFamilyPage({
   versionUsage,
   codeCells,
   newest,
+  protocolReads,
   cells,
 }: ScriptFamilyPageProps) {
   // C1: the page's own header (not DetailLayout) names the tab.
@@ -649,8 +708,30 @@ export function ScriptFamilyPage({
     version,
     number: numbers.get(version.versionHash)!,
     current: version.deployments.some((deployment) => deployment.status === 'live'),
+    // a binary the chain delivered that the registry does not list (protocol drift round, lane W)
+    unlisted: version.registered === false,
   }));
   type Row = (typeof rows)[number];
+  // An item protocol whose type id runs a binary the registry does not list: this explorer's
+  // reading of its cells was written against the registered versions (protocol drift round, lane
+  // W; the API decides which families are item protocols)
+  const uncheckedBinaries = (
+    protocolReads.data?.protocols.find((protocol) => protocol.familyId === family.familyId)
+      ?.references ?? []
+  ).flatMap((reference) =>
+    reference.hashType === 'type' && reference.binary && !reference.binary.registered
+      ? [reference.binary.versionHash]
+      : []
+  );
+  // what this explorer could not read of the family's cells, when it is an item protocol (lane U)
+  const protocolRead = protocolReads.data?.protocols.find(
+    (protocol) => protocol.familyId === family.familyId
+  );
+  // its tag widens the Version column only where a row writes it (readability F3-e: a column is
+  // budgeted from the widest value it writes)
+  const anyUnlisted = rows.some((row) => row.unlisted);
+  /** The tag of a version the registry does not list: a state, not a warning. */
+  const unlistedTag = <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>;
   type Deployment = Row['version']['deployments'][number];
   const outpointKey = (d: Deployment) => `${d.codeCellTxHash}:${d.codeCellOutputIndex}`;
   // a code cell's out point, at the form's size (U-09): row in the table, tight in the phone row
@@ -763,6 +844,7 @@ export function ScriptFamilyPage({
     const deployments = [...row.version.deployments].sort((a, b) => a.deployedAt - b.deployedAt);
     return [
       `v${row.number}`,
+      ...(row.unlisted ? [NOT_IN_REGISTRY_TITLE] : []),
       row.current ? 'live · current' : replacedText(leadOf(row)),
       ...(deployments.length ? [] : ['no deployment observed']),
       ...deployments.flatMap((d) => {
@@ -791,15 +873,21 @@ export function ScriptFamilyPage({
       key: 'version',
       label: 'Version',
       header: <Head label="Version" />,
-      // its head (7 characters at 12 px, 50.4), wider than "v99" at 14 px, and the gap (F3-e)
+      // its head (7 characters at 12 px, 50.4), wider than "v99" at 14 px, and the gap (F3-e);
+      // where a version is not in the registry, "v99", 8 px and its tag (the words at 12 px and the
+      // tag's 12 px of sides and border)
       minWidth: columnPx(
-        Math.max(meta('Version'), textPx(VERSION_NUMBER.length, fontPx('body'))) + CELL_GAP_PX
+        Math.max(
+          meta('Version'),
+          textPx(VERSION_NUMBER.length, fontPx('body')) +
+            (anyUnlisted ? 8 + meta(NOT_IN_REGISTRY) + 12 : 0)
+        ) + CELL_GAP_PX
       ),
       className: ROW,
       render: (row) => {
         const lead = leadOf(row);
         const label = `v${row.number}`;
-        return lead ? (
+        const key = lead ? (
           <Link
             href={`/cell/${lead.codeCellTxHash}-${lead.codeCellOutputIndex}`}
             look="key"
@@ -809,6 +897,14 @@ export function ScriptFamilyPage({
           </Link>
         ) : (
           <span className="text-body text-text-bright leading-row">{label}</span>
+        );
+        return row.unlisted ? (
+          <span className="flex items-center gap-2 whitespace-nowrap">
+            {key}
+            {unlistedTag}
+          </span>
+        ) : (
+          key
         );
       },
     },
@@ -1007,6 +1103,9 @@ export function ScriptFamilyPage({
           <span className="text-text block [overflow-wrap:anywhere]">
             {row.version.versionHash}
           </span>
+          {/* a binary the registry does not list, said under its hash (the column's free width
+              holds the tag; the 70 px version column does not) */}
+          {row.unlisted && <span className="block">{unlistedTag}</span>}
         </>
       ),
     },
@@ -1089,6 +1188,7 @@ export function ScriptFamilyPage({
             tone: 'quiet',
             left: row.version.versionHash,
           },
+          ...(row.unlisted ? [{ key: 'registry', tone: 'quiet' as const, left: unlistedTag }] : []),
           {
             key: 'detail',
             tone: 'quiet',
@@ -1257,6 +1357,28 @@ export function ScriptFamilyPage({
               note={declaredWithoutVersions(family) ? undefined : 'newest first'}
               className="mt-[72px]"
             >
+              {uncheckedBinaries.map((versionHash) => (
+                <p
+                  key={versionHash}
+                  data-testid="reading-unchecked"
+                  className="text-text text-body max-w-measure mb-[18px]"
+                >
+                  {readingUnchecked(family.name, versionName(versionHash, numbers))}
+                </p>
+              ))}
+              {/* an item protocol's cells its read refused, beside the sentence above (protocol
+                  drift round, lane U): nothing when there are none */}
+              {protocolRead && protocolRead.unreadableCells.total > 0 && (
+                <div className="mb-[18px]">
+                  <ProtocolReadNote read={protocolRead} />
+                </div>
+              )}
+              {protocolReads.error && (
+                <p role="alert" className="text-negative text-small max-w-measure mb-[18px]">
+                  Which protocols this explorer reads as items is unavailable:{' '}
+                  {protocolReads.error.message}
+                </p>
+              )}
               {declaredWithoutVersions(family) ? (
                 <p data-role="caption" className="text-text text-body max-w-measure">
                   {noVersionRegistered(family)}

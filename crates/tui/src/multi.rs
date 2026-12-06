@@ -158,6 +158,12 @@ impl MultiNetworkDb {
     pub async fn selected_peers(&self) -> PeersData {
         self.selected().get_peers_data().await
     }
+
+    /// What the SELECTED network's API says of the protocols it reads as
+    /// items (`db::protocol_read_lines`).
+    pub async fn selected_protocol_read_lines(&self) -> Vec<String> {
+        self.selected().get_protocol_read_lines().await
+    }
 }
 
 #[cfg(test)]

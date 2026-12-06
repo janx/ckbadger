@@ -4,6 +4,7 @@ import {
   IdentityName,
   IdentityPositioning,
   IdentityStatusBadge,
+  frozenIdentitySentence,
   identityNameParts,
   ledeStates,
   type IdentityStandard,
@@ -204,5 +205,46 @@ describe('ledeStates: what the lede says that a fact would say again (lane Y, Y2
   );
   it('refuses an account gone where the lede has no such sentence', () => {
     expect(() => ledeStates('dotbit', 'expired', true)).toThrow(/account gone/);
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-5 item 2): an identity this explorer has not read since a
+// block (a transaction made its cell one the read refuses) is no live identity of now: its lede says
+// what it was when last read and what happened, as the Spore's and the m-NFT token's do. Old: the
+// state's own sentence ("A live .cell name: it lives in a CKB cell, …").
+describe('the lede of an identity not read since a block (lane U)', () => {
+  const THEN = '; then a transaction made its cell one this explorer could not read.';
+  it.each([
+    ['dotcell', 'active', `A .cell name, live when this explorer last read it${THEN}`],
+    [
+      'dotcell',
+      'grace',
+      `A .cell name, in its grace period when this explorer last read it${THEN}`,
+    ],
+    [
+      'dotcell',
+      'free',
+      `A .cell name, past its term and its grace period when this explorer last read it${THEN}`,
+    ],
+    ['dotbit', 'live', `A .bit name, live when this explorer last read it${THEN}`],
+    ['dotbit', 'expired', `A .bit name, past its term when this explorer last read it${THEN}`],
+    ['bit_cell', 'live', `A .bit Cell, live when this explorer last read it${THEN}`],
+    ['did_ckb', 'live', `A Web5 identity, live when this explorer last read it${THEN}`],
+  ] as const)('%s %s', (standard, state, sentence) => {
+    expect(frozenIdentitySentence(standard, state)).toBe(sentence);
+    render(<IdentityPositioning standard={standard} state={state} frozen />);
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(sentence);
+    expect(screen.getByTestId('identity-state-sentence')).not.toHaveTextContent(/A live/);
+  });
+  it('says none of what the state sentence said, so the facts say it', () => {
+    expect(ledeStates('did_ckb', 'live', false, true)).toEqual({
+      noLiveCell: false,
+      noExpiry: false,
+      accountGone: false,
+    });
+    expect(ledeStates('bit_cell', 'expired', true, true).accountGone).toBe(false);
+  });
+  it('refuses an ended identity as not read since a block: a freeze needs a live item', () => {
+    expect(() => frozenIdentitySentence('dotcell', 'ended')).toThrow('live as last read');
   });
 });

@@ -2,9 +2,11 @@
 //!
 //! Mirrors the did:ckb identity writer: every key it touches written in the
 //! block's scope (the block journal records its previous value), checked
-//! arithmetic on every counter, and the owner index keyed by
-//! the 20-byte owner prefix the chain actually stores. The ring root is
-//! protocol infrastructure and deliberately never becomes an identity.
+//! arithmetic on every counter, and the owner index keyed by the owner's
+//! 20-byte prefix (the whole owner under data layout 3, the first 20 bytes of
+//! the whole lock hash under layout 4), so one holder's names of both layouts
+//! are one holder's. The ring root is protocol infrastructure and deliberately
+//! never becomes an identity.
 
 use anyhow::{anyhow, bail, Result};
 
@@ -70,6 +72,7 @@ impl BatchWriter {
             // re-creation resolves on the consume side.
             let previous = state.get_dotcell_ring(self.store.as_ref(), namespace_args)?;
             let root = DotCellRingRoot {
+                unread: None,
                 root_tx_hash: tx_hash.to_vec(),
                 root_output_index: output_index,
                 first_id: name.next_id,
@@ -103,14 +106,14 @@ impl BatchWriter {
             .filter(|_| was_live)
             .map(|e| dotcell_owner20(&e.extra, &name.id))
             .transpose()?;
+        let new_owner20 = name.owner.prefix20();
         let holding_starts_here =
             dotcell_holding_starts_here(existing.as_ref(), name, block_timestamp_ms)?;
 
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
-            // The chain stores a 20-byte prefix; a fabricated 32-byte hash
-            // would be a lock hash nobody can look up.
-            owner_lock_hash: None,
+            owner_lock_hash: dotcell_owner_lock_hash(name),
             name: Some(format!("{}.cell", name.label)),
             is_live: true,
             created_at_block: match existing.as_ref() {
@@ -124,10 +127,10 @@ impl BatchWriter {
             extra: IdentityExtra::DotCell {
                 label: name.label.clone(),
                 namespace_args: *namespace_args,
-                layout_version: name.layout_version,
+                first_byte: name.first_byte,
                 expired_at: name.expired_at,
-                owner_hash20: name.owner_hash20,
-                manager_hash20: name.manager_hash20,
+                owner: name.owner,
+                manager: name.manager,
                 next_id: name.next_id,
                 records_hash: name.records_hash,
                 records: records.to_vec(),
@@ -145,14 +148,16 @@ impl BatchWriter {
             state,
         )?;
 
-        // Owner index (an empty value: the key is the fact).
+        // Owner index (an empty value: the key is the fact), keyed by the
+        // owner's prefix: an owner that keeps its prefix across a layout 3 →
+        // 4 rewrite keeps its row.
         if let Some(old) = old_owner20 {
-            if old != name.owner_hash20 {
+            if old != new_owner20 {
                 batch.delete_dotcell_name_by_owner(&old, &name.id);
             }
         }
-        if old_owner20 != Some(name.owner_hash20) {
-            batch.put_dotcell_name_by_owner(&name.owner_hash20, &name.id);
+        if old_owner20 != Some(new_owner20) {
+            batch.put_dotcell_name_by_owner(&new_owner20, &name.id);
         }
 
         // Sub-names are listed under their parent through the same
@@ -181,13 +186,66 @@ impl BatchWriter {
             collection,
             IdentityOwnerKeyKind::Prefix20,
             old_owner20.as_ref().map(|o| &o[..]),
-            Some(&name.owner_hash20[..]),
+            Some(&new_owner20[..]),
             &mut agg,
             batch,
             state,
         )?;
         state.put_identity_agg(collection, agg, batch);
         Ok(())
+    }
+
+    /// A frozen `.cell` name's frozen state (store layout 15): its name as
+    /// its row keeps it, when the row carries the unread mark, else `None`.
+    pub(crate) fn frozen_dotcell_name(
+        &self,
+        id: &[u8; 20],
+        state: &mut SporeBatchState,
+    ) -> Result<Option<DotCellNameData>> {
+        self.frozen_identity_row(IdentityStandard::DotCell, id, state)?
+            .map(|entry| dotcell_name_from_extra(&entry.extra, id))
+            .transpose()
+    }
+
+    /// Freeze a `.cell` name, or its namespace's ring root (the freeze rule,
+    /// `protocol_cell::freezes`): the name's row gets the unread mark and the
+    /// `.cell` collection aggregate counts it unread; the ring root's row
+    /// keeps the last readable root and gets the mark. Nothing else changes.
+    /// Returns the name's state, which the classifier reads as the consumed
+    /// side (`None` for the ring root, which owns no identity state, as
+    /// [`Self::consume_dotcell_name`] returns).
+    pub(crate) fn freeze_dotcell_name(
+        &self,
+        id: &[u8; 20],
+        namespace: &[u8; 20],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut SporeBatchState,
+    ) -> Result<Option<DotCellNameData>> {
+        if *id == dotcell_root_id() {
+            let mut root = state
+                .get_dotcell_ring(self.store.as_ref(), namespace)?
+                .ok_or_else(|| {
+                    anyhow!(
+                        "frozen .cell ring root of namespace 0x{} has no ring row: block={} tx_index={}",
+                        hex::encode(namespace),
+                        mark.block_number,
+                        mark.tx_index
+                    )
+                })?;
+            root.unread = Some(ckbadger_store::UnreadMark::after_freeze(root.unread, mark)?.0);
+            batch.put_dotcell_ring(namespace, &root);
+            state.put_dotcell_ring(namespace, root);
+            return Ok(None);
+        }
+        let entry = state
+            .get_identity(self.store.as_ref(), IdentityStandard::DotCell, id)?
+            .ok_or_else(|| {
+                super::dotbit::missing_identity_at_consume(IdentityStandard::DotCell, id)
+            })?;
+        let previous = dotcell_name_from_extra(&entry.extra, id)?;
+        self.freeze_identity(IdentityStandard::DotCell, id, mark, batch, state)?;
+        Ok(Some(previous))
     }
 
     /// Mark a `.cell` name consumed and return the state it had, which the
@@ -215,11 +273,14 @@ impl BatchWriter {
             );
         }
         let previous = dotcell_name_from_extra(&entry.extra, id)?;
-        let old_owner = previous.owner_hash20;
+        let old_owner = previous.owner.prefix20();
 
-        // `owner_hash20` stays as it was so a recycled name can still show its
-        // last owner; only the live index and counters drop it.
+        // The extra's owner stays as it was so a recycled name can still show
+        // its last owner; the live index and counters drop it, and so does
+        // `owner_lock_hash`, which names a current holder only (as for every
+        // identity standard).
         entry.is_live = false;
+        entry.owner_lock_hash = None;
         batch.put_identity(id, &entry);
         state.put_identity(id, entry);
 
@@ -242,6 +303,18 @@ impl BatchWriter {
     }
 }
 
+/// `IdentityEntry.owner_lock_hash` of a live `.cell` name: the owner's whole
+/// lock hash where its layout stores one (layout 4), else `None` (layout 3
+/// stores 20 bytes; a padded 32-byte value would be a lock hash nobody can
+/// look up). The ONE derivation, both sync paths' inserts write it; a consume
+/// clears it (the extra keeps the last owner).
+pub(crate) fn dotcell_owner_lock_hash(name: &DotCellNameData) -> Option<Vec<u8>> {
+    match name.owner {
+        ckbadger_store::types::ParticipantId::Lock(hash) => Some(hash.to_vec()),
+        ckbadger_store::types::ParticipantId::LockPrefix(_) => None,
+    }
+}
+
 /// Whether writing `name` starts a new holding of an already-known name: a
 /// takeover of a lapsed name (`is_expired_takeover`, the classifier's own
 /// rule), whose `created_at` restarts at the takeover. Both sync paths decide
@@ -256,13 +329,11 @@ pub(crate) fn dotcell_holding_starts_here(
     };
     match &entry.extra {
         IdentityExtra::DotCell {
-            expired_at,
-            owner_hash20,
-            ..
+            expired_at, owner, ..
         } => super::dotcell_detector::is_expired_takeover(
             *expired_at,
-            owner_hash20,
-            &name.owner_hash20,
+            owner,
+            &name.owner,
             block_timestamp_ms,
         ),
         other => Err(anyhow!(
@@ -273,9 +344,10 @@ pub(crate) fn dotcell_holding_starts_here(
     }
 }
 
+/// The owner index key of a name's row: its owner's 20-byte prefix.
 fn dotcell_owner20(extra: &IdentityExtra, id: &[u8; 20]) -> Result<[u8; 20]> {
     match extra {
-        IdentityExtra::DotCell { owner_hash20, .. } => Ok(*owner_hash20),
+        IdentityExtra::DotCell { owner, .. } => Ok(owner.prefix20()),
         other => Err(anyhow!(
             "dotcell identity 0x{} carries {:?} instead of DotCell extra",
             hex::encode(id),
@@ -287,14 +359,17 @@ fn dotcell_owner20(extra: &IdentityExtra, id: &[u8; 20]) -> Result<[u8; 20]> {
 /// Rebuild the on-chain name data from the identity entry the indexer wrote
 /// when the cell was created. This is what makes the live path's input view
 /// equal to the bulk path's, which reads the same fields from stored facts.
-fn dotcell_name_from_extra(extra: &IdentityExtra, id: &[u8; 20]) -> Result<DotCellNameData> {
+/// The one path from a `.cell` row to its name: the live path's consumes and
+/// way back read it here, and so does the API's tx-pool mirror for a frozen
+/// name a pending transaction reads back (`db::dotcell_name_from_extra`).
+pub fn dotcell_name_from_extra(extra: &IdentityExtra, id: &[u8; 20]) -> Result<DotCellNameData> {
     match extra {
         IdentityExtra::DotCell {
             label,
-            layout_version,
+            first_byte,
             expired_at,
-            owner_hash20,
-            manager_hash20,
+            owner,
+            manager,
             next_id,
             records_hash,
             ..
@@ -309,12 +384,12 @@ fn dotcell_name_from_extra(extra: &IdentityExtra, id: &[u8; 20]) -> Result<DotCe
                 );
             }
             Ok(DotCellNameData {
-                layout_version: *layout_version,
+                first_byte: *first_byte,
                 records_hash: *records_hash,
                 next_id: *next_id,
                 expired_at: *expired_at,
-                owner_hash20: *owner_hash20,
-                manager_hash20: *manager_hash20,
+                owner: *owner,
+                manager: *manager,
                 label: label.clone(),
                 id: *id,
             })
@@ -334,7 +409,9 @@ mod tests {
     use crate::parser::{DotCellNameData, DotCellParser};
     use crate::rpc::parse_hex_to_bytes;
     use ckbadger_store::batch::StoreBatch;
-    use ckbadger_store::types::{IdentityExtra, IdentityStandard, DOTCELL_SENTINEL_COLLECTION};
+    use ckbadger_store::types::{
+        IdentityExtra, IdentityStandard, ParticipantId, DOTCELL_SENTINEL_COLLECTION,
+    };
     use ckbadger_store::CkbadgerStore;
     use std::sync::Arc;
 
@@ -434,10 +511,10 @@ mod tests {
             IdentityExtra::DotCell {
                 label,
                 namespace_args,
-                layout_version,
+                first_byte,
                 expired_at,
-                owner_hash20,
-                manager_hash20,
+                owner: stored_owner,
+                manager,
                 next_id,
                 records,
                 parent_id,
@@ -445,10 +522,10 @@ mod tests {
             } => {
                 assert_eq!(label, "support");
                 assert_eq!(*namespace_args, mainnet_namespace());
-                assert_eq!(*layout_version, 3);
+                assert_eq!(*first_byte, 3);
                 assert_eq!(*expired_at, 1_821_507_678);
-                assert_eq!(*owner_hash20, owner);
-                assert_eq!(*manager_hash20, owner);
+                assert_eq!(*stored_owner, ParticipantId::LockPrefix(owner));
+                assert_eq!(*manager, ParticipantId::LockPrefix(owner));
                 assert_eq!(
                     next_id.to_vec(),
                     parse_hex_to_bytes("0x65b5fe7e7070b506f69bd8cabf9e427211106645")
@@ -601,7 +678,7 @@ mod tests {
         };
         assert_eq!(cell.protocol, DOTCELL_NAME);
         assert_eq!(
-            cell.reason,
+            cell.reason.to_string(),
             format!(
                 "type args 0x{} are not this network's .cell namespace 0x{}",
                 "ff".repeat(20),
@@ -619,11 +696,137 @@ mod tests {
         );
     }
 
+    /// Data layout 4 (lane "protocol drift", V): the row keeps the whole
+    /// owner and manager, `owner_lock_hash` is the owner's whole lock hash
+    /// while the name is live, and the owner index and the holder count key
+    /// the name by the owner's first 20 bytes, so a holder's layout 3 name and
+    /// layout 4 name are one holder's two names. A consume clears
+    /// `owner_lock_hash` and keeps the whole owner in the extra. Real cells:
+    /// `up1127consent` in layout 4 (T10's output 0) and `spentchange8f5a1d6f`
+    /// in layout 3 (T13's input 0), one holder (`0x58e6c6f8…`).
+    #[test]
+    fn a_layout_4_name_is_indexed_by_its_owners_prefix_beside_the_same_holders_layout_3_name() {
+        let (store, writer, _dir) = writer_for_test();
+        let v4 = DotCellParser::parse_name_data(&parse_hex_to_bytes(
+            fixture::T10_EDIT_INTO_LAYOUT_4.outputs[0].data,
+        ))
+        .unwrap();
+        let v3 = DotCellParser::parse_name_data(&parse_hex_to_bytes(
+            fixture::T13_REGISTER_NEW_04.inputs[0].data,
+        ))
+        .unwrap();
+        let whole: [u8; 32] = parse_hex_to_bytes(
+            "0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42",
+        )
+        .try_into()
+        .unwrap();
+        let prefix: [u8; 20] = whole[..20].try_into().unwrap();
+        assert_eq!(v4.owner, ParticipantId::Lock(whole));
+        assert_eq!(v3.owner, ParticipantId::LockPrefix(prefix));
+
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = new_state(&writer);
+        for (name, tx) in [(&v3, [0xA3u8; 32]), (&v4, [0xA4u8; 32])] {
+            writer
+                .insert_dotcell_name(
+                    name,
+                    &[],
+                    &mainnet_namespace(),
+                    &tx,
+                    0,
+                    100,
+                    TEST_BLOCK_TIME_MS,
+                    &mut batch,
+                    &mut state,
+                )
+                .unwrap();
+        }
+        batch.commit().unwrap();
+
+        let row = |id: &[u8; 20]| {
+            store
+                .get_identity(IdentityStandard::DotCell, id)
+                .unwrap()
+                .unwrap()
+        };
+        let v4_row = row(&v4.id);
+        assert_eq!(v4_row.owner_lock_hash, Some(whole.to_vec()));
+        match &v4_row.extra {
+            IdentityExtra::DotCell {
+                first_byte,
+                owner,
+                manager,
+                ..
+            } => {
+                assert_eq!(*first_byte, 0x04);
+                assert_eq!(*owner, ParticipantId::Lock(whole));
+                assert_eq!(*manager, ParticipantId::Lock(whole));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            row(&v3.id).owner_lock_hash,
+            None,
+            "layout 3 stores 20 bytes"
+        );
+        let mut listed = store
+            .list_dotcell_names_by_owner20(&prefix, None, 10)
+            .unwrap();
+        listed.sort();
+        let mut expected = vec![v3.id, v4.id];
+        expected.sort();
+        assert_eq!(listed, expected, "one prefix lists both layouts' names");
+        assert_eq!(
+            store
+                .get_dotcell_owner20_count(&DOTCELL_SENTINEL_COLLECTION, &prefix)
+                .unwrap(),
+            2
+        );
+        let agg = store
+            .get_identity_collection_aggregate(&DOTCELL_SENTINEL_COLLECTION)
+            .unwrap()
+            .unwrap();
+        assert_eq!(agg.holders_count, 1, "one holder of both names");
+        assert_eq!(agg.live_count, 2);
+
+        let mut batch = StoreBatch::new(writer.store());
+        let mut state = new_state(&writer);
+        let previous = writer
+            .consume_dotcell_name(&v4.id, &mut batch, &mut state)
+            .unwrap()
+            .expect("the name's state");
+        assert_eq!(
+            previous, v4,
+            "the row rebuilds the name as the chain had it"
+        );
+        batch.commit().unwrap();
+        let consumed = row(&v4.id);
+        assert!(!consumed.is_live);
+        assert_eq!(consumed.owner_lock_hash, None, "no current holder");
+        match &consumed.extra {
+            IdentityExtra::DotCell { owner, .. } => {
+                assert_eq!(*owner, ParticipantId::Lock(whole), "the last owner stays")
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            store
+                .get_dotcell_owner20_count(&DOTCELL_SENTINEL_COLLECTION, &prefix)
+                .unwrap(),
+            1
+        );
+        let agg = store
+            .get_identity_collection_aggregate(&DOTCELL_SENTINEL_COLLECTION)
+            .unwrap()
+            .unwrap();
+        assert_eq!(agg.holders_count, 1);
+    }
+
     #[test]
     fn consume_then_reinsert_moves_owner_and_keeps_total() {
         let (store, writer, _dir) = writer_for_test();
         let mut name = support_name();
-        let owner_a = name.owner_hash20;
+        let owner_a = name.owner.prefix20();
         let tx_hash = parse_hex_to_bytes(fixture::M2_REGISTER_SUPPORT.tx_hash);
 
         let mut batch = StoreBatch::new(writer.store());
@@ -651,9 +854,9 @@ mod tests {
             .consume_dotcell_name(&name.id, &mut batch, &mut state)
             .unwrap()
             .expect("consume returns the state the name had");
-        assert_eq!(prev.owner_hash20, owner_a);
-        name.owner_hash20 = owner_b;
-        name.manager_hash20 = owner_b;
+        assert_eq!(prev.owner, ParticipantId::LockPrefix(owner_a));
+        name.owner = ParticipantId::LockPrefix(owner_b);
+        name.manager = ParticipantId::LockPrefix(owner_b);
         writer
             .insert_dotcell_name(
                 &name,
@@ -704,7 +907,7 @@ mod tests {
     fn consume_dotcell_drops_the_owner_row_and_live_count() {
         let (store, writer, _dir) = writer_for_test();
         let name = support_name();
-        let owner = name.owner_hash20;
+        let owner = name.owner.prefix20();
 
         let mut batch = StoreBatch::new(writer.store());
         let mut state = new_state(&writer);
@@ -736,8 +939,12 @@ mod tests {
             .unwrap();
         assert!(!entry.is_live);
         match &entry.extra {
-            IdentityExtra::DotCell { owner_hash20, .. } => assert_eq!(
-                *owner_hash20, owner,
+            IdentityExtra::DotCell {
+                owner: stored_owner,
+                ..
+            } => assert_eq!(
+                *stored_owner,
+                ParticipantId::LockPrefix(owner),
                 "a recycled name keeps its last owner for display"
             ),
             other => panic!("{other:?}"),
@@ -826,7 +1033,7 @@ mod tests {
             ),
             (
                 ckbadger_store::CF_DOTCELL_NAME_BY_OWNER,
-                keys::encode_dotcell_name_by_owner_key(&name.owner_hash20, &name.id).to_vec(),
+                keys::encode_dotcell_name_by_owner_key(&name.owner.prefix20(), &name.id).to_vec(),
             ),
             (
                 ckbadger_store::CF_DOTCELL_RING,
@@ -852,6 +1059,7 @@ mod tests {
         let (store, writer, _dir) = writer_for_test();
         let name = support_name();
         let did = ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![0x33; 32]),
             name: None,

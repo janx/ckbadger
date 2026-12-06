@@ -104,6 +104,32 @@ describe('activityHeadline — the Layer-3 narrative from the classifier', () =>
     ).toBe('Fiber \u00B7 Channel Close');
   });
 
+  // Lane V (protocol drift round): a `.cell` name whose cell's first byte alone was rewritten is
+  // the indexer's action `first_byte_change`; the label of a protocol action (the transaction
+  // page's, the feeds' lines) threw on it ("event words: unknown .cell action"). The action as the
+  // API answers it on a real test store (lane-v/examples/row-first-byte-change.json).
+  it('names a .cell first byte rewritten alone by what changed', () => {
+    expect(
+      activityHeadline(
+        makeGlobal({
+          protocolActions: [
+            {
+              action: 'first_byte_change',
+              metadata: {
+                changes: ['high_bit'],
+                id: '0x61cb3f6262646504cb0eaa6e6a19fb7d730208c5',
+                label: 'held20',
+                name: 'held20.cell',
+              },
+              protocol: 'dotcell',
+              protocolName: '.cell',
+            },
+          ],
+        })
+      )
+    ).toBe('.cell \u00B7 First byte changed');
+  });
+
   it('falls to the item layer, then calls, then CKB', () => {
     const party = {
       address: 'ckb1qx',

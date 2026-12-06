@@ -59,6 +59,17 @@ API:
   `/assets/identities/{dotbit|bit-cell|did|dotcell}/items/{id}`. Versions are oldest first;
   protocol responses include exact raw bytes, byte spans and lossless decoded values.
   Named identity rights do not imply ownership of the physical cell.
+- `.cell` names by data layout: a name's detail (`/assets/identities/dotcell/items/{id}`) answers
+  `firstByte`, its cell's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`), beside
+  `layoutVersion`, that byte's low seven bits (3 or 4); the byte's high bit is kept as stored, and
+  nothing more is known of it. Under layout 3 a name stores its owner and manager as the first 20
+  bytes of a lock hash (`hashPrefix`; `lockHash` and `address` name the one known lock they begin,
+  else `null`); under layout 4 it stores the whole lock hash (`lockHash`, its lock's exact
+  `address`, `null` only when no cell under it is indexed; `hashPrefix` is its first 20 bytes). A
+  `/protocol` version's fields follow its own layout (`owner` [58, 78) or [58, 90)). A `.cell`
+  action's metadata names a party by 40 hex digits under layout 3 and 64 under layout 4; the
+  action `first_byte_change` records a cell whose first byte alone was rewritten, and an action's
+  `changes` may carry `layout` and `high_bit`.
 - DOB evidence: `/spore/objects/{id}/genetics` separates the current decoder byte map from
   cached VM traits. The original cached execution binary hash was not recorded.
   `/spore/clusters/{id}/insights` reports complete decoding coverage and exact trait counts;
@@ -95,6 +106,45 @@ API:
   available at `/cells/by-script?code_hash=0x…&hash_type=data|type|data1|data2&script_kind=lock|type|both`
   with cursor pagination, oldest block first; `&order=desc` (with `script_kind=lock|type`) lists
   them newest block first. Unregistered copies do not acquire registered-family provenance.
+  A version's `registered` (on `/scripts/{name}` versions, a code cell's Type ID lineage and a
+  lookup's resolved binary) says whether the registry lists that binary for the family in
+  question (the family's page, the Type ID's family, the pair's family): listed, and a version of
+  that family; `false` is a binary the chain delivered under a registered Type ID after the
+  registry was written, or another family's binary, and `otherFamily` beside it (on a code
+  cell's Type ID lineage entry, a lookup's pair and a `/protocol-reads` binary) is
+  `{familyId, familyName}`, the binary's family by the family rule (the registry's, or the first
+  registered Type ID's to deploy it), where it is another family's than the reference's, `null`
+  otherwise: it says whose the binary is, not whether the registry lists that binary. `/scripts/{name}` also answers
+  `binariesOfOtherFamilies`: the binaries the family's registered Type IDs ran that are another
+  family's versions, each `{versionHash, familyId, familyName, typeScriptHash, blockNumber}` (the
+  binary, its own family, the Type ID that ran it, the block its code cell held it from); such a
+  binary is no version of the family. Each version answers `deployedUnderOtherFamilies`: the
+  other families' registered Type IDs that deployed it, each `{typeScriptHash, familyId,
+  familyName, blockNumber}`; it stays its own family's version. `/protocol-reads`
+  lists the protocols this explorer reads as items on the network, each registered reference
+  with the binary it runs now, whether the registry lists it for the protocol's family and the
+  binary's own `familyId`: a Type ID running a binary the registry does not list, or another
+  family's binary, is one this explorer's reading of the protocol's cells was not checked
+  against. Each protocol also answers `unreadableCells`, the cells under its type scripts that its
+  read refused, from the store's markers (`total` ever, `live` now, `first` and `last` by position
+  with their out point, and `byReason`: each reason by code, detail and the read's own words, with
+  its `total`, `live` and `firstLive`), and `unreadItems`, its items at their last readable state
+  (the collection aggregates' `unread_count`, summed; `null` for Cluster, m-NFT issuer and m-NFT
+  class, which no aggregate counts).
+- Unreadable cells and unread items: `/cells/{tx}/{index}` (and each `/addresses/{addr}/cells`
+  row) answers `unreadable` for a cell under an item protocol's type script that the protocol's one
+  read refused: `protocolCode`, `protocol`, `reasonCode`, `detail`, `reason` (the read's words) and
+  `infrastructure` (the DAS root AccountCell, the protocol's own cell, never an item); such a cell
+  is an ordinary cell, `display: null`. An item whose successor cell the read refused is frozen at
+  its last readable state, never recorded as burnt or recycled: its rows carry `unread`
+  (`blockNumber`, `txIndex`); its detail (Spore, cluster, m-NFT token, `.bit`, did:ckb, `.bit Cell`,
+  `.cell` name, the `.cell` ring root, a cluster's or m-NFT class's collection) adds `txHash` and
+  `cells` (every output of that transaction the read refused, with its reason); it stays live as
+  last read, and its live out point (`liveOutPoint`, or `txHash` / `outputIndex`) is `null`. A
+  collection's detail counts such items in `unreadCount` (within `liveCount`). The item feeds read
+  that transaction as the action `unread`, the collection feed's `collectionContext` counts it in
+  `unread`, and the `.cell` action is `unread`; an m-NFT token's `lifecycle` ends in the event
+  `unread`.
 - DAO evidence: `/dao/statistics` is the current indexed view; `/dao/evidence` separates phase-0
   deposits, phase-1 withdrawal requests, readiness windows, concentration and header/AR proof.
   `/dao/charts/*` and `/charts/*` are historical chart endpoints; complete-day chart points do not

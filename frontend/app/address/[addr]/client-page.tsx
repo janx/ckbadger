@@ -59,6 +59,7 @@ import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
 import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { formatCount } from '@/lib/format-count';
+import { unreadRowWords } from '@/lib/unread-words';
 
 /** How many of an address's Fiber channels the page reads (one read, no pager). */
 const FIBER_CHANNELS_READ = 100;
@@ -460,16 +461,26 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                         key={n.identityId}
                         className="border-row-rule text-small flex flex-wrap justify-between gap-2 border-b py-2"
                       >
-                        <Link
-                          look="key"
-                          href={itemPageHref({
-                            kind: 'identity',
-                            standard: 'dotcell',
-                            id: n.identityId,
-                          })}
-                        >
-                          {n.name}
-                        </Link>
+                        <span className="min-w-0">
+                          <Link
+                            look="key"
+                            href={itemPageHref({
+                              kind: 'identity',
+                              standard: 'dotcell',
+                              id: n.identityId,
+                            })}
+                          >
+                            {n.name}
+                          </Link>
+                          {/* a name this explorer has not read since a block (protocol drift
+                              round, lane U): the row is the last state it read, and says so in
+                              the rows' one word, a line under the name */}
+                          {n.unread && (
+                            <span data-role="unread-mark" className="text-text-dim text-meta block">
+                              {unreadRowWords(n.unread)}
+                            </span>
+                          )}
+                        </span>
                         <span className="text-text-dim">
                           {unitNode(
                             n.expiredAt === null

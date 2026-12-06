@@ -7,7 +7,8 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import type { Warm } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
-import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
+import { api, type DotbitBitCellRef, type DotCellItem, type UnreadMark } from '@/lib/api';
+import { UnreadNote } from '@/components/asset/unread-note';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
@@ -124,6 +125,13 @@ export interface CanonicalIdentityDetailProps {
   children?: ReactNode;
   /** Extra tier-2 sections (the `.cell` name relationships). */
   tier2Extra?: ReactNode;
+  /**
+   * The identity's unread mark (protocol drift round, lane U): a transaction made its cell one this
+   * explorer could not read, and every fact is the last state it read; null otherwise.
+   */
+  unread: UnreadMark | null;
+  /** A note on the protocol over the facts, after the identity's own (the `.cell` reads, lane U). */
+  protocolNote?: ReactNode;
 }
 
 const STANDARD: Record<IdentityKind, IdentityStandard> = {
@@ -139,7 +147,12 @@ const STANDARD: Record<IdentityKind, IdentityStandard> = {
  */
 const FEED_SUBJECT: Record<IdentityKind, ItemFeedSubject> = {
   dotcell: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' },
-  dotbit: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' },
+  dotbit: {
+    kind: 'identity',
+    standard: 'dotbit',
+    protocol: 'dotbit',
+    actionWords: IDENTITY_ACTION_WORDS.dotbit,
+  },
   did: { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
   'bit-cell': {
     kind: 'identity',
@@ -249,6 +262,8 @@ export function CanonicalIdentityDetail({
   namelessId,
   children,
   tier2Extra,
+  unread,
+  protocolNote,
 }: CanonicalIdentityDetailProps) {
   const search = useSearchParams(),
     pathname = usePathname(),
@@ -292,7 +307,7 @@ export function CanonicalIdentityDetail({
     p?.kind === 'bit_cell' &&
     p.versions.at(-1)!.decoded.linkedAccount?.isLive === false;
   // what the lede says, which the head's facts do not say again (polish lane Y, Y2)
-  const lede = state ? ledeStates(standard, state, accountGone) : null;
+  const lede = state ? ledeStates(standard, state, accountGone, !!unread) : null;
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;
   const collectionHref = getIdentityCollectionHref(standard, kind);
@@ -380,7 +395,23 @@ export function CanonicalIdentityDetail({
       // sentence of "in words" that says so (it was the standard's sentence, which a recycled name
       // contradicted); the facts are the metrics row (C7), the rest of "in words" tier 2's
       lede={
-        state && <IdentityPositioning standard={standard} state={state} accountGone={accountGone} />
+        state && (
+          <IdentityPositioning
+            standard={standard}
+            state={state}
+            accountGone={accountGone}
+            frozen={!!unread}
+          />
+        )
+      }
+      // an identity this explorer has not read since a block says so over its facts (lane U)
+      unread={
+        unread || protocolNote ? (
+          <div className="min-w-0 space-y-3">
+            {unread && <UnreadNote mark={unread} />}
+            {protocolNote}
+          </div>
+        ) : undefined
       }
       metrics={
         p && term ? (

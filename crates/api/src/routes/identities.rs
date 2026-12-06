@@ -3,6 +3,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use ckbadger_store::types::ParticipantId;
 use ckbadger_store::types::{
     identity_alias, identity_sentinel_for, identity_sentinel_standard, LockScriptEntry,
     DOTCELL_SENTINEL_COLLECTION,
@@ -62,6 +63,10 @@ pub struct IdentityCollectionDetailResponse {
     pub activities_count: i64,
     pub owned_capacity: String,
     pub owned_knowledge: String,
+    /// The collection's items at their last readable state (its aggregate's
+    /// `unread_count`, store layout 15): counted in `live_count` as the read
+    /// left them.
+    pub unread_count: i64,
 }
 
 async fn get_identity_collection(
@@ -116,6 +121,7 @@ async fn get_identity_collection(
         activities_count,
         owned_capacity: owned_capacity.to_string(),
         owned_knowledge: owned_knowledge.to_string(),
+        unread_count: agg.unread_count,
     })
 }
 
@@ -560,27 +566,36 @@ async fn get_dotbit_item_detail(
         }
     };
 
-    let (tx_hash, output_index) = if entry.is_live {
-        let outpoint_map = state
-            .store
-            .get_live_dotbit_outpoints_by_account_ids(
-                std::slice::from_ref(&identity_id_bytes),
-                &state.append_only_store,
-            )
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-        let (tx_hash, output_index) = outpoint_map.get(&identity_id_bytes).ok_or_else(|| {
+    let unread =
+        crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref()).map_err(|e| {
             ApiError::internal(format!(
-                "live dotbit account missing outpoint index: identity_id=0x{}",
+                ".bit account 0x{}: {e:#}",
                 hex::encode(&identity_id_bytes)
             ))
         })?;
-        (
-            Some(format!("0x{}", hex::encode(tx_hash))),
-            Some(*output_index),
-        )
-    } else {
-        (None, None)
-    };
+    let (tx_hash, output_index) =
+        if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+            let outpoint_map = state
+                .store
+                .get_live_dotbit_outpoints_by_account_ids(
+                    std::slice::from_ref(&identity_id_bytes),
+                    &state.append_only_store,
+                )
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            let (tx_hash, output_index) =
+                outpoint_map.get(&identity_id_bytes).ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "live dotbit account missing outpoint index: identity_id=0x{}",
+                        hex::encode(&identity_id_bytes)
+                    ))
+                })?;
+            (
+                Some(format!("0x{}", hex::encode(tx_hash))),
+                Some(*output_index),
+            )
+        } else {
+            (None, None)
+        };
 
     let (owner_lock_hash, owner_address) = super::assets::item_owner(
         state.store.as_ref(),
@@ -611,6 +626,7 @@ async fn get_dotbit_item_detail(
             tx_hash,
             output_index,
             token_index: None,
+            unread,
         },
     )?;
     ok(DotbitItemDetailResponse { item, bit_cells })
@@ -677,6 +693,8 @@ async fn get_did_ckb_item_detail(
                 .map(|(hash, _)| format!("0x{}", hex::encode(hash))),
             output_index: current.map(|(_, index)| index),
             token_index: None,
+            unread: crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+                .map_err(|e| ApiError::internal(format!("did:ckb item {identity_id}: {e:#}")))?,
         },
     )?)
 }
@@ -707,26 +725,29 @@ async fn get_bit_cell_item_detail(
             )))
         }
     };
-    let (tx_hash, output_index) = if entry.is_live {
-        let outpoints = get_live_item_outpoints_by_ids(
-            state.store.as_ref(),
-            state.append_only_store.as_ref(),
-            ckbadger_store::ItemById::BitCell,
-            std::slice::from_ref(&identity_id_bytes),
-        )?;
-        let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
-            ApiError::internal(format!(
-                "live .bit Cell identity missing outpoint index: identity_id=0x{}",
-                hex::encode(&identity_id_bytes)
-            ))
-        })?;
-        (
-            Some(format!("0x{}", hex::encode(tx_hash))),
-            Some(*output_index),
-        )
-    } else {
-        (None, None)
-    };
+    let unread = crate::utils::unread::detail_mark(&state.store, entry.unread.as_ref())
+        .map_err(|e| ApiError::internal(format!(".bit Cell {identity_id}: {e:#}")))?;
+    let (tx_hash, output_index) =
+        if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
+            let outpoints = get_live_item_outpoints_by_ids(
+                state.store.as_ref(),
+                state.append_only_store.as_ref(),
+                ckbadger_store::ItemById::BitCell,
+                std::slice::from_ref(&identity_id_bytes),
+            )?;
+            let (tx_hash, output_index) = outpoints.get(&identity_id_bytes).ok_or_else(|| {
+                ApiError::internal(format!(
+                    "live .bit Cell identity missing outpoint index: identity_id=0x{}",
+                    hex::encode(&identity_id_bytes)
+                ))
+            })?;
+            (
+                Some(format!("0x{}", hex::encode(tx_hash))),
+                Some(*output_index),
+            )
+        } else {
+            (None, None)
+        };
 
     let (owner_lock_hash, owner_address) = super::assets::item_owner(
         state.store.as_ref(),
@@ -751,6 +772,7 @@ async fn get_bit_cell_item_detail(
             tx_hash,
             output_index,
             token_index: None,
+            unread,
         },
     )?)
 }
@@ -880,9 +902,11 @@ async fn list_bit_cell_item_activities(
 // ── `.cell` (DotCell) names ────────────────────────────────────────────────
 //
 // A `.cell` name stores its owner and manager as the first 20 bytes of a lock
-// script hash. The API reports that prefix verbatim and resolves it through
-// `CF_LOCK_SCRIPTS` when exactly one lock is known for it; an unresolved
-// prefix is reported as a prefix, never as a fabricated address.
+// script hash under data layout 3, and as the whole lock hash under layout 4.
+// The API reports a prefix verbatim and resolves it through `CF_LOCK_SCRIPTS`
+// when exactly one lock is known for it (an unresolved prefix is reported as
+// a prefix, never as a fabricated address), and a whole lock hash exactly
+// (`DotCellPartyResolver::resolve_party`).
 
 /// One party of a name, as the chain names it plus whatever it resolves to.
 #[derive(Debug, Clone, Serialize)]
@@ -954,11 +978,21 @@ pub struct DotCellItemResponse {
     pub is_live: bool,
     pub created_at_block: i64,
     pub created_at_tx: String,
+    /// The data layout (3 or 4): the name cell's first byte with its high
+    /// bit cleared (`ckbadger_store::types::dotcell_layout`).
     pub layout_version: u8,
+    /// The name cell's first byte as the chain has it, `0x` and two hex
+    /// digits (0x03, 0x04, 0x83 or 0x84): its low seven bits are
+    /// `layoutVersion`, its high bit is kept as the chain has it, what it
+    /// means not known (store layout 15, lane "protocol drift", V).
+    pub first_byte: String,
     pub namespace_args: String,
     pub expired_at: u64,
     pub state: &'static str,
     pub grace_ends_at: u64,
+    /// The owner at the width the name's data stores it: under layout 3 its
+    /// 20-byte prefix (`hashPrefix`) and the one known lock it begins, under
+    /// layout 4 its whole lock hash (`lockHash`) and that lock's address.
     pub owner: PartyRef,
     /// The live `.cell` names the owner prefix holds, this one included when
     /// it is live (ID-DC4 "this address holds 1 cell"): the per-owner counter
@@ -976,6 +1010,11 @@ pub struct DotCellItemResponse {
     pub children_has_more: bool,
     pub children_next_cursor: Option<String>,
     pub live_out_point: Option<DotCellOutPointResponse>,
+    /// The name's unread mark (`utils::unread::mark_response`): a transaction
+    /// made its cell one the read refuses, and every field above is the last
+    /// state it read (`live_out_point` null: the cell it read is spent).
+    /// `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -985,6 +1024,10 @@ pub struct DotCellRingResponse {
     pub root_out_point: DotCellOutPointResponse,
     pub first_id: String,
     pub live_count: i64,
+    /// The ring root's unread mark: a transaction made the root's cell one
+    /// the read refuses, and the fields above are the last state it read
+    /// (`utils::unread::mark_response`). `null` otherwise.
+    pub unread: Option<crate::utils::unread::UnreadMarkResponse>,
 }
 
 /// Parse a `.cell` name as a user typed it: case-insensitive, with or without
@@ -1082,13 +1125,10 @@ impl<'a> DotCellPartyResolver<'a> {
 }
 
 impl DotCellPartyResolver<'_> {
-    /// Resolve one 20-byte owner/manager prefix. An ambiguous prefix (two
-    /// known locks share it) is an internal error naming both, never a guess.
-    pub(super) fn resolve(&self, prefix: &[u8; 20]) -> Result<PartyRef, ApiRouteError> {
-        Ok(self.resolve_with_lock(prefix)?.0)
-    }
-
-    /// The same resolution, keeping the lock script it resolved to.
+    /// Resolve one 20-byte owner/manager prefix (data layout 3, and a holder
+    /// row's key), keeping the lock script it resolved to. An ambiguous
+    /// prefix (two known locks share it) is an internal error naming both,
+    /// never a guess.
     ///
     /// The sale check needs that script, and re-reading it by hash would be a
     /// second read of the row this one just returned — two reads that can only
@@ -1147,25 +1187,60 @@ impl DotCellPartyResolver<'_> {
 
     /// Resolve a full 32-byte lock hash (a sale's seller).
     fn resolve_full(&self, lock_hash: &[u8; 32]) -> Result<PartyRef, ApiRouteError> {
+        Ok(self.resolve_full_with_lock(lock_hash)?.0)
+    }
+
+    /// The same resolution of a whole lock hash, keeping the lock script it
+    /// names when the store holds it: exact, no prefix resolve.
+    fn resolve_full_with_lock(
+        &self,
+        lock_hash: &[u8; 32],
+    ) -> Result<(PartyRef, Option<ResolvedLock>), ApiRouteError> {
         let resolved = resolve_lock_address(self.store, lock_hash, self.network)
             .map_err(|e| ApiError::internal(format!("{e:#}")))?;
-        let (address, lock_name) = match resolved {
+        let (address, lock_name, lock) = match resolved {
             Some(resolved) => (
                 Some(resolved.address),
                 self.names
                     .borrow_mut()
                     .name_stored(&resolved.entry.code_hash, resolved.entry.hash_type)
                     .map_err(|e| ApiError::internal(format!("{e:#}")))?,
+                Some(ResolvedLock {
+                    lock_hash: lock_hash.to_vec(),
+                    entry: resolved.entry,
+                }),
             ),
-            None => (None, None),
+            None => (None, None, None),
         };
-        Ok(PartyRef {
-            hash_prefix: format!("0x{}", hex::encode(&lock_hash[..20])),
-            lock_hash: Some(format!("0x{}", hex::encode(lock_hash))),
-            address,
-            lock_script_name_by: lock_name.as_ref().and_then(|name| name.by()),
-            lock_script_name: lock_name.map(|name| name.name),
-        })
+        Ok((
+            PartyRef {
+                hash_prefix: format!("0x{}", hex::encode(&lock_hash[..20])),
+                lock_hash: Some(format!("0x{}", hex::encode(lock_hash))),
+                address,
+                lock_script_name_by: lock_name.as_ref().and_then(|name| name.by()),
+                lock_script_name: lock_name.map(|name| name.name),
+            },
+            lock,
+        ))
+    }
+
+    /// One party of a name at the width the name's data stores it (store
+    /// layout 15, lane "protocol drift", V): a 20-byte prefix (data layout 3)
+    /// resolved through `CF_LOCK_SCRIPTS` as before, a whole lock hash
+    /// (layout 4) resolved exactly. THE one resolution of a name's owner,
+    /// manager or version editor.
+    pub(super) fn resolve_party(&self, party: &ParticipantId) -> Result<PartyRef, ApiRouteError> {
+        Ok(self.resolve_party_with_lock(party)?.0)
+    }
+
+    fn resolve_party_with_lock(
+        &self,
+        party: &ParticipantId,
+    ) -> Result<(PartyRef, Option<ResolvedLock>), ApiRouteError> {
+        match party {
+            ParticipantId::LockPrefix(prefix) => self.resolve_with_lock(prefix),
+            ParticipantId::Lock(hash) => self.resolve_full_with_lock(hash),
+        }
     }
 }
 
@@ -1246,22 +1321,24 @@ async fn get_dotcell_item_detail(
     let (
         label,
         namespace_args,
-        layout_version,
+        first_byte,
         expired_at,
-        owner_hash20,
-        manager_hash20,
+        owner_party,
+        manager_party,
         next_id,
         records_hash,
         records,
         parent_id,
     ) = match &entry.extra {
+        // A name keeps its first byte and its owner and manager at the width
+        // its layout stores (store layout 15, lane "protocol drift", V).
         ckbadger_store::types::IdentityExtra::DotCell {
             label,
             namespace_args,
-            layout_version,
+            first_byte,
             expired_at,
-            owner_hash20,
-            manager_hash20,
+            owner,
+            manager,
             next_id,
             records_hash,
             records,
@@ -1269,10 +1346,10 @@ async fn get_dotcell_item_detail(
         } => (
             label.clone(),
             *namespace_args,
-            *layout_version,
+            *first_byte,
             *expired_at,
-            *owner_hash20,
-            *manager_hash20,
+            *owner,
+            *manager,
             *next_id,
             *records_hash,
             records.clone(),
@@ -1288,8 +1365,12 @@ async fn get_dotcell_item_detail(
 
     let store = state.store.as_ref();
     let resolver = DotCellPartyResolver::new(store, &state.ckb_network);
-    let (owner, owner_lock) = resolver.resolve_with_lock(&owner_hash20)?;
-    let manager = resolver.resolve(&manager_hash20)?;
+    // Each party at its stored width (`resolve_party`): a layout 4 owner is
+    // its whole lock hash, resolved exactly; the owner index counts names by
+    // the owner's first 20 bytes under either layout.
+    let (owner, owner_lock) = resolver.resolve_party_with_lock(&owner_party)?;
+    let manager = resolver.resolve_party(&manager_party)?;
+    let owner_hash20 = owner_party.prefix20();
     let owner_name_count = store
         .get_dotcell_owner20_count(&DOTCELL_SENTINEL_COLLECTION, &owner_hash20)
         .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -1360,7 +1441,10 @@ async fn get_dotcell_item_detail(
     let children =
         dotcell_children_page(store, &identity_id, None, DOTCELL_CHILDREN_DEFAULT_LIMIT)?;
 
-    let live_out_point = if entry.is_live {
+    let unread = crate::utils::unread::detail_mark(store, entry.unread.as_ref()).map_err(|e| {
+        ApiError::internal(format!(".cell name 0x{}: {e:#}", hex::encode(identity_id)))
+    })?;
+    let live_out_point = if crate::utils::unread::reads_live(entry.is_live, entry.unread.as_ref()) {
         let outpoints = get_live_item_outpoints_by_ids(
             store,
             state.append_only_store.as_ref(),
@@ -1397,7 +1481,8 @@ async fn get_dotcell_item_detail(
         is_live: entry.is_live,
         created_at_block: entry.created_at_block,
         created_at_tx: format!("0x{}", hex::encode(&entry.created_at_tx)),
-        layout_version,
+        layout_version: ckbadger_store::types::dotcell_layout(first_byte),
+        first_byte: format!("0x{first_byte:02x}"),
         namespace_args: format!("0x{}", hex::encode(namespace_args)),
         expired_at,
         state: dotcell_state(entry.is_live, expired_at, grace_ends_at, tip_seconds),
@@ -1414,6 +1499,7 @@ async fn get_dotcell_item_detail(
         children_has_more: children.next_cursor.is_some(),
         children_next_cursor: children.next_cursor,
         live_out_point,
+        unread,
     })
 }
 
@@ -1620,6 +1706,14 @@ async fn get_dotcell_ring(State(state): State<Arc<AppState>>) -> ApiResult<DotCe
         },
         first_id: format!("0x{}", hex::encode(root.first_id)),
         live_count,
+        unread: crate::utils::unread::detail_mark(&state.store, root.unread.as_ref()).map_err(
+            |e| {
+                ApiError::internal(format!(
+                    ".cell ring root 0x{}: {e:#}",
+                    hex::encode(namespace_args)
+                ))
+            },
+        )?,
     })
 }
 

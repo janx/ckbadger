@@ -76,6 +76,7 @@ fn history_fixture_with_corrupt_script(corrupt: Option<&str>) -> (Arc<CkbadgerSt
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(cell(&id, 320_00000000, 2).lock_script_hash().to_vec()),
             name: None,
@@ -386,6 +387,7 @@ async fn did_protocol_reads_original_local_cbor_and_rejects_missing_node() {
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(payload.lock_script_hash().to_vec()),
             name: None,
@@ -519,6 +521,7 @@ async fn spore_genetics_fixture_described(
     batch.put_spore(
         &cluster,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -578,6 +581,7 @@ async fn spore_genetics_fixture_described(
         batch.put_spore(
             &id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(cluster.clone()),
                 token_id: None,
@@ -1186,6 +1190,7 @@ async fn mnft_mint_feed_fixture(class_in_tx: bool) -> (axum::Router, Vec<u8>, Ve
     batch.put_mnft(
         &token_id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(class_id.clone()),
             token_id: Some(token_id.clone()),
@@ -1377,6 +1382,7 @@ async fn dotcell_item_feed_rows_carry_protocol_action_or_ring_relink() {
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("ringy.cell".to_string()),
@@ -1386,10 +1392,10 @@ async fn dotcell_item_feed_rows_carry_protocol_action_or_ring_relink() {
             extra: IdentityExtra::DotCell {
                 label: "ringy".to_string(),
                 namespace_args: [0x45; 20],
-                layout_version: 3,
+                first_byte: 3,
                 expired_at: 1_900_000_000,
-                owner_hash20: [0x46; 20],
-                manager_hash20: [0x46; 20],
+                owner: ckbadger_store::types::ParticipantId::LockPrefix([0x46; 20]),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix([0x46; 20]),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: Vec::new(),
@@ -1769,6 +1775,7 @@ async fn protocol_fixture(
         batch.put_identity(
             &id,
             &IdentityEntry {
+                unread: None,
                 standard,
                 owner_lock_hash: if standard == IdentityStandard::DotCell {
                     None
@@ -1800,6 +1807,7 @@ async fn protocol_fixture(
         batch.put_mnft(
             &id,
             &ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(id[..24].to_vec()),
                 token_id: Some(1u32.to_be_bytes().to_vec()),
@@ -2042,6 +2050,7 @@ async fn dotcell_protocol_names_who_made_the_last_record_edits() {
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("alice.cell".into()),
@@ -2051,10 +2060,10 @@ async fn dotcell_protocol_names_who_made_the_last_record_edits() {
             extra: IdentityExtra::DotCell {
                 label: "alice".into(),
                 namespace_args: [0x45; 20],
-                layout_version: 3,
+                first_byte: 3,
                 expired_at: 1_900_000_000,
-                owner_hash20: owner,
-                manager_hash20: second_manager,
+                owner: ckbadger_store::types::ParticipantId::LockPrefix(owner),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix(second_manager),
                 next_id: [0; 20],
                 records_hash: last.data[1..33].try_into().unwrap(),
                 records: vec![],
@@ -2138,6 +2147,7 @@ async fn did_two_version_app(
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(cell(&id, 1000_00000000, 1).lock_script_hash().to_vec()),
             name: None,
@@ -2498,6 +2508,7 @@ async fn seed_dotbit_account_versions(
     batch.put_identity(
         id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(payloads.last().unwrap().lock_script_hash().to_vec()),
             name: Some("alice.bit".into()),
@@ -2961,10 +2972,10 @@ async fn dotcell_protocol_keeps_named_owner_prefix_separate_from_physical_lock()
     let extra = IdentityExtra::DotCell {
         label: "alice".into(),
         namespace_args: id.as_slice().try_into().unwrap(),
-        layout_version: 3,
+        first_byte: 3,
         expired_at: 1_900_000_000,
-        owner_hash20: [0x61; 20],
-        manager_hash20: [0x62; 20],
+        owner: ckbadger_store::types::ParticipantId::LockPrefix([0x61; 20]),
+        manager: ckbadger_store::types::ParticipantId::LockPrefix([0x62; 20]),
         next_id: [0; 20],
         records_hash,
         records: vec![],
@@ -3169,6 +3180,7 @@ async fn did_documents_the_api_cannot_fully_read_are_stated_not_500s() {
         batch.put_identity(
             id,
             &IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(cell(id, 1000_00000000, 1).lock_script_hash().to_vec()),
                 name: None,
@@ -3497,6 +3509,7 @@ async fn burned_item_cannot_report_empty_canonical_history() {
     batch.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: None,
             name: None,
@@ -3566,6 +3579,7 @@ async fn weekly_collection_history_uses_complete_indexed_calendar_and_quiet_zero
     batch.put_spore(
         &cluster,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -3665,6 +3679,7 @@ async fn empty_cluster_feeds_exist_and_spore_namespace_rejects_identity_sentinel
     batch.put_spore(
         &id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -3844,6 +3859,7 @@ async fn capacity_charts_exclude_incomplete_day_using_indexed_chain_clock() {
     batch.put_spore(
         &cluster,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -3859,6 +3875,7 @@ async fn capacity_charts_exclude_incomplete_day_using_indexed_chain_clock() {
     batch.put_spore(
         &item,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: Some(cluster.to_vec()),
             token_id: None,
@@ -4017,6 +4034,7 @@ async fn cluster_protocol_fixture(mode: u8) -> axum::Router {
     batch.put_spore(
         &id,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,
@@ -4143,8 +4161,13 @@ async fn canonical_versions_reject_a_lock_that_disagrees_with_the_indexed_owner(
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
+    // Re-pinned (lane "protocol drift", U, third dispatch): a did:ckb id can
+    // have two live cells since lane S (both sync paths write the second),
+    // so its versions are held to its row as the m-NFT token's always were,
+    // and the refusal names every live canonical cell (was: "item current
+    // owner disagrees with canonical cell", the one-live-cell rule's).
     assert!(
-        message.contains("item current owner disagrees with canonical cell"),
+        message.contains("item current owner disagrees with every live canonical cell"),
         "{json}"
     );
     assert!(message.contains(&hex::encode(&id)), "{json}");
@@ -4244,6 +4267,7 @@ async fn type_id_decoder_fixture(case: DecoderCellCase) -> axum::Router {
     batch.put_spore(
         &cluster,
         &ObjectEntry {
+            unread: None,
             standard: ObjectStandard::SporeCluster,
             collection_id: None,
             token_id: None,

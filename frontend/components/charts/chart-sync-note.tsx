@@ -2,7 +2,7 @@
 
 import type { SyncStatus } from '@/lib/api';
 import { lagPhrase, syncVerdict } from '@/lib/sync-verdict';
-import { cn } from '@/lib/utils';
+import { StatusNote } from '@/components/ui/status-note';
 
 /**
  * The note over the charts while their data may lack history (`chartDataMayBeIncomplete`: the
@@ -22,17 +22,7 @@ export function ChartSyncNote({
   spaced?: boolean;
 }) {
   if (!status?.chartDataMayBeIncomplete) return null;
-  return (
-    <p
-      role="status"
-      className={cn(
-        'text-warning border-warning/30 bg-warning/10 text-small max-w-measure border px-3 py-2',
-        spaced && 'mb-5'
-      )}
-    >
-      {noteWords(status)}
-    </p>
-  );
+  return <StatusNote spaced={spaced}>{noteWords(status)}</StatusNote>;
 }
 
 function noteWords(status: SyncStatus): string {

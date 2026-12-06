@@ -85,6 +85,16 @@ export function standardProtocol(standard: string): ThingProtocol {
 }
 
 /**
+ * The explorer's words for a transaction that made an item's cell one this explorer could not read
+ * (protocol drift round, lane U): the item is at its last readable state since, never burned or
+ * recycled. It is no protocol's event, so it is one phrase for every protocol and every feed: the
+ * API's item action `unread` (an item's feed and versions), the collection context's `unread`
+ * count, and the indexer's `.cell` action `unread` (the global feed, a transaction's page, the
+ * pool view).
+ */
+export const UNREAD_WORDS = 'Unreadable to this explorer';
+
+/**
  * A `.cell` name's protocol actions in the boards' voice (".cell · register" read beside
  * "Registered" and "Minted"): the indexer's closed set (`action_name`,
  * crates/indexer/src/db/writer/dotcell_detector.rs), a word each; an unknown one is an error.
@@ -103,6 +113,19 @@ export const DOTCELL_ACTION_WORDS = {
   recycle: headword(EVENT_WORDS.dotcell.end),
   touch: 'Rewritten',
   ring_relink: 'Ring pointer changed',
+  // The indexer's action for a name whose cell this transaction made one the read refuses (store
+  // layout 15): the name is at its last readable state since. Not a protocol action of its own.
+  unread: UNREAD_WORDS,
+  // The indexer's record of a name whose expiry went down while its owner stayed (protocol drift
+  // round, lane S: no contract action is known to do it; metadata `expiryFrom`, `expiryTo`,
+  // `changes`). As the unattributed ring link's words, it says what changed, never an action of
+  // the contract: not "renewed", not "shortened by the owner".
+  expiry_decrease: 'Expiry moved earlier',
+  // The indexer's record of a name whose cell's first byte alone was rewritten, every other field
+  // the same (protocol drift round, lane V; not observed on a chain yet; metadata `changes`:
+  // `layout`, `high_bit`). As the two above, it says what changed, never an action of the
+  // contract, and it names nothing of the byte: the owner's ruling keeps its high bit unnamed.
+  first_byte_change: 'First byte changed',
 } as const satisfies Record<string, string>;
 
 /** A `.cell` action's word. */

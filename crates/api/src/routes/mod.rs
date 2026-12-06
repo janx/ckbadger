@@ -23,6 +23,7 @@ mod mempool;
 mod network;
 mod pipeline;
 mod proposal_window;
+pub mod protocol_reads;
 pub(crate) mod scripts;
 mod search;
 mod spore;
@@ -80,6 +81,7 @@ pub fn store_routes() -> Router<Arc<AppState>> {
         .merge(network::routes())
         .merge(pipeline::routes())
         .merge(scripts::routes())
+        .merge(protocol_reads::routes())
         .merge(forks::routes())
         .merge(verify::routes())
 }

@@ -59,3 +59,36 @@ version_hash = "0x76ed462c0278e2d3f1413ae6ac254210fb72a8cb2f2c87a1d9d5f37d4e06cc
 canonical_hash_type = "type"
 # no commit of LusoCryptoLabs/cells-contracts is named as this testnet build; every commit read finds its cells by its own script hash
 binary_pairs = "unread"
+[[testnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x09dd068c44fc14f67c5fd0f6b5ee7463170a1084d62f69889f44167a3b9ad613:0, from block 23,201,198
+# (read 2026-12-05 from a public testnet RPC: the protocol-drift review's facts/V4-FACTS.md,
+# section 1). The name cells it wrote are in data layout 3 (first byte 0x03).
+canonical_ref_hash = "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"
+version_hash = "0xf863847fc56eb99cca5283e3737e18fe4029d2fa38b61ef2cbc5a558fbaa416c"
+canonical_hash_type = "type"
+# no commit of LusoCryptoLabs/cells-contracts is named as this testnet build; the read of its cells is the layout 3 read (spec §1.2), checked against the cells the chain holds, not against this build's source
+binary_pairs = "unread"
+[[testnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x0108abdee02cf6ee96eea99ceaa5611e9b77eca333ded7f280ba269565fe14db:0, from block 23,206,642
+# (read 2026-12-05 from a public testnet RPC: facts/V4-FACTS.md, section 1). It writes new names
+# in data layout 4 (first byte 0x04, first seen at block 23,206,788) and keeps a layout 3 name in
+# layout 3 until its owner's cell is spent.
+canonical_ref_hash = "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"
+version_hash = "0x1b70376423109a3ca3e7bd96f088e20bcb23cd56c5f65f7cc258b163880621fa"
+canonical_hash_type = "type"
+# no source of this build is public (LusoCryptoLabs/cells-contracts holds layout 3 only, last pushed 2026-11-06); the read of layout 4 was made from the 219 name cells the chain holds from block 23,201,343 to 23,273,127 (facts/V4-FACTS.md, section 2), not from source
+binary_pairs = "unread"
+[[testnet.versions]]
+# In-place Type ID upgrade; code cell
+# 0x188d2103c980b03d5eca008f30686e2fb92c34894467431b08e557971ca3cd93:0, from block 23,213,534
+# (read 2026-12-05 from a public testnet RPC: facts/V4-FACTS.md, section 1). It also writes the
+# first bytes 0x84 and 0x83 (first seen at block 23,213,689): layout 4 and layout 3 with the first
+# byte's high bit set, whose meaning is not known; the read keeps that bit as the chain has it and
+# reads the cell by its layout.
+canonical_ref_hash = "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9"
+version_hash = "0xae2f3f10432e7635774b5a2cd9f9496482db53d001fff2461f54358d245d94e5"
+canonical_hash_type = "type"
+# no source of this build is public; the read of its cells was made from the name cells the chain holds (facts/V4-FACTS.md, sections 2 and 3), not from source
+binary_pairs = "unread"

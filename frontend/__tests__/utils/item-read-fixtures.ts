@@ -2,7 +2,7 @@ import {
   api,
   type ItemKind,
   type ItemProtocol,
-  type CollectionItem,
+  type CollectionItemDetail,
   type DotCellItem,
   type SporeDobDecoded,
   type CursorPaginatedResponse,
@@ -51,7 +51,7 @@ export const protocols: Record<ItemKind, ItemProtocol> = {
 };
 export function identityItem(
   kind: Exclude<ItemKind, 'spore' | 'mnft' | 'dotcell'>
-): CollectionItem {
+): CollectionItemDetail {
   const p = protocols[kind],
     v = p.versions.at(-1)!;
   return {
@@ -69,6 +69,8 @@ export function identityItem(
     // a `.bit` account's item states its registration, what the stored row has (the fixture's
     // protocol's witness states the same second); the other standards' items carry none
     ...(kind === 'dotbit' ? { registeredAt: 1600000000 } : {}),
+    // read since its creation (lane U)
+    unread: null,
   };
 }
 export function dotcellItem(): DotCellItem {
@@ -83,6 +85,7 @@ export function dotcellItem(): DotCellItem {
     createdAtBlock: v.cell.blockNumber,
     createdAtTx: v.cell.txHash,
     layoutVersion: d.layoutVersion,
+    firstByte: d.firstByte,
     namespaceArgs: '0x' + '34'.repeat(20),
     expiredAt: Number(d.expiredAt),
     state: 'active',
@@ -100,6 +103,8 @@ export function dotcellItem(): DotCellItem {
     childrenHasMore: false,
     childrenNextCursor: null,
     liveOutPoint: { txHash: v.cell.txHash, index: v.cell.outputIndex },
+    // read since its creation (lane U: a name the read has not read since a block carries its mark)
+    unread: null,
   };
 }
 /**
@@ -216,6 +221,7 @@ export function mockItemReads() {
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   vi.spyOn(api, 'getDidPdsDistribution').mockResolvedValue(producer.didPdsProducer);
   // Round 3 (contracts L3): no live .bit Cell names this account.
@@ -231,6 +237,9 @@ export function mockItemReads() {
     rootOutPoint: { txHash: '0x' + '99'.repeat(32), index: 0 },
     firstId: producer.dotcellProtocolProducer.itemId,
     liveCount: 1,
+    unread: null,
   });
+  // no protocol has a cell its read refused (lane U)
+  vi.spyOn(api, 'getProtocolReads').mockResolvedValue({ network: 'mainnet', protocols: [] });
   vi.spyOn(api, 'getDotCellItemChildren').mockResolvedValue(emptyPage());
 }

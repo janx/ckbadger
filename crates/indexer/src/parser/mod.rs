@@ -109,13 +109,14 @@ pub(crate) mod test_helpers {
             semantic_tags: 0,
         };
         let read = crate::sync::live_protocol_outputs(&tx_data, 1, network).expect("the live read");
+        let unread = read.unread_output_indices_for_test();
         let items = read
             .items
             .into_iter()
             .enumerate()
             .filter_map(|(index, facts)| facts.map(|facts| (index, facts)))
             .collect();
-        (items, read.unindexed_output_indices)
+        (items, unread)
     }
 
     pub fn create_lock_script() -> Script {

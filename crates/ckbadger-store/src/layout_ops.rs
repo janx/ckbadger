@@ -474,12 +474,47 @@ use rocksdb::DB;
 ///   family): every row's bytes change, and a row written before it lacks
 ///   the field and is refused when read, so a layout-14 store written before
 ///   registry 14 is rebuilt from genesis.
+/// - **15** (lane "protocol drift", T, 2026-12-05): an item whose successor
+///   the read cannot read is not gone. A transaction that consumes an
+///   indexed item's cell and creates, under the same type script, a cell
+///   the read refuses and none it reads as the item freezes the item
+///   (`protocol_cell::freezes`): its row keeps its last readable state and
+///   gets an unread mark ([`crate::unread::UnreadMark`], a new last field of
+///   `ObjectEntry`, `IdentityEntry` and `DotCellRingRoot`), its collection
+///   aggregate counts it (`unread_count`, a new last field of the three
+///   aggregates), and nothing else about it moves; a layout-14 store
+///   recorded it as burnt or recycled (the testnet `.cell` name
+///   `up1127consent`, rewritten into data layout 4 at block 23,206,788).
+///   The unreadable-protocol marker (`object_outpoints` 0x05) holds
+///   protocol ‖ reason ‖ detail instead of nothing, and the DAS root
+///   AccountCell has its own kind (0x09, value empty). Every item row and
+///   aggregate row's bytes change (a row written before lacks the field and
+///   is refused when read), so a layout-14 store is rebuilt from genesis.
+///   Lane S (the same layout, unreleased): the mark also keeps the frozen
+///   cell's lock hash, the holder who gives the item up at its re-read on
+///   both paths; a second live cell of an item that only a contract its Type
+///   ID can replace forbids (the m-NFT issuer, did:ckb, the `.bit Cell`, the
+///   `.bit` AccountCell) is consumed as the m-NFT class's and token's were,
+///   changing nothing of a row already consumed; a Spore and a Cluster of
+///   one id stop both paths alike; a `.cell` expiry that goes down is a
+///   `dotcell:expiry_decrease` action where both paths stopped.
+///   Lane V (the same layout, unreleased): the read knows `.cell` data
+///   layouts 3 and 4 (first bytes 0x03, 0x04, 0x83, 0x84), so testnet's names
+///   of layout 4 are names, not ordinary cells. A `.cell` row
+///   (`IdentityExtra::DotCell`) keeps the data's first byte (`first_byte`,
+///   where `layout_version` was) and its owner and manager at the width the
+///   chain stores them (`owner`, `manager`: a `ParticipantId`, a 20-byte
+///   prefix under layout 3, the whole lock hash under layout 4, where
+///   `owner_hash20` and `manager_hash20` were), and a live layout-4 name's
+///   `owner_lock_hash` is its owner's whole lock hash; the owner index and
+///   the holder counts still key a name by its owner's first 20 bytes. Every
+///   `.cell` row's bytes change.
 ///
 /// A store from before layouts were stamped carries no stamp: its
 /// `script_info` rows are keyed by the code hash alone and sum every hash
 /// type's usage, its activity rows are another layout, its participants
 /// carry no senders bit.
-pub const STORE_LAYOUT: u32 = 14;
+pub const STORE_LAYOUT: u32 = 15;
 
 /// What [`STORE_LAYOUT`] changed, for the refusal's words.
 pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by their pair (code \
@@ -521,8 +556,10 @@ pub const STORE_LAYOUT_CHANGE: &str = "scripts labelled, named and counted by th
      action recorded on each item cell its transaction created and, for one it consumed and did \
      not create again, recycle (.bit) or burn, a .cell row what its transaction did to every name \
      it touched, the relinked ring neighbour included, the DAS action name deciding none, a \
-     recycle counted as a burn in a collection's daily counts, and a script family row that holds \
-     the retired Type ID reference the registry declares as its script";
+     recycle counted as a burn in a collection's daily counts, a script family row that holds \
+     the retired Type ID reference the registry declares as its script, an item whose successor \
+     the read cannot read frozen with an unread mark rather than recorded as gone, and the \
+     unreadable-protocol marker naming the protocol and the reason";
 
 /// A store this build may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1137,6 +1174,19 @@ mod tests {
         assert_eq!(
             store.check_store_layout().unwrap(),
             Err(StoreLayoutMismatch::stamped(Some(7)))
+        );
+    }
+
+    /// Stamp 14 is the layout before lane "protocol drift", T: it recorded
+    /// an item whose successor the read cannot read as gone, and its item
+    /// and aggregate rows lack the unread fields, so this build refuses it.
+    #[test]
+    fn a_store_stamped_before_unread_items_were_frozen_is_refused() {
+        let (_dir, store) = store();
+        store.set_store_layout(14).unwrap();
+        assert_eq!(
+            store.check_store_layout().unwrap(),
+            Err(StoreLayoutMismatch::stamped(Some(14)))
         );
     }
 

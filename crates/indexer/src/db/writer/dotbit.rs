@@ -815,6 +815,7 @@ impl BatchWriter {
                 .transpose()?,
         );
         let entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(account.owner_lock_hash.clone()),
             name: witnessed.name,
@@ -947,18 +948,126 @@ impl BatchWriter {
         Ok(action)
     }
 
-    /// Record an AccountCell-typed output that names no indexable account, so
-    /// its later consumption is classified as "never an account" instead of
-    /// failing as a lost `CF_DOTBIT_OUTPOINT` row. Domain store
-    /// (`stats_mnft`), in the writing block's scope like the account outpoint
-    /// rows (the block journal records its creation).
-    pub(crate) fn insert_unindexed_protocol_outpoint(
+    /// Record an output under an item protocol's type script that the
+    /// protocol's one read could not read, so its later consumption is
+    /// classified as "never an item" instead of failing as a lost item row:
+    /// the unreadable-protocol marker (protocol ‖ reason ‖ detail), or the
+    /// infrastructure kind for the protocol's own infrastructure (the DAS
+    /// root AccountCell), as [`UnreadableProtocolCell::marker`] says, the one
+    /// rule the bulk sync writes by too. Domain store (`object_outpoints`),
+    /// in the writing block's scope like the item out-point rows (the block
+    /// journal records its creation).
+    ///
+    /// [`UnreadableProtocolCell::marker`]: crate::parser::protocol_cell::UnreadableProtocolCell::marker
+    pub(crate) fn insert_unread_protocol_outpoint(
         &self,
         tx_hash: &[u8],
         output_index: i16,
+        cell: &crate::parser::protocol_cell::UnreadableProtocolCell,
         batch: &mut StoreBatch,
     ) -> Result<()> {
-        batch.put_unindexed_protocol_outpoint(tx_hash, output_index);
+        match cell.marker()? {
+            Some(marker) => batch.put_unreadable_protocol_outpoint(tx_hash, output_index, &marker),
+            None => batch.put_protocol_infrastructure_outpoint(tx_hash, output_index),
+        }
+        Ok(())
+    }
+
+    /// The row of a `.bit` account when it is frozen (store layout 15: it
+    /// carries the unread mark), else `None`.
+    pub(crate) fn frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        state: &mut DotbitBatchState,
+    ) -> Result<Option<IdentityEntry>> {
+        Ok(state
+            .get_account(self.store.as_ref(), account_id)?
+            .filter(|entry| entry.unread.is_some()))
+    }
+
+    /// The late consume of a frozen `.bit` account read again (store layout
+    /// 15, the way back): the ordinary consume of its row, its holder the
+    /// row's (the frozen holder, never the unreadable cell's lock), the `.bit`
+    /// collection's unread count back. Nothing when the row is not frozen.
+    /// Without a consumed side of the item (the frozen state,
+    /// `protocol_cell::reads_back_with_consumed_side`, or a readable cell of
+    /// it the transaction consumes) the record that this transaction consumed
+    /// the account (its insert's action starts from the consumed state) is
+    /// taken back. The item dailies' debit is `batch::consumed_item_dailies`'s.
+    pub(crate) fn late_consume_frozen_dotbit_account(
+        &self,
+        account_id: &[u8],
+        with_consumed_side: bool,
+        block_number: i64,
+        tx_hash: &[u8],
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let Some(entry) = self.frozen_dotbit_account(account_id, state)? else {
+            return Ok(());
+        };
+        // A frozen row that is not live: a readable cell of the account, a
+        // second live cell of its id, was consumed since the freeze (lane
+        // "protocol drift", S). Consuming the row again changes nothing, and
+        // that cell's consume left this transaction's consumed side where it
+        // was this transaction's (the bulk sync's `ObjectOwner::consume_dotbit`
+        // of such a row is the same no-op).
+        if entry.is_live {
+            // The frozen holder: the lock of the cell that was frozen, as the
+            // mark keeps it (never the row's owner, which a second live
+            // cell's creation rewrites). `frozen_dotbit_account` returns
+            // marked rows only.
+            let holder = entry.unread.map(|mark| mark.lock_hash).ok_or_else(|| {
+                anyhow!(
+                    "a frozen .bit account's row has no unread mark: 0x{}",
+                    hex::encode(account_id)
+                )
+            })?;
+            self.consume_dotbit_account_with_state(
+                account_id,
+                &holder,
+                block_number,
+                tx_hash,
+                batch,
+                state,
+            )?;
+        }
+        if !with_consumed_side {
+            state
+                .consumed_for_actions
+                .remove(&(account_id.to_vec(), tx_hash.to_vec()));
+        }
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_dec(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
+        Ok(())
+    }
+
+    /// Freeze a `.bit` account (the freeze rule): its row gets the unread
+    /// mark and the `.bit` collection aggregate counts it unread; nothing
+    /// else changes.
+    pub(crate) fn freeze_dotbit_account(
+        &self,
+        account_id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        batch: &mut StoreBatch,
+        state: &mut DotbitBatchState,
+    ) -> Result<()> {
+        let mut entry = state
+            .get_account(self.store.as_ref(), account_id)?
+            .ok_or_else(|| missing_identity_at_consume(IdentityStandard::DotBit, account_id))?;
+        let (mark, first) = ckbadger_store::UnreadMark::after_freeze(entry.unread, mark)?;
+        entry.unread = Some(mark);
+        batch.put_identity(account_id, &entry);
+        state.put_account(account_id, entry);
+        if !first {
+            return Ok(());
+        }
+        let cid = IdentityStandard::DotBit.sentinel_collection_id();
+        let mut agg = state.get_identity_agg(self.store.as_ref(), cid)?;
+        agg.unread_count = super::checked_unread_inc(agg.unread_count, account_id)?;
+        state.put_identity_agg(cid, agg, batch);
         Ok(())
     }
 
@@ -969,6 +1078,19 @@ impl BatchWriter {
     /// `input_owner` is the consumed AccountCell's own lock hash: the
     /// previous owner of the account's re-creation in this transaction, if
     /// the transaction creates it again.
+    ///
+    /// An account whose row is already not live is a chain shape: two live
+    /// AccountCells of one account, each spent (store layout 15, lane
+    /// "protocol drift", S). Only the DAS contracts forbid it, and the
+    /// AccountCell type is referenced by a Type ID whose code cell's lock is
+    /// a multisig (read on both networks' nodes 2026-12-06): its binary can
+    /// be replaced, so its rule is no invariant of ours (the protocol-drift
+    /// plan, section 0, rule 3). As the m-NFT class and token's consume
+    /// (`super::mnft`), consuming it changes nothing of the row or of what
+    /// the row's state counts; it records what the bulk sync records for
+    /// every consumed AccountCell (`ObjectOwner::apply_tx`): the row's state
+    /// for the action of the account's re-creation by this transaction, and
+    /// the cell's own lock.
     pub(crate) fn consume_dotbit_account_with_state(
         &self,
         account_id: &[u8],
@@ -980,14 +1102,20 @@ impl BatchWriter {
     ) -> Result<Option<Vec<u8>>> {
         if let Some(mut entry) = state.get_account(self.store.as_ref(), account_id)? {
             if !entry.is_live {
-                bail!(
-                    "dotbit account already consumed: account_id=0x{}, block={}, tx=0x{}, \
-                     created_at_block={}",
-                    hex::encode(account_id),
-                    block_number,
-                    hex::encode(tx_hash),
-                    entry.created_at_block
+                state.consumed_for_actions.insert(
+                    (account_id.to_vec(), tx_hash.to_vec()),
+                    ConsumedDotbitAccount {
+                        action: IdentityActionState::from_entry(&entry).with_context(|| {
+                            format!(
+                                ".bit action snapshot: item=0x{} block={block_number} tx=0x{}",
+                                hex::encode(account_id),
+                                hex::encode(tx_hash)
+                            )
+                        })?,
+                        input_owner: *input_owner,
+                    },
                 );
+                return Ok(Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
             }
             let old_owner = entry.owner_lock_hash.clone();
             if old_owner.is_none() {
@@ -1103,6 +1231,7 @@ mod tests {
         status: Option<u8>,
     ) -> IdentityEntry {
         IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![0x11; 32]),
             name: name.map(str::to_string),
@@ -1511,6 +1640,7 @@ mod tests {
     #[test]
     fn identity_action_rejects_invalid_prior_owner_width() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(vec![1; 31]),
             name: None,
@@ -1535,6 +1665,7 @@ mod tests {
     #[test]
     fn identity_action_snapshot_preserves_input_and_live_selection() {
         let mut entry = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::BitCell,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("alice.bit".into()),
@@ -1599,6 +1730,7 @@ mod tests {
     #[test]
     fn item_actions_use_owner_and_expiry_not_the_transaction_neighbour_action() {
         let previous = IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotBit,
             owner_lock_hash: Some(vec![1; 32]),
             name: Some("valar.bit".into()),
@@ -1692,8 +1824,14 @@ mod tests {
         assert_eq!(batch_loaded[0].1, 6);
     }
 
+    /// Re-pinned (lane "protocol drift", S; was
+    /// `test_consume_dotbit_account_errors_on_double_consume`, which pinned
+    /// "dotbit account already consumed"): two live AccountCells of one
+    /// account is a shape only the DAS contracts forbid, whose binary its Type
+    /// ID can replace. The second consume changes nothing of the row or of
+    /// what the row's state counts, and still says the collection's activity.
     #[test]
-    fn test_consume_dotbit_account_errors_on_double_consume() {
+    fn a_second_consume_of_a_dotbit_account_changes_nothing_of_its_row() {
         let dir = tempfile::tempdir().unwrap();
         let store = CkbadgerStore::open_domain(dir.path()).unwrap();
         let store = Arc::new(store);
@@ -1730,8 +1868,28 @@ mod tests {
         .unwrap();
         batch.commit().unwrap();
 
+        let row = || {
+            format!(
+                "{:?}",
+                writer
+                    .store()
+                    .get_identity(IdentityStandard::DotBit, &account.account.account_id)
+                    .unwrap()
+                    .expect("the account's row")
+            )
+        };
+        let aggregate = || {
+            format!(
+                "{:?}",
+                writer
+                    .store()
+                    .get_identity_collection_aggregate(&DOTBIT_SENTINEL_COLLECTION)
+                    .unwrap()
+            )
+        };
+        let (row_before, agg_before) = (row(), aggregate());
         let mut batch = StoreBatch::new(writer.store());
-        let err = consume_account(
+        let collection = consume_account(
             &writer,
             &account.account.account_id,
             &account.account.owner_lock_hash,
@@ -1739,8 +1897,15 @@ mod tests {
             &tx_hash,
             &mut batch,
         )
-        .unwrap_err();
-        assert!(err.to_string().contains("already consumed"));
+        .unwrap();
+        batch.commit().unwrap();
+        assert_eq!(collection, Some(DOTBIT_SENTINEL_COLLECTION.to_vec()));
+        assert_eq!(row(), row_before, "the row is unchanged");
+        assert_eq!(
+            aggregate(),
+            agg_before,
+            "the collection aggregate is unchanged"
+        );
     }
 
     #[test]
@@ -2582,6 +2747,19 @@ mod tests {
     /// The unindexed-AccountCell marker is journaled in its block: a rollback
     /// past its block removes it, and a marker written at or below the fork
     /// point survives.
+    /// The read's verdict on a `.cell` name whose first byte is no layout the
+    /// read knows (0x05; it was layout 4's 0x04 before the read knew layout
+    /// 4, lane "protocol drift", V).
+    fn unknown_layout() -> crate::parser::protocol_cell::UnreadableProtocolCell {
+        crate::parser::protocol_cell::UnreadableProtocolCell {
+            protocol: crate::parser::protocol_cell::DOTCELL_NAME,
+            reason: crate::parser::protocol_cell::UnreadableReason::DotCellName(
+                crate::parser::dotcell::DotCellNameError::UnsupportedLayout { first_byte: 0x05 },
+            ),
+            infrastructure: false,
+        }
+    }
+
     #[test]
     fn test_dotbit_unindexed_marker_is_undone_by_rollback_and_survivor_stays() {
         let (domain, append) = test_split_stores();
@@ -2594,13 +2772,13 @@ mod tests {
         crate::db::writer::journal_test_support::journaled_headers(&domain, 150..=200);
         ckbadger_store::commit_journaled_block(domain.as_ref(), 100, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&survivor_tx, 0, batch)
+                .insert_unread_protocol_outpoint(&survivor_tx, 0, &unknown_layout(), batch)
                 .unwrap();
         })
         .unwrap();
         ckbadger_store::commit_journaled_block(domain.as_ref(), 200, |batch| {
             writer
-                .insert_unindexed_protocol_outpoint(&rolled_back_tx, 1, batch)
+                .insert_unread_protocol_outpoint(&rolled_back_tx, 1, &unknown_layout(), batch)
                 .unwrap();
         })
         .unwrap();

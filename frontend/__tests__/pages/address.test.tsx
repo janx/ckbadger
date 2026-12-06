@@ -30,6 +30,7 @@ import {
   type Activity,
   type AddressCell,
   type AddressHoldings,
+  type UnreadMarkRow,
 } from '@/lib/api';
 import {
   addressFixture,
@@ -139,6 +140,9 @@ const namedRight = {
   label: 'support',
   name: 'support.cell',
   expiredAt: 1821507678,
+  // the row's unread mark (protocol drift round, lane U): the route answers it from the Rust
+  // catch-up of the round (lane-u/BRIEF-3.md, item 8), `null` for a name the explorer reads
+  unread: null as UnreadMarkRow | null,
 };
 // re-pinned (lane c2-chain): the history's views are the library's tab row (were pressed buttons);
 // re-pinned on purpose (the lead's final round, item 4): through the row's form on its line, a tab
@@ -854,6 +858,36 @@ describe('Address v3', () => {
     });
     // the last load has no more after it: the way onward goes
     expect(within(section).queryByRole('button', { name: 'next 20 ↓' })).toBeNull();
+  });
+  // Protocol drift round, lane U (the lead's follow-up to STOP 1): a name this explorer has not
+  // read since a block (a transaction made its cell one it could not read) stands in the address's
+  // list with the rows' one word under it, "not read since #N"; a name it reads says nothing. The
+  // row's mark copies the route's contract: `unread` in the row form the other list rows carry,
+  // `{ blockNumber, txIndex } | null`, which the route answers from the Rust catch-up of this round
+  // (lane-u/BRIEF-3.md, item 8); its block is the testnet case's (23,206,788, transaction 1).
+  it('marks a .cell name not read since a block in its row, and a read name not at all', async () => {
+    vi.mocked(api.getAddressDotCellNames).mockResolvedValue(
+      pageFixture([
+        {
+          ...namedRight,
+          identityId: '0x' + 'e1'.repeat(20),
+          name: 'frozen.cell',
+          label: 'frozen',
+          unread: { blockNumber: 23206788, txIndex: 1 },
+        },
+        namedRight,
+      ])
+    );
+    render(<AddressDetailPage />);
+    const section = await screen.findByTestId('address-dotcell-names');
+    const rowOf = (name: string) =>
+      within(section).getByRole('link', { name }).closest('.border-row-rule') as HTMLElement;
+    const mark = within(rowOf('frozen.cell')).getByText('not read since #23,206,788');
+    expect(mark).toHaveAttribute('data-role', 'unread-mark');
+    // the row's quiet meta word, a line of its own under the name (the row wraps at any width)
+    expect(mark).toHaveClass('text-text-dim', 'text-meta', 'block');
+    expect(rowOf('support.cell').querySelector('[data-role="unread-mark"]')).toBeNull();
+    expect(within(section).getAllByText(/^not read since/)).toHaveLength(1);
   });
   it('omits named rights when none are present', async () => {
     render(<AddressDetailPage />);

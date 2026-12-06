@@ -5,6 +5,7 @@ import { DetailSection } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { AppLink } from '@/components/ui/app-link';
+import Link from '@/components/ui/link';
 import { Chart } from '@/components/ui/chart';
 import type {
   ScriptCodeClassTotalApi,
@@ -76,6 +77,62 @@ export function isRetiredClass(value: ScriptCodeClassTotalApi['class']): boolean
  */
 export const DEPRECATED_TITLE =
   'Deprecated: the script registry marks this script as superseded. Cells that already use it still run; do not use it for new cells.';
+
+/**
+ * The words of a script version the registry does not list (protocol drift round, lane W): the
+ * API's `registered: false`. One decision (`utils::is_registered_for_reference`, lane X): the
+ * registry lists the binary AND it is a version of the family in question; so `false` is also
+ * another family's binary, by the family rule (the registry's family, or the first registered Type
+ * ID's to deploy it), which a code cell's Type ID lineage can show.
+ * These words do not fit that case and are not drawn for it: where the answer says whose binary it
+ * is (`otherFamily`), the place says so (`OtherFamilyBinary`, `otherFamilyTitle`; lane U's third
+ * follow-up); a family's own versions are never it. The chain delivered the binary, its code cell
+ * is on chain, and the registry this explorer reads does not name it. A state, not a warning (on
+ * testnet it is the usual case): a default tag, its title the whole sentence.
+ */
+export const NOT_IN_REGISTRY = 'not in the registry';
+
+/** The title of a [`NOT_IN_REGISTRY`] tag. */
+export const NOT_IN_REGISTRY_TITLE =
+  'Observed on chain; the registry this explorer reads does not list this binary.';
+
+/**
+ * "xUDT's binary", the family linked (lane X's words, from the family page): another family's
+ * binary than the one in question, by the family rule (the registry's family, or the first
+ * registered Type ID's to deploy it: the API's `otherFamily`, which does not say whether the
+ * registry lists the binary). With no family name, the binary by its hash, as the family page
+ * writes it.
+ */
+export function OtherFamilyBinary({
+  other,
+}: {
+  other: { familyName: string | null; versionHash: string };
+}) {
+  if (!other.familyName) return <>{other.versionHash}</>;
+  return (
+    <>
+      <Link href={`/scripts/${encodeURIComponent(other.familyName)}`} look="inline">
+        {other.familyName}
+      </Link>
+      {"'s binary"}
+    </>
+  );
+}
+
+/**
+ * The title of an [`OtherFamilyBinary`] in place of a [`NOT_IN_REGISTRY`] tag: the fact, whole, and
+ * no more than the answer states (lane U's BRIEF-9): whose binary it is, another family's than the
+ * Type ID's (a code cell's lineage) or the pair's (a lookup). It says nothing of the registry: a
+ * binary the registry lists nowhere is the first registered Type ID's family's to deploy it, and
+ * the answer cannot tell that from one the registry lists under that family. A family with no name
+ * is named by its id.
+ */
+export function otherFamilyTitle(
+  other: { familyId: string; familyName: string | null },
+  than: 'Type ID' | 'pair'
+): string {
+  return `This is ${other.familyName ?? other.familyId}'s binary, another family's than the ${than}'s.`;
+}
 
 /**
  * Why a script's code cannot change, in the Code column's words ("code cell unspendable · pinned

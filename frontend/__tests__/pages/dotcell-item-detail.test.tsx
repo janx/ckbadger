@@ -10,6 +10,9 @@ import {
   type ItemCellVersions,
 } from '@/lib/api';
 import ownerUnderSaleLockCodeNoSale from '@/__tests__/fixtures/dotcell/owner-under-sale-lock-code-no-sale.json';
+import layout4NameDetail from '@/__tests__/fixtures/dotcell/layout-4-name-detail.json';
+import layout4NameProtocol from '@/__tests__/fixtures/dotcell/layout-4-name-protocol.json';
+import layout4NameCellVersions from '@/__tests__/fixtures/dotcell/layout-4-name-cell-versions.json';
 import { mockItemReads, dotcellItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import { dotcellProtocolProducer as evidence } from '@/__tests__/msw/fixtures/item-producer';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
@@ -18,6 +21,10 @@ import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { itemActivityFeedProducer } from '@/__tests__/msw/fixtures/item-producer';
 import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
+import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
+import { fontPx, textPx } from '@/lib/type-metrics';
+import { shortChars } from '@/lib/list-bounds';
+import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -109,7 +116,8 @@ it('shows current name state, exact protocol, physical cell history and both fee
   expect(api.getDotCellItemDetail).toHaveBeenCalledWith('alice.cell');
   expect(await screen.findByRole('region', { name: 'Owner and manager' })).toBeInTheDocument();
   expect(await screen.findByLabelText('Raw item evidence')).toHaveTextContent(
-    'Name cell data · layout v3 · 103 bytes'
+    // re-pinned (lane V, protocol drift round): the first byte as the chain has it and its layout
+    'Name cell data · first byte 0x03 · layout 3 · 103 bytes'
   );
   expect(screen.getByRole('tab', { name: 'activities' })).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'transactions' })).toBeInTheDocument();
@@ -217,6 +225,7 @@ it('shows exact sale price, named seller, and the current sale offer only when l
 // named_by_its_code` (crates/api/tests/api_assets.rs, `CKBADGER_D4_PRODUCER_DIR`). The name's
 // protocol states what that answer states of the name (its id, label, expiry and two parties, which
 // `/protocol` resolves through the same resolver); its cell is the producer's.
+// Its `unread: null` was added by hand (lane U): the API answers the field since store layout 15.
 it('shows an owner under the Sale Lock’s code whose args are no sale as that lock, and no listing (J4)', async () => {
   const item = ownerUnderSaleLockCodeNoSale as DotCellItem;
   expect(item.sale).toBeNull();
@@ -587,4 +596,236 @@ it('refuses by name a party an API older than this page sends', async () => {
   expect(screen.getAllByRole('heading', { name: /alice/ }).length).toBeGreaterThan(0);
   expect(document.body).not.toHaveTextContent('undefined');
   log.mockRestore();
+});
+
+// Protocol drift round, lane U (BRIEF-2 step 3; the owner's rulings in lane U's first brief): a
+// name whose cell a transaction made one this explorer could not read is frozen at its last
+// readable state. Its page shows that state AND says so over its facts: since which block, the
+// transaction, the cell (its out point's text links to its cell page) and why. The mark is the
+// detail form the API answers (`utils::unread::mark_response`), its values the testnet case: the
+// first `.cell` name cell in data layout 4 (block 23,206,788, transaction index 1, output 0,
+// evidence/testnet-tx-13a8b53a-first-v4-output.json; lane U's first hand-back). Its reason
+// re-pinned (lane V): the read knows layout 4 since, so the freeze is a first byte it does not
+// know, 0x05, in the words the API answers for it.
+const FREEZE_TX = '0x13a8b53a5e38a2fe2fc70c1348eff4cd92fb9532ddd47283f43ba2255788e671';
+const LAYOUT_4_MARK = {
+  blockNumber: 23206788,
+  txIndex: 1,
+  txHash: FREEZE_TX,
+  cells: [
+    {
+      txHash: FREEZE_TX,
+      outputIndex: 0,
+      protocolCode: 9,
+      protocol: '.cell name',
+      reasonCode: 22,
+      detail: 5,
+      reason: 'dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84)',
+    },
+  ],
+};
+describe('a .cell name this explorer has not read since a block (lane U)', () => {
+  it('says over its facts that they are the last state this explorer read, since when, the transaction, the cell and why', async () => {
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
+      ...dotcellItem(),
+      liveOutPoint: null,
+      unread: LAYOUT_4_MARK,
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('unread-note');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(
+      'Not read since block #23,206,788: what this page shows is the last state this explorer read. Transaction 0x13a8b53a…88e671 consumed its cell and created a cell this explorer could not read: 0x13a8b53a…88e671:0 (.cell name): dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84).'
+    );
+    expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/23206788'
+    );
+    const links = within(note).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/mainnet/blocks/23206788',
+      `/mainnet/tx/${FREEZE_TX}`,
+      `/mainnet/cell/${FREEZE_TX}-0`,
+    ]);
+    // at the top of the facts: the note stands right before the metrics row
+    const facts = screen.getByRole('region', { name: 'Metrics' });
+    expect(note.compareDocumentPosition(facts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // BRIEF-5 item 2: its lede is no live name's (it said "A live .cell name: it lives in a CKB
+    // cell, its records in the witness beside it.")
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(
+      'A .cell name, live when this explorer last read it; then a transaction made its cell one this explorer could not read.'
+    );
+  });
+
+  it('says nothing of the kind for a name it reads', async () => {
+    render(<Page identityId={evidence.itemId} />);
+    await screen.findByRole('region', { name: 'Metrics' });
+    expect(screen.queryByTestId('unread-note')).toBeNull();
+    expect(screen.queryByTestId('protocol-read-note')).toBeNull();
+  });
+
+  it('says a ring root not read since a block where the page shows the ring', async () => {
+    vi.mocked(api.getDotCellRing).mockResolvedValue({
+      namespaceArgs: '0x' + '34'.repeat(20),
+      rootOutPoint: { txHash: '0x' + '99'.repeat(32), index: 0 },
+      firstId: evidence.itemId,
+      liveCount: 1,
+      unread: LAYOUT_4_MARK,
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('ring-unread-note');
+    expect(note).toHaveTextContent(/^Not read since block #23,206,788: /);
+    expect(within(note).getByRole('link', { name: '0x13a8b53a…88e671:0' })).toHaveAttribute(
+      'href',
+      `/mainnet/cell/${FREEZE_TX}-0`
+    );
+  });
+
+  // BRIEF-2 step 6: the protocol's pages say when cells of it are unreadable, from
+  // `/protocol-reads`; the answer's shape is lane U's (crates/api/src/routes/protocol_reads.rs), its
+  // figures the first testnet bed's (176 `.cell` name cells, the first at block 23,206,788).
+  it('says on a name page how many .cell cells this explorer could not read, since when and why', async () => {
+    vi.mocked(api.getProtocolReads).mockResolvedValue({
+      network: 'testnet',
+      protocols: [DOTCELL_READ_WITH_UNREADABLE_CELLS],
+    });
+    render(<Page identityId={evidence.itemId} />);
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      'This explorer could not read 176 cells under the .cell name type script (176 live now), the first at block #23,206,788. Why: dotcell first byte 0x05 unsupported (the read knows 0x03, 0x04, 0x83, 0x84). 12 of its items are at the last state this explorer read.'
+    );
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-5 item 4; there before this round): at 375 px the records
+// rows ran the page sideways: the grid's key (to 160 px) and ttl (70 px) columns and their two
+// 12 px gaps left the value 89 px of a 343 px row, and its short id (one unbreakable token, 17
+// characters at the small step) ran from 270 to 403 px. Below sm the value now takes its own line
+// across the row; from sm the three columns stand as before. jsdom lays nothing out: the budgets
+// are held here by the type metrics (lib/type-metrics.ts), and the row's form by its classes.
+describe('the records as stored, at a phone’s width (lane U)', () => {
+  const ID_PX = textPx(shortChars(SHORT_FORMS.row.hash), fontPx('small'));
+  const OLD_VALUE_AT = (row: number) => row - 160 - 70 - 2 * 12;
+  it('budgets: the old third column could not hold the id at a phone’s width, the new line can', () => {
+    expect(ID_PX).toBeCloseTo(132.6, 1);
+    // the content widths of docs/RESPONSIVE_LAYOUT.md: 375 → 343, 360 → 328 (the minimum)
+    expect(OLD_VALUE_AT(343)).toBeLessThan(ID_PX);
+    expect(ID_PX).toBeLessThanOrEqual(328);
+    // from sm (a 608 px column, or a 468 px tier-2 half at 1024) the third column holds it
+    expect(OLD_VALUE_AT(468)).toBeGreaterThanOrEqual(ID_PX);
+  });
+  it('lays a record’s value on its own line below sm and in the third column from sm', async () => {
+    const protocol: ItemProtocol = structuredClone(evidence);
+    protocol.versions[0].decoded.records = [
+      {
+        key: 'address.ckb',
+        label: 'CKB address',
+        valueHex: '0x' + 'ab'.repeat(40),
+        valueUtf8: null,
+        ttl: 300,
+        decodedAddress: null,
+      },
+    ];
+    vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
+    render(<Page identityId="alice" />);
+    const stored = await screen.findByRole('region', { name: 'Records as stored · witness' });
+    const row = stored.querySelector('[data-record-row]') as HTMLElement;
+    const classes = row.className.split(/\s+/);
+    // no 160 px key column below sm: the key and its ttl, then the value across the row
+    expect(classes).toContain('grid-cols-[minmax(0,1fr)_auto]');
+    expect(classes).not.toContain('grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    expect(classes).toContain('sm:grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)]');
+    const value = row.children[2] as HTMLElement;
+    expect(value).toHaveTextContent('0xabababab…ababab');
+    expect(value.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['col-span-2', 'sm:col-span-1'])
+    );
+  });
+});
+
+// Lane V (protocol drift round): testnet's names are written in data layout 4 since 2026-11-28: a
+// layout 4 name stores its owner and manager as WHOLE lock hashes. The API answers such a party by
+// its stored hash (`lockHash`) and that lock's exact address; `hashPrefix` is only its first 20
+// bytes. The page shows it by its lock, never as a prefix and never "resolved". The answers are the
+// API's for up1127consent.cell on a real test store (a 0x03 version, then two of 0x04, one owner
+// throughout; each fixture's `_source`).
+describe('a .cell name of data layout 4 (lane V)', () => {
+  const detail = layout4NameDetail as unknown as DotCellItem;
+  const protocol = layout4NameProtocol as unknown as ItemProtocol;
+  const versions = layout4NameCellVersions as unknown as ItemCellVersions;
+  const OWNER = detail.owner.address!;
+  const serve = (d: DotCellItem, p: ItemProtocol) => {
+    vi.mocked(api.getDotCellItemDetail).mockResolvedValue(d);
+    vi.mocked(api.getItemProtocol).mockResolvedValue(p);
+    vi.mocked(api.getItemCellVersions).mockResolvedValue(versions);
+  };
+  const factOf = (label: string) =>
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText(label, { selector: 'dt' })
+      .parentElement!;
+  it('shows its owner and manager by their exact address, and its first byte with its layout', async () => {
+    serve(detail, protocol);
+    render(<Page identityId="up1127consent.cell" />);
+    await screen.findByRole('region', { name: 'Owner and manager' });
+    // one lock owns and manages it: the Owner fact says so, and no Manager fact stands
+    expect(within(factOf('Owner')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/mainnet/address/${OWNER}`
+    );
+    expect(factOf('Owner')).toHaveTextContent('owner and manager are the same lock');
+    // the summary, the facts and the roles say nothing of a prefix or of resolving
+    const tier1 = screen.getByRole('region', { name: 'Metrics' }).closest('[data-tier="1"]')!;
+    expect(tier1).not.toHaveTextContent(/prefix|resolved/i);
+    // the same-party comparisons stay on the 20 bytes (lane V: right across a 3 → 4 rewrite): the
+    // owner of the 0x03 version and of the 0x04 ones is one owner (the words of tier 2 and one
+    // owner's step), the editor of both record edits is the manager
+    expect(document.body).toHaveTextContent('Its owner has never changed.');
+    const rights = screen.getByRole('region', { name: 'Owner and manager' });
+    expect(within(rights).getByLabelText('Manager · edits its records')).toHaveTextContent(
+      'made the last 2 record edits'
+    );
+    expect(rights.querySelectorAll('[data-owner-step]')).toHaveLength(1);
+    // the evidence tier names the current version's first byte and layout
+    expect(await screen.findByLabelText('Raw item evidence')).toHaveTextContent(
+      'Name cell data · first byte 0x04 · layout 4 · 135 bytes'
+    );
+  });
+  // A layout 4 party whose lock no cell is under: the API answers its whole hash and no address
+  // (`address: null` only then; no prefix resolve). The page says what is known, the lock hash, in
+  // the words a lock hash with no address already has ("not indexed"): not a prefix, nothing
+  // "resolved". The real answer, its owner made such a lock (the 0x04 versions' owner bytes too).
+  it('shows a whole lock hash no cell is under by that hash, linked, and "not indexed"', async () => {
+    const LOCK = '0x' + '3c'.repeat(32);
+    const STORED = detail.owner.lockHash!;
+    const party = {
+      hashPrefix: LOCK.slice(0, 42),
+      lockHash: LOCK,
+      address: null,
+      lockScriptName: null,
+      lockScriptNameBy: null,
+    };
+    const p = structuredClone(protocol);
+    if (p.kind !== 'dotcell') throw new Error('fixture');
+    for (const v of p.versions.slice(1)) {
+      v.decoded.owner = party;
+      v.dataHex = v.dataHex.replace(STORED.slice(2), LOCK.slice(2));
+      v.fields.find((f) => f.name === 'owner')!.valueHex = LOCK;
+    }
+    serve({ ...detail, owner: party }, p);
+    render(<Page identityId="up1127consent.cell" />);
+    await screen.findByRole('region', { name: 'Owner and manager' });
+    const owner = factOf('Owner');
+    const link = within(owner).getByRole('link');
+    expect(link).toHaveAttribute('href', `/mainnet/address/${LOCK}`);
+    // the site's one short form of a hash at the row size
+    expect(link).toHaveTextContent(shortenHash(LOCK, 'row'));
+    expect(owner).toHaveTextContent('not indexed');
+    const tier1 = screen.getByRole('region', { name: 'Metrics' }).closest('[data-tier="1"]')!;
+    expect(tier1).not.toHaveTextContent(/prefix|resolved/i);
+    // the owners so far: the first owner by its address, then this lock by its hash
+    const now = screen
+      .getByRole('region', { name: 'Owner and manager' })
+      .querySelector('[data-owner-step="now"]') as HTMLElement;
+    expect(now).toHaveTextContent(shortenHash(LOCK, 'row'));
+    expect(now).toHaveTextContent('not indexed');
+  });
 });

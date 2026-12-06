@@ -1028,6 +1028,9 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("/network/peers/{peer_id}", NETWORK),
     ("/network/summary", NETWORK),
     ("/pipeline", POOL),
+    // the item protocols' registered references and the binaries they run (protocol drift
+    // round, lane W): by script, no item row
+    ("/protocol-reads", SCRIPT),
     ("/scripts", SCRIPT),
     ("/scripts/charts/capacity-history", SCRIPT),
     ("/scripts/code-cell", SCRIPT),

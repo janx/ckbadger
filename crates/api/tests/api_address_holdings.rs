@@ -248,6 +248,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
     batch.put_dao_deposit(&previous_deposit, &withdrawing);
     batch.put_dao_by_withdraw_tx(&hash, 3, &previous_deposit);
     let object = |standard, collection_id, extra| ObjectEntry {
+        unread: None,
         standard,
         collection_id,
         token_id: None,
@@ -342,6 +343,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
         batch.put_identity(
             &id,
             &IdentityEntry {
+                unread: None,
                 standard,
                 owner_lock_hash: Some(owner.clone()),
                 name,
@@ -356,6 +358,7 @@ async fn fixture_with_cluster(has_cluster: bool) -> Fixture {
     batch.put_identity(
         &[0x70; 20],
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DidCkb,
             owner_lock_hash: Some(owner.clone()),
             name: None,
@@ -834,6 +837,7 @@ async fn address_named_dotcell_rights_do_not_add_physical_identity_cells_or_capa
     b.put_identity(
         &id,
         &IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("named.cell".into()),
@@ -843,10 +847,12 @@ async fn address_named_dotcell_rights_do_not_add_physical_identity_cells_or_capa
             extra: IdentityExtra::DotCell {
                 label: "named".into(),
                 namespace_args: [0; 20],
-                layout_version: 1,
+                first_byte: 1,
                 expired_at: 1_950_000_000,
-                owner_hash20: owner[..20].try_into().unwrap(),
-                manager_hash20: [0; 20],
+                owner: ckbadger_store::types::ParticipantId::LockPrefix(
+                    owner[..20].try_into().unwrap(),
+                ),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: vec![],
@@ -1197,6 +1203,7 @@ async fn address_dotcell_ring_root_is_script_infrastructure_not_an_identity() {
     b.put_dotcell_ring(
         &[0x33; 20],
         &ckbadger_store::types::DotCellRingRoot {
+            unread: None,
             root_tx_hash: vec![0xf4; 32],
             root_output_index: 0,
             first_id: [0; 20],
@@ -1222,8 +1229,8 @@ enum RootAccountCellRecord {
 /// An address holding the DAS root AccountCell beside one plain cell, as the
 /// indexer leaves them on both sync paths: the root cell (account hash, the
 /// all-zero account id, a next id, `expired_at = u64::MAX`, no name) gets no
-/// account id row, only the unindexed-protocol marker
-/// (`object_outpoints`, `UNINDEXED_PROTOCOL_OUTPUT`). Block 7, one transaction, its
+/// account id row, only the protocol infrastructure row
+/// (`object_outpoints`, `PROTOCOL_INFRASTRUCTURE_OUTPUT`). Block 7, one transaction, its
 /// canonical rows written so the cell page can place the cells.
 async fn das_root_account_cell_fixture(
     record: RootAccountCellRecord,
@@ -1288,7 +1295,9 @@ async fn das_root_account_cell_fixture(
         batch.put_cell_by_lock(&owner, 7, &hash, i as i16);
     }
     if record == RootAccountCellRecord::NoAccountMarker {
-        batch.put_unindexed_protocol_outpoint(&hash, 1);
+        // The DAS root AccountCell is protocol infrastructure: its own kind
+        // (store layout 15).
+        batch.put_protocol_infrastructure_outpoint(&hash, 1);
     }
     batch.put_addr_balance(
         &owner,

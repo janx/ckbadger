@@ -1049,6 +1049,18 @@ async fn dotcell_name_cell_app_locked_by(
     data: Vec<u8>,
     lock_by: ckb_types::core::ScriptHashType,
 ) -> (axum::Router, [u8; 32], TestCkbChain) {
+    dotcell_name_cell_app_with(data, lock_by, None).await
+}
+
+/// [`dotcell_name_cell_app_locked_by`]; `unreadable`: the cell is one the
+/// read refuses, and the store holds what both sync paths write for it,
+/// its unreadable-protocol marker, and no identity row (lane "protocol
+/// drift", U: the cell page holds the read to that record).
+async fn dotcell_name_cell_app_with(
+    data: Vec<u8>,
+    lock_by: ckb_types::core::ScriptHashType,
+    unreadable: Option<ckbadger_store::UnreadableProtocolMarker>,
+) -> (axum::Router, [u8; 32], TestCkbChain) {
     use ckb_types::bytes::Bytes;
     use ckb_types::core::{Capacity, ScriptHashType, TransactionBuilder};
     use ckb_types::packed;
@@ -1095,31 +1107,37 @@ async fn dotcell_name_cell_app_locked_by(
     indexed.lock_hash_type = i16::from(lock_by as u8);
     indexed.data_hash = Some(fixture_data_hash(&data).try_into().unwrap());
     batch.put_cell(&tx_hash, 0, &indexed, 123);
+    if let Some(marker) = unreadable {
+        batch.put_unreadable_protocol_outpoint(&tx_hash, 0, &marker);
+    }
     // The identity row the indexer writes for the name `support.cell`: an
     // indexed name cell's display (as on the transaction page) requires it.
-    batch.put_identity(
-        &ckbadger_store::types::derive_dotcell_id("support"),
-        &IdentityEntry {
-            standard: IdentityStandard::DotCell,
-            owner_lock_hash: None,
-            name: Some("support.cell".into()),
-            is_live: true,
-            created_at_block: 123,
-            created_at_tx: tx_hash.to_vec(),
-            extra: IdentityExtra::DotCell {
-                label: "support".into(),
-                namespace_args: namespace.as_slice().try_into().unwrap(),
-                layout_version: 3,
-                expired_at: 0,
-                owner_hash20: [0; 20],
-                manager_hash20: [0; 20],
-                next_id: [0; 20],
-                records_hash: [0; 32],
-                records: vec![],
-                parent_id: None,
+    if unreadable.is_none() {
+        batch.put_identity(
+            &ckbadger_store::types::derive_dotcell_id("support"),
+            &IdentityEntry {
+                unread: None,
+                standard: IdentityStandard::DotCell,
+                owner_lock_hash: None,
+                name: Some("support.cell".into()),
+                is_live: true,
+                created_at_block: 123,
+                created_at_tx: tx_hash.to_vec(),
+                extra: IdentityExtra::DotCell {
+                    label: "support".into(),
+                    namespace_args: namespace.as_slice().try_into().unwrap(),
+                    first_byte: 3,
+                    expired_at: 0,
+                    owner: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
+                    manager: ckbadger_store::types::ParticipantId::LockPrefix([0; 20]),
+                    next_id: [0; 20],
+                    records_hash: [0; 32],
+                    records: vec![],
+                    parent_id: None,
+                },
             },
-        },
-    );
+        );
+    }
     batch.commit().unwrap();
     seed_cell_transaction(&store, &tx_hash, 123, 1);
     seed_block_headers_at(&store, &[(123, 1_700_000_000_000)]);
@@ -1194,9 +1212,20 @@ async fn test_cell_detail_classes_a_dotcell_name_cell_as_an_identity() {
 /// answers 200 with no display and no `.cell` decode.
 #[tokio::test]
 async fn test_cell_detail_of_an_undecodable_dotcell_cell_is_an_ordinary_cell() {
+    use ckbadger_store::unread::{protocol_code, reason_code};
     let mut data = hex::decode(DOTCELL_SUPPORT_DATA).unwrap();
     data.truncate(97);
-    let (app, tx_hash, _chain) = dotcell_name_cell_app(data).await;
+    // The store holds the marker both sync paths write for this cell (the
+    // fixture wrote none before lane "protocol drift", U, whose cell page
+    // holds the read to the store's record).
+    let marker = ckbadger_store::UnreadableProtocolMarker::new(
+        protocol_code::DOTCELL_NAME,
+        reason_code::DOTCELL_DATA_TOO_SHORT,
+        97,
+    )
+    .unwrap();
+    let (app, tx_hash, _chain) =
+        dotcell_name_cell_app_with(data, ckb_types::core::ScriptHashType::Type, Some(marker)).await;
 
     let (status, json) = get_json(&app, &format!("/cells/0x{}/0", hex::encode(tx_hash))).await;
     assert_eq!(status, StatusCode::OK, "got {json}");
@@ -1207,6 +1236,15 @@ async fn test_cell_detail_of_an_undecodable_dotcell_cell_is_an_ordinary_cell() {
         json["dataAnalysis"]
     );
     assert_eq!(json["protocolScript"]["type"], "dotcell-account");
+    // Re-pinned (lane "protocol drift", V): the store keeps the length the
+    // read found, not the header length it needed, which is the layout's of
+    // the first byte (98 under layout 3, 122 under layout 4); the words the
+    // API answers from the store say the length alone (it was "len=97
+    // need>=98", while the read knew layout 3 alone).
+    assert_eq!(
+        json["unreadable"]["reason"],
+        "dotcell name data too short: len=97"
+    );
 }
 
 #[tokio::test]
@@ -2318,6 +2356,11 @@ async fn test_get_cell_of_a_dotbit_account_cell_naming_no_account_has_no_display
     cell.data_hash = Some(fixture_data_hash(&data).try_into().unwrap());
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_cell(&tx_hash, 1, &cell, 123);
+    // Its account id is all zero: the read takes it for the DAS root, the
+    // protocol's infrastructure, and both sync paths record its out point
+    // with that kind (lane T, layout 15); the cell page holds the read to
+    // that record (lane "protocol drift", U).
+    batch.put_protocol_infrastructure_outpoint(&tx_hash, 1);
     batch.commit().unwrap();
     let config = cell_bytes_config_for(store, &tx_hash, 1, data, &cell, None, None);
     let app = create_router(config).await;
@@ -2388,6 +2431,9 @@ async fn test_get_cell_of_the_mainnet_das_root_account_cell_states_its_bytes() {
     };
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_cell(&tx_hash, 0, &cell, DAS_ROOT_ACCOUNT_CELL_BLOCK.0);
+    // What both sync paths record for the DAS root (lane T, layout 15),
+    // which the cell page holds its read to (lane "protocol drift", U).
+    batch.put_protocol_infrastructure_outpoint(&tx_hash, 0);
     batch.commit().unwrap();
     let config = cell_bytes_config_in_block(
         store,
@@ -2403,6 +2449,11 @@ async fn test_get_cell_of_the_mainnet_das_root_account_cell_states_its_bytes() {
     assert_eq!(status, StatusCode::OK, "got {json}");
     capture_producer("cell-das-root-account-cell", &json);
     assert!(json["display"].is_null(), "{json}");
+    assert_eq!(json["unreadable"]["infrastructure"], true, "{json}");
+    assert_eq!(
+        json["unreadable"]["reason"],
+        "DAS root AccountCell, not an account"
+    );
     assert_eq!(json["data"], format!("0x{DAS_ROOT_ACCOUNT_CELL_DATA}"));
     assert_eq!(
         json["dataAnalysis"],
@@ -3113,6 +3164,7 @@ async fn test_address_dotcell_names_lists_names_owned_by_prefix() {
             batch.put_identity(
                 &id,
                 &IdentityEntry {
+                    unread: None,
                     standard: IdentityStandard::DotCell,
                     owner_lock_hash: None,
                     name: Some(format!("{label}.cell")),
@@ -3122,10 +3174,10 @@ async fn test_address_dotcell_names_lists_names_owned_by_prefix() {
                     extra: IdentityExtra::DotCell {
                         label: label.to_string(),
                         namespace_args: [0xb4; 20],
-                        layout_version: 3,
+                        first_byte: 3,
                         expired_at: 1_821_507_678,
-                        owner_hash20: owner,
-                        manager_hash20: owner,
+                        owner: ckbadger_store::types::ParticipantId::LockPrefix(owner),
+                        manager: ckbadger_store::types::ParticipantId::LockPrefix(owner),
                         next_id: [0x65; 20],
                         records_hash: [0x72; 32],
                         records: Vec::new(),
@@ -3274,6 +3326,19 @@ async fn one_output_cell_app_at(
     capacity: u64,
     seed: impl FnOnce(&mut StoreBatch),
 ) -> (axum::Router, [u8; 32], TestCkbChain) {
+    one_output_cell_app_seeding(block, lock, type_, data, capacity, |batch, _| seed(batch)).await
+}
+
+/// [`one_output_cell_app_at`] whose `seed` is handed the cell's transaction
+/// hash too (a row keyed by the cell's out point: its code index row).
+async fn one_output_cell_app_seeding(
+    block: u64,
+    lock: ckb_types::packed::Script,
+    type_: Option<ckb_types::packed::Script>,
+    data: Vec<u8>,
+    capacity: u64,
+    seed: impl FnOnce(&mut StoreBatch, &[u8; 32]),
+) -> (axum::Router, [u8; 32], TestCkbChain) {
     use ckb_types::bytes::Bytes;
     use ckb_types::core::{Capacity, TransactionBuilder};
     use ckb_types::packed;
@@ -3322,7 +3387,7 @@ async fn one_output_cell_app_at(
         },
         block,
     );
-    seed(&mut batch);
+    seed(&mut batch, &tx_hash);
     batch.commit().unwrap();
     seed_genesis_baseline(&store);
     seed_cell_transaction(&store, &tx_hash, block, 1);
@@ -3557,6 +3622,95 @@ async fn code_cell_of_a_type_id_deployment_lists_its_type_pair_and_its_used_data
             },
         ])
     );
+}
+
+/// Protocol drift round, lane W, step 1: a code cell's Type ID lineage says of
+/// each version whether the registry names it. One code cell under one Type
+/// ID, twice: with the version row label import writes (registered by the
+/// Type ID) it reads `registered: true`; with the row the indexer's Type ID
+/// lineage writes for a binary the registry does not list (the family, the
+/// deployment, no registered reference) it reads `false`.
+#[tokio::test]
+async fn a_code_cells_type_id_lineage_says_whether_the_registry_names_each_version() {
+    use ckb_types::core::ScriptHashType;
+    use ckb_types::prelude::*;
+    const SECP: &str = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+    for registered in [true, false] {
+        let data = code_cell_bytes(0x32);
+        let binary = fixture_data_hash(&data);
+        let lock = fixture_script(SECP, ScriptHashType::Type, &[0x32; 20]);
+        let type_id = fixture_script(
+            &hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+            ScriptHashType::Type,
+            &[0x5b; 32],
+        );
+        let deployment: [u8; 32] = type_id.calc_script_hash().unpack();
+        let (binary_in, deployment_in) = (binary.clone(), deployment);
+        let (app, tx_hash, _chain) = one_output_cell_app_seeding(
+            123,
+            lock,
+            Some(type_id),
+            data,
+            200_000_000_000,
+            move |batch, tx_hash| {
+                batch.put_script_family(
+                    "drift-type",
+                    &ckbadger_store::types::ScriptFamilyInfo {
+                        family_id: "drift-type".to_string(),
+                        name: "Drift Type".to_string(),
+                        versions_count: 1,
+                        ..Default::default()
+                    },
+                );
+                batch.put_script_version(
+                    &binary_in,
+                    &ckbadger_store::types::ScriptVersionInfo {
+                        version_hash: binary_in.clone(),
+                        registered_references: if registered {
+                            vec![(deployment_in.to_vec(), 1)]
+                        } else {
+                            Vec::new()
+                        },
+                        type_id_deployments: vec![(deployment_in.to_vec(), 123)],
+                        name: Some("Drift Type".to_string()),
+                        family_id: Some("drift-type".to_string()),
+                        canonical_reference_hash: Some(deployment_in.to_vec()),
+                        canonical_hash_type: Some(1),
+                        ..Default::default()
+                    },
+                );
+                batch.put_script_version_by_family("drift-type", &binary_in);
+                batch.put_script_reference_to_version(1, &deployment_in, &binary_in);
+                batch.put_cell_by_data_hash(
+                    &binary_in,
+                    123,
+                    tx_hash,
+                    0,
+                    code_cell_place(0, 1_700_000_000_000),
+                );
+                let secp = hex::decode(SECP.trim_start_matches("0x")).unwrap();
+                batch.put_live_code_cell(
+                    &deployment_in,
+                    tx_hash,
+                    0,
+                    &code_cell_row(&binary_in, true, &secp, 1, &[0x32; 20]),
+                );
+            },
+        )
+        .await;
+
+        let (status, json) = get_json(&app, &format!("/cells/0x{}/0", hex::encode(tx_hash))).await;
+        assert_eq!(status, StatusCode::OK, "got {json}");
+        let versions = json["codeCell"]["typeIdVersions"].as_array().unwrap();
+        assert_eq!(versions.len(), 1, "{json}");
+        assert_eq!(
+            versions[0]["versionHash"],
+            format!("0x{}", hex::encode(&binary)),
+            "{json}"
+        );
+        assert_eq!(versions[0]["thisBinary"], true, "{json}");
+        assert_eq!(versions[0]["registered"], registered, "{json}");
+    }
 }
 
 /// Lane rd/api-lock-names, T MUST-2: a code cell with no type script is

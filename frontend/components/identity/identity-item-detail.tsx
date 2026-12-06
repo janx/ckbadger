@@ -5,6 +5,7 @@ import type {
   CursorPaginatedResponse,
   MnftItemActivity,
   CollectionItem,
+  CollectionItemDetail,
   DotbitBitCellRef,
 } from '@/lib/api';
 import { isNotFoundApiError } from '@/lib/api';
@@ -17,12 +18,13 @@ import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { NotFoundPage } from '@/components/not-found-page';
 import { ReadFailure } from '@/components/read-failure';
 import { retryTransientOnly } from '@/lib/query-client';
+import { ITEM_PROTOCOL_FAMILY } from '@/components/asset/protocol-read-note';
 export interface IdentityItemDetailConfig {
   standard: 'dotbit' | 'did_ckb' | 'bit_cell';
   /** `.bit` details also carry `bitCells` (contracts L3; null while not derived). */
   fetchDetail: (
     identityId: string
-  ) => Promise<CollectionItem & { bitCells?: DotbitBitCellRef[] | null }>;
+  ) => Promise<CollectionItemDetail & { bitCells?: DotbitBitCellRef[] | null }>;
   detailEndpoint: (identityId: string) => string;
   fetchActivities: (
     identityId: string,
@@ -66,6 +68,13 @@ const itemDetailQuery = (config: IdentityItemDetailConfig, identityId: string) =
     retry: retryTransientOnly,
   });
 
+/** The identity's item protocol, as `/protocol-reads` names it (lane U). */
+const STANDARD_FAMILY: Record<IdentityItemDetailConfig['standard'], string> = {
+  dotbit: ITEM_PROTOCOL_FAMILY.dotbit,
+  bit_cell: ITEM_PROTOCOL_FAMILY.bitCell,
+  did_ckb: ITEM_PROTOCOL_FAMILY.didCkb,
+};
+
 /** The identity's kind, as its standard names it. */
 const identityKindOf = (standard: IdentityItemDetailConfig['standard']) =>
   standard === 'did_ckb' ? 'did' : standard === 'bit_cell' ? 'bit-cell' : 'dotbit';
@@ -92,6 +101,7 @@ function ScopedIdentity({ config, identityId }: Props) {
           kind: 'identity',
           identifier: identityId,
           checkedEndpoint: config.detailEndpoint(identityId),
+          itemProtocols: [STANDARD_FAMILY[config.standard]],
         }}
       />
     );
@@ -130,6 +140,8 @@ function ScopedIdentity({ config, identityId }: Props) {
       }
       // a `.bit` account no witness has named: the head names it by its id
       namelessId={config.standard === 'dotbit' && item.name === null ? item.nftId : undefined}
+      // an identity this explorer has not read since a block (lane U)
+      unread={item.unread}
     />
   );
 }

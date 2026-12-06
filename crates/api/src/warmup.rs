@@ -1671,6 +1671,7 @@ mod tests {
         is_cluster: bool,
     ) -> ObjectEntry {
         ObjectEntry {
+            unread: None,
             standard: if is_cluster {
                 ObjectStandard::SporeCluster
             } else {

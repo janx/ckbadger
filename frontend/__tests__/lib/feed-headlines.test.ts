@@ -19,6 +19,7 @@ const ctx = (over: Partial<CollectionFeedContext>): CollectionFeedContext => ({
   transferred: 0,
   remadeSameLock: 0,
   updated: 0,
+  unread: 0,
   items: [],
   ...over,
 });
@@ -517,5 +518,136 @@ describe('itemFeedHeadlineSaying: what each branch of the headline says (S2-4)',
     const built = itemFeedHeadlineSaying(context, [...txActions], TX, item as ItemFeedSubject);
     expect(built.headline.text).toBe(text);
     expect([...built.said].sort()).toEqual([...said].sort());
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-2 step 4): a transaction that made an item's cell one this
+// explorer could not read is the API's action `unread` (an item's feed), the collection context's
+// count `unread`, and the `.cell` action `unread`; each has the explorer's one phrase in every word
+// table, never "burned", "recycled" or a generic "Object unread". The collection headline is a
+// closed set that threw on it ("collection action "unread" disagrees with its counts").
+describe('a transaction that made an item’s cell one this explorer could not read (lane U)', () => {
+  const self = (action: string): ItemFeedContext => ({
+    itemId: '0x' + '11'.repeat(32),
+    action,
+    protocolActions: [],
+    ringRelink: null,
+    actedOn: 'self',
+    createdCell: null,
+    consumedCell: null,
+  });
+  it('heads a collection row with the unread phrase and its count, alone or among others', () => {
+    expect(
+      collectionFeedHeadline(
+        ctx({ action: 'unread', unread: 1, items: items('unread', 1) }),
+        TX,
+        'dotcell'
+      )
+    ).toBe('Unreadable to this explorer 1');
+    expect(
+      collectionFeedHeadline(
+        ctx({
+          action: 'mixed',
+          minted: 1,
+          unread: 2,
+          items: [...items('minted', 1), ...items('unread', 2)],
+        }),
+        TX,
+        'spore'
+      )
+    ).toBe('Minted 1 · unreadable to this explorer 2');
+    // its count is checked against its items, as every count is
+    expect(() =>
+      collectionFeedHeadline(
+        ctx({ action: 'unread', unread: 2, items: items('unread', 1) }),
+        TX,
+        'dotcell'
+      )
+    ).toThrow('1 unread item listed for a count of 2');
+  });
+  it('says a .cell line of the action once, in the headline that counts it', () => {
+    const { says } = collectionFeedHeadlineSaying(
+      ctx({ action: 'unread', unread: 1, items: items('unread', 1) }),
+      TX,
+      'dotcell',
+      [{ protocol: 'dotcell', protocolName: '.cell', action: 'unread' } as ActivityProtocolAction]
+    );
+    expect(says).toEqual({ of: 'collection', repeats: new Map([['dotcell:unread', 1]]) });
+  });
+  it('words the item action in every standard’s feed', () => {
+    const subjects: [string, ItemFeedSubject][] = [
+      ['spore', OBJECT_FEED_SUBJECT.spore],
+      ['m-nft', OBJECT_FEED_SUBJECT['m-nft']],
+      [
+        'did:ckb',
+        { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+      ],
+      [
+        '.bit Cell',
+        { kind: 'identity', standard: 'bit_cell', actionWords: IDENTITY_ACTION_WORDS.bit_cell },
+      ],
+      [
+        '.bit',
+        {
+          kind: 'identity',
+          standard: 'dotbit',
+          protocol: 'dotbit',
+          actionWords: IDENTITY_ACTION_WORDS.dotbit,
+        },
+      ],
+    ];
+    for (const [name, subject] of subjects)
+      expect(itemFeedHeadline(self('unread'), null, TX, subject).text, name).toBe(
+        'Unreadable to this explorer'
+      );
+    // a .cell name's feed is named by its own action, the indexer's `unread`
+    expect(
+      itemFeedHeadline(itemCtx({ action: 'unread', protocolActions: ['unread'] }), [], TX, {
+        kind: 'identity',
+        standard: 'dotcell',
+        protocolName: '.cell',
+      }).text
+    ).toBe('Unreadable to this explorer');
+  });
+});
+
+// Lane V (protocol drift round): the indexer records a `.cell` name whose cell's first byte alone
+// was rewritten, every other field the same, as its own action `first_byte_change` (collection
+// action Update). The word tables are closed sets, and the two headlines threw on it ("event
+// words: unknown .cell action"). The action as the API answers it on a real test store
+// (lane-v/examples/row-first-byte-change.json: `held20.cell`'s first byte 0x03 → 0x83).
+describe('a .cell name whose first byte alone was rewritten (lane V)', () => {
+  const firstByteChange: ActivityProtocolAction = {
+    action: 'first_byte_change',
+    metadata: {
+      changes: ['high_bit'],
+      id: '0x61cb3f6262646504cb0eaa6e6a19fb7d730208c5',
+      label: 'held20',
+      name: 'held20.cell',
+    },
+    protocol: 'dotcell',
+    protocolName: '.cell',
+  };
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
+  it('heads the name’s feed row with what changed, and says the action there', () => {
+    const { headline, said } = itemFeedHeadlineSaying(
+      itemCtx({ action: 'update', protocolActions: ['first_byte_change'] }),
+      [firstByteChange],
+      TX,
+      cell
+    );
+    expect(headline).toEqual({ text: 'First byte changed', neighbour: false });
+    expect([...said]).toEqual(['dotcell:first_byte_change']);
+  });
+  it('heads the collection’s row by its count, the action read without a throw', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({ action: 'update', updated: 1, items: items('updated', 1) }),
+      TX,
+      'dotcell',
+      [firstByteChange]
+    );
+    expect(built.text).toBe('Updated 1');
+    // its word is not the headline's: the row's line names it
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map() });
   });
 });

@@ -15,6 +15,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 0,
+      unreadable: null,
       display: null,
       expiresAt: null,
       heldSinceBlock: null,
@@ -33,6 +34,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 0,
+      unreadable: null,
       display: null,
       expiresAt: null,
       heldSinceBlock: null,
@@ -71,6 +73,7 @@ export const addressProducerCells = pagedRead({
         withdrawTxHash: null,
       },
       dataSize: 8,
+      unreadable: null,
       display: null,
       expiresAt: null,
       heldSinceBlock: null,
@@ -108,6 +111,7 @@ export const addressProducerCells = pagedRead({
         withdrawTxHash: null,
       },
       dataSize: 8,
+      unreadable: null,
       display: null,
       expiresAt: null,
       heldSinceBlock: null,
@@ -126,6 +130,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 16,
+      unreadable: null,
       display: {
         amount: '5',
         collectionId: null,
@@ -156,6 +161,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 16,
+      unreadable: null,
       display: {
         amount: '9',
         collectionId: null,
@@ -186,6 +192,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 75,
+      unreadable: null,
       display: {
         amount: null,
         collectionId: '0x4040404040404040404040404040404040404040404040404040404040404040',
@@ -216,6 +223,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 11,
+      unreadable: null,
       display: {
         amount: null,
         collectionId: '0x454545454545454545454545454545454545454545454545',
@@ -246,6 +254,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 0,
+      unreadable: null,
       display: {
         amount: null,
         collectionId: null,
@@ -276,6 +285,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 62,
+      unreadable: null,
       display: {
         amount: null,
         collectionId: null,
@@ -306,6 +316,7 @@ export const addressProducerCells = pagedRead({
       createdAtBlock: 7,
       dao: null,
       dataSize: 80,
+      unreadable: null,
       display: {
         amount: null,
         collectionId: null,

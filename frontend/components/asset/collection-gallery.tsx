@@ -14,6 +14,7 @@ import { FilterChips, type FilterValue } from '@/components/ui/filter-chips';
 import { TextField } from '@/components/ui/text-field';
 import { Hash } from '@/components/ui/hash';
 import { Address } from '@/components/ui/address';
+import { unreadRowWords } from '@/lib/unread-words';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetReadState } from '@/components/asset/detail-shell';
@@ -53,8 +54,9 @@ export interface CollectionItemsProps {
 // ── F2 identities (round 2): R3 owners on item rows (ID-COL-2 / ID-COL-3) ──
 /**
  * An item row's owner as the API names it: its address; a lock hash whose script is not
- * indexed, as a hash; a `.cell` owner prefix no indexed lock has, as that prefix. A lock hash is
- * never passed off as an address, and a named owner is never reported as "No live owner".
+ * indexed, as a hash (a layout 4 `.cell` owner whose lock no cell is under, lane V); a layout 3
+ * `.cell` owner prefix no indexed lock has, as that prefix. A lock hash is never passed off as an
+ * address, and a named owner is never reported as "No live owner".
  */
 function ItemOwner({ item }: { item: CollectionItem }) {
   // a value in a list's cell, at the cells' 13 px; its note under it at 12 (readability B)
@@ -219,6 +221,9 @@ function CollectionItemPhoneRow({
                   <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />
                 </Labelled>,
                 !item.isLive && <span key="state">{eventWord(protocol, 'end')}</span>,
+                // an item this explorer has not read since a block (lane U): its row is the last
+                // state read, and says so
+                item.unread && <span key="unread">{unreadRowWords(item.unread)}</span>,
               ]}
             />
           ),
@@ -341,6 +346,13 @@ export function CollectionItems({
           </AppLink>
           {status !== 'recycled' && !item.isLive && (
             <span className="text-text-dim text-meta block">{eventWord(protocol, 'end')}</span>
+          )}
+          {/* an item this explorer has not read since a block (lane U): the row is the last state
+              it read, and says so in the row's own quiet word */}
+          {item.unread && (
+            <span data-role="unread-mark" className="text-text-dim text-meta block">
+              {unreadRowWords(item.unread)}
+            </span>
           )}
         </span>
       ),

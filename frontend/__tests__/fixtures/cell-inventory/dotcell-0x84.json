@@ -1,0 +1,271 @@
+{
+  "_source": "testnet test store: the API's whole answer to GET /cells/{txHash}/0 of deedctl1128.cell's cell of first byte 0x84 (data layout 4, 133 bytes) on the test store of crates/api/tests/api_dotcell_layouts.rs (lane V, protocol drift round: seven real testnet transactions rebuilt, their outputs, data, locks and witnesses the chain's own, and three the test builds), written by the_hand_backs_examples_are_answered_alike_by_both_paths with CKBADGER_WRITE_DOTCELL_LAYOUT_EXAMPLES on 2026-12-06 (the bulk store's answer; the live store answers it alike); the store holds no code cell of the .cell scripts, so their names are null",
+  "address": "ckt1qrk7dg7cqutu84uj0m4x0rgft2a7drdmpr9xlkammkw7jpj9tf906qgs5wznh",
+  "capacity": "26400000000",
+  "cellOutputMolecule": {
+    "bytes": "0x9600000010000000180000004d000000000890250600000035000000100000003000000031000000ede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd010000000049000000100000003000000031000000e0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d901140000002510c78057479c9b023fe6e98ce43979e92a1353",
+    "fields": [
+      {
+        "end": 4,
+        "label": "total_size",
+        "occupied": false,
+        "start": 0
+      },
+      {
+        "end": 8,
+        "label": "offset_capacity",
+        "occupied": false,
+        "start": 4
+      },
+      {
+        "end": 12,
+        "label": "offset_lock",
+        "occupied": false,
+        "start": 8
+      },
+      {
+        "end": 16,
+        "label": "offset_type",
+        "occupied": false,
+        "start": 12
+      },
+      {
+        "end": 24,
+        "label": "capacity",
+        "occupied": true,
+        "start": 16
+      },
+      {
+        "end": 28,
+        "label": "lock.total_size",
+        "occupied": false,
+        "start": 24
+      },
+      {
+        "end": 32,
+        "label": "lock.offset_code_hash",
+        "occupied": false,
+        "start": 28
+      },
+      {
+        "end": 36,
+        "label": "lock.offset_hash_type",
+        "occupied": false,
+        "start": 32
+      },
+      {
+        "end": 40,
+        "label": "lock.offset_args",
+        "occupied": false,
+        "start": 36
+      },
+      {
+        "end": 72,
+        "label": "lock.code_hash",
+        "occupied": true,
+        "start": 40
+      },
+      {
+        "end": 73,
+        "label": "lock.hash_type",
+        "occupied": true,
+        "start": 72
+      },
+      {
+        "end": 77,
+        "label": "lock.args_length",
+        "occupied": false,
+        "start": 73
+      },
+      {
+        "end": 81,
+        "label": "type.total_size",
+        "occupied": false,
+        "start": 77
+      },
+      {
+        "end": 85,
+        "label": "type.offset_code_hash",
+        "occupied": false,
+        "start": 81
+      },
+      {
+        "end": 89,
+        "label": "type.offset_hash_type",
+        "occupied": false,
+        "start": 85
+      },
+      {
+        "end": 93,
+        "label": "type.offset_args",
+        "occupied": false,
+        "start": 89
+      },
+      {
+        "end": 125,
+        "label": "type.code_hash",
+        "occupied": true,
+        "start": 93
+      },
+      {
+        "end": 126,
+        "label": "type.hash_type",
+        "occupied": true,
+        "start": 125
+      },
+      {
+        "end": 130,
+        "label": "type.args_length",
+        "occupied": false,
+        "start": 126
+      },
+      {
+        "end": 150,
+        "label": "type.args",
+        "occupied": true,
+        "start": 130
+      }
+    ],
+    "lockScriptHash": "0x70428db4f565d1a8c4ea9239558e152693038f6bb151a697f4d03b2230eae5ee",
+    "typeScriptHash": "0x62f171cc000c7a6cb172af225a6d6fa04cea843215f5c97db679d59453dc3281"
+  },
+  "codeCellOf": null,
+  "commonKnowledgeSize": "22700000000",
+  "commonKnowledgeSizeBreakdown": {
+    "capacityFieldBytes": 8,
+    "dataBytes": 133,
+    "lockScriptBytes": 33,
+    "totalBytes": 227,
+    "typeScriptBytes": 53
+  },
+  "consumedAtBlock": null,
+  "consumedByTx": null,
+  "consumingInputIndex": null,
+  "createdAtBlock": 5,
+  "createdEpoch": {
+    "index": 5,
+    "length": 1800,
+    "number": 0
+  },
+  "createdTimestamp": "2026-09-22T01:50:00+00:00",
+  "currentSpendRequirements": [
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "lock",
+      "referenceHash": "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+      "resolution": "not_found",
+      "versionHashes": []
+    },
+    {
+      "candidateCells": [],
+      "hashType": "type",
+      "historicalCells": [],
+      "kind": "type",
+      "referenceHash": "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9",
+      "resolution": "not_found",
+      "versionHashes": []
+    }
+  ],
+  "data": "0x84a10ded721ca3b7caeb1fc47dd776c90bfdb4cf2e716e734680243963d41f68e812d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c100e8f72009d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a19d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a16465656463746c31313238",
+  "dataAnalysis": {
+    "deterministic": {
+      "kind": "dotcell_name",
+      "segments": [
+        {
+          "end": 1,
+          "humanValue": "0x84: layout 4, high bit 1",
+          "label": "first_byte",
+          "meaning": "First byte: its low seven bits are the data layout; its high bit is kept as the chain has it",
+          "start": 0
+        },
+        {
+          "end": 33,
+          "humanValue": "0xa10ded721ca3b7caeb1fc47dd776c90bfdb4cf2e716e734680243963d41f68e8",
+          "label": "records_hash",
+          "meaning": "blake2b of the records payload, carried in WitnessArgs.output_type of the creating transaction's witness at this output index",
+          "start": 1
+        },
+        {
+          "end": 53,
+          "humanValue": "0x12d05f59a6a9b025ff7e5116b9057cbcd6b2ae4c",
+          "label": "next_id",
+          "meaning": "Next name id in the ordered uniqueness ring (zero = end of ring)",
+          "start": 33
+        },
+        {
+          "end": 58,
+          "humanValue": "2030-11-27T02:44:32+00:00 (unix 1921977872)",
+          "label": "expired_at",
+          "meaning": "Expiry, unix seconds (u40 little-endian)",
+          "start": 53
+        },
+        {
+          "end": 90,
+          "humanValue": "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1",
+          "label": "owner_lock_hash",
+          "meaning": "Owner: the owner's lock script hash",
+          "start": 58
+        },
+        {
+          "end": 122,
+          "humanValue": "0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1 (same as owner)",
+          "label": "manager_lock_hash",
+          "meaning": "Manager: the manager's lock script hash",
+          "start": 90
+        },
+        {
+          "end": 133,
+          "humanValue": "deedctl1128.cell · id 0x11e18115f530ac5997fd8498786158781fec4bb2",
+          "label": "label",
+          "meaning": "Name label, UTF-8 (empty only on the ring root); id = blake2b(label)[..20]",
+          "start": 122
+        }
+      ],
+      "summary": "deedctl1128.cell name cell (layout v4); owner 0x9d602bfc26415da790c79526703cbbc1e9267cbe4be38f8f98b769ad0a90e1a1; expires 2030-11-27T02:44:32+00:00; records are in the creating transaction's witness at this output index"
+    }
+  },
+  "dataHash": "0x8d408f3c999f27db8a60fd62bc6aa9d548c3175732ee7e06cadbaa7c375a16f9",
+  "dataSize": 133,
+  "depGroupItems": null,
+  "display": {
+    "amount": null,
+    "collectionId": null,
+    "collectionName": null,
+    "compositionTier": null,
+    "decimals": null,
+    "id": "0x11e18115f530ac5997fd8498786158781fec4bb2",
+    "kind": "identity",
+    "name": "deedctl1128.cell",
+    "noAmountReason": null,
+    "standard": "dotcell",
+    "symbol": null
+  },
+  "isDepGroup": false,
+  "lifetimeMs": null,
+  "liveAgeAtBlock": 9,
+  "liveAgeMs": 2400000,
+  "lock": {
+    "args": "0x",
+    "codeHash": "0xede6a3d80717c3d7927eea678d095abbe68dbb08ca6fdbbbdd9de906455a4afd",
+    "hashType": "type"
+  },
+  "lockScriptHash": "0x70428db4f565d1a8c4ea9239558e152693038f6bb151a697f4d03b2230eae5ee",
+  "outputIndex": 0,
+  "protocolScript": {
+    "lock": "dotcell-account-lock",
+    "type": "dotcell-account"
+  },
+  "spentTimestamp": null,
+  "status": "live",
+  "txHash": "0xe795a96f044cdbc9532c98953c781e14c95c76648d5dbcdb06c857b7239279ff",
+  "type": {
+    "args": "0x2510c78057479c9b023fe6e98ce43979e92a1353",
+    "codeHash": "0xe0706b176678181d982290d93dfcd82098e60cceaa4a87f10f32dcbcc91df1d9",
+    "hashType": "type"
+  },
+  "typeCellType": "dotcell-account",
+  "typeScriptHash": "0x62f171cc000c7a6cb172af225a6d6fa04cea843215f5c97db679d59453dc3281",
+  "unreadable": null
+}

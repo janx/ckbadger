@@ -24,9 +24,14 @@ import {
   WIDEST_VERSION_CODE_CELLS,
 } from '@/lib/list-bounds';
 import {
+  NOT_IN_REGISTRY,
+  NOT_IN_REGISTRY_TITLE,
+  OtherFamilyBinary,
+  otherFamilyTitle,
   ScriptCustodyEvidence,
   ScriptCapacityEvidenceChart,
 } from '@/components/scripts/script-code-evidence';
+import { RowTag } from '@/components/ui/row-tag';
 import { ScriptFamilyPage } from '@/components/scripts/script-family-page';
 import type { NewestCellsState } from '@/components/scripts/script-newest-cells';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
@@ -455,6 +460,17 @@ const familyCapacityChartQuery = (name: string | null, range: CapacityRangeKey) 
     queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range)),
   });
 
+/**
+ * The protocols this explorer reads as items on this network and the binary each registered
+ * reference runs (protocol drift round, lane W): which families are item protocols is the API's
+ * answer, never a list of the page's.
+ */
+const protocolReadsQuery = () =>
+  queryOptions({
+    queryKey: ['protocol-reads'] as const,
+    queryFn: () => api.getProtocolReads(),
+  });
+
 /** The range the capacity history opens on. */
 const OPENING_RANGE: CapacityRangeKey = 'all';
 
@@ -527,6 +543,10 @@ export default function ScriptDetailPage({
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: familyCapacityChart, error: familyCapacityChartError } = familyCapacityChartRead;
+  const protocolReadsRead = useQuery({
+    ...protocolReadsQuery(),
+    enabled: Boolean(name) && !isCodeHashMode,
+  });
   // The reference page reads one script, by its pair: the code hash and the hash type asked
   // (lane rd/api-lock-names; a code hash alone names no script).
   const codeHashLookupRead = useQuery({
@@ -1375,6 +1395,36 @@ export default function ScriptDetailPage({
   };
   const isSelected = (versionRow: (typeof versionRows)[number]) =>
     selectedVersion?.codeHash === versionRow.codeHash;
+  // By code hash, the binary the pair resolves to is the lookup's `codeHash`, and the lookup says
+  // whether the registry lists it (protocol drift round, lane W): `null` where it resolves none.
+  // Another family's binary, by the family rule (the registry's family, or the first registered
+  // Type ID's to deploy it; lane X: also `registered: false`), is said by whose it is where the
+  // lookup names the family (`otherFamily`, lane U's third follow-up), never "not in the
+  // registry"; any other the registry does not list for the pair's family, by the tag.
+  const resolvedHere = (codeHash: string) =>
+    isCodeHashMode &&
+    !!codeHashLookup &&
+    normalizeHash(codeHashLookup.codeHash) === normalizeHash(codeHash);
+  const binaryTag = (codeHash: string) => {
+    if (!resolvedHere(codeHash)) return null;
+    const other = codeHashLookup!.otherFamily;
+    if (other)
+      return (
+        <span
+          className="block"
+          data-testid="code-hash-other-family"
+          title={otherFamilyTitle(other, 'pair')}
+        >
+          <OtherFamilyBinary other={{ familyName: other.familyName, versionHash: codeHash }} />
+        </span>
+      );
+    if (codeHashLookup!.registered !== false) return null;
+    return (
+      <span className="block">
+        <RowTag title={NOT_IN_REGISTRY_TITLE}>{NOT_IN_REGISTRY}</RowTag>
+      </span>
+    );
+  };
   const renderDeploymentStatus = (
     codeCell: (typeof selectedVersionDeploymentRows)[number]['codeCell']
   ) =>
@@ -1412,6 +1462,7 @@ export default function ScriptDetailPage({
         )}
         codeCells={codeCells}
         newest={newest}
+        protocolReads={{ data: protocolReadsRead.data, error: protocolReadsRead.error }}
         cells={{
           read: selectedVersionCellsData,
           walk: cellsPagination,
@@ -1526,13 +1577,16 @@ export default function ScriptDetailPage({
                         minWidth: ID_LINE_PX,
                         width: 'auto',
                         render: (row) => (
-                          <button
-                            type="button"
-                            onClick={() => handleVersionClick(row)}
-                            className="text-emphasis break-all text-left font-mono hover:underline"
-                          >
-                            {row.codeHash}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleVersionClick(row)}
+                              className="text-emphasis break-all text-left font-mono hover:underline"
+                            >
+                              {row.codeHash}
+                            </button>
+                            {binaryTag(row.codeHash)}
+                          </>
                         ),
                       },
                       {
@@ -1600,6 +1654,7 @@ export default function ScriptDetailPage({
                         className="text-small w-full space-y-2 text-left"
                       >
                         <span className="text-emphasis break-all">{row.codeHash}</span>
+                        {binaryTag(row.codeHash)}
                         <span className="text-text-dim block">
                           <Facts>
                             {row.deploymentsCount} code cells

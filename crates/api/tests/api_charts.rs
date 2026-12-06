@@ -2217,6 +2217,7 @@ async fn redesign_utilized_chart_retains_identity_category() {
     batch.put_identity_collection_aggregate(
         &id,
         &IdentityCollectionAggregate {
+            unread_count: 0,
             name: Some(".bit".into()),
             standard: IdentityStandard::DotBit,
             total_count: 1,

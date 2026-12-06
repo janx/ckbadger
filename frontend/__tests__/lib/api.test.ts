@@ -1,4 +1,9 @@
-import { api, isServiceUnavailableError, type DaoCalculatorResult } from '@/lib/api';
+import {
+  api,
+  isServiceUnavailableError,
+  type DaoCalculatorResult,
+  type ProtocolReadsResponse,
+} from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import { expectTypeOf } from 'vitest';
 const DOTBIT_COLLECTION_ID = '0x646f746269745f636f6c6c656374696f6e5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f';
@@ -300,6 +305,44 @@ describe('api', () => {
       expect(summary.liveCells).toBe(6);
       expect(summary.classes).toEqual({ dao: 1, typedNonDao: 2, plain: 3 });
       expect(summary.dataBearing).toBe(4);
+    });
+
+    // Protocol drift round, lane W: the protocols this explorer reads as items, read from the
+    // network's own route, the answer as the API states it
+    it('getProtocolReads reads the protocol reads of the page network', async () => {
+      const answer = {
+        network: 'mainnet',
+        protocols: [
+          {
+            familyId: 'dotcell-account',
+            references: [
+              {
+                codeHash: `0x${'d9'.repeat(32)}`,
+                hashType: 'type',
+                binary: {
+                  versionHash: `0x${'4e'.repeat(32)}`,
+                  registered: false,
+                  familyId: 'dotcell-account',
+                  codeCell: { txHash: `0x${'b1'.repeat(32)}`, outputIndex: 0, blockNumber: 7 },
+                },
+              },
+            ],
+            // lane U: what the read could not read of the protocol, nothing here
+            unreadableCells: { total: 0, live: 0, first: null, last: null, byReason: [] },
+            unreadItems: 0,
+          },
+        ],
+      } satisfies ProtocolReadsResponse;
+      const seen: string[] = [];
+      server.use(
+        http.get('/api/:network/v1/protocol-reads', ({ request }) => {
+          seen.push(new URL(request.url).pathname);
+          return HttpResponse.json(answer);
+        })
+      );
+
+      expect(await api.getProtocolReads()).toEqual(answer);
+      expect(seen).toEqual(['/api/mainnet/v1/protocol-reads']);
     });
 
     it('builds query params for getTokens with search', async () => {
@@ -1319,6 +1362,7 @@ describe('api', () => {
             createdAtBlock: 18000000,
             createdAtTx: `0x${'7'.repeat(64)}`,
             layoutVersion: 3,
+            firstByte: '0x03',
             namespaceArgs: `0x${'5'.repeat(64)}`,
             expiredAt: 1821507678,
             state: 'active',
@@ -1450,6 +1494,8 @@ describe('api', () => {
                   label: 'support',
                   name: 'support.cell',
                   expiredAt: 1821507678,
+                  // lane U: the row's unread mark, from the Rust catch-up (BRIEF-3, item 8)
+                  unread: null,
                 },
               ],
               limit: 50,
@@ -1464,6 +1510,7 @@ describe('api', () => {
       expect(names.data).toHaveLength(1);
       expect(names.data[0].name).toBe('support.cell');
       expect(names.data[0].expiredAt).toBe(1821507678);
+      expect(names.data[0].unread).toBeNull();
     });
 
     it('fetches mnft item detail', async () => {

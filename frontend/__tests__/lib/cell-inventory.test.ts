@@ -6,6 +6,7 @@ import xudtNoAmount from '@/__tests__/fixtures/cell-inventory/xudt-no-amount.jso
 import dao from '@/__tests__/fixtures/cell-inventory/dao.json';
 import daoWithdraw from '@/__tests__/fixtures/cell-inventory/dao-withdraw.json';
 import dotcell from '@/__tests__/fixtures/cell-inventory/dotcell.json';
+import dotcell0x84 from '@/__tests__/fixtures/cell-inventory/dotcell-0x84.json';
 // The API's own cell pages (re-sync round C, D2): exported by
 // `crates/api/tests/api_unreadable_protocol_cells.rs`, which holds them to its answers (it fails on a
 // difference; `CKBADGER_WRITE_ITEM_DISPLAY_FIXTURES` rewrites them), from a chain
@@ -41,8 +42,11 @@ import {
 } from '@/__tests__/utils/did-ckb-cell-without-an-id';
 
 // Real cells from the local mainnet API (2026-11-03): an RGB++ token cell, a DAO deposit and a
-// withdraw request, and a `.cell` name. Only the fields the line reads are kept. The item cells are
-// the API's own answers (above).
+// withdraw request. Only the fields the line reads are kept. The item cells are the API's own
+// answers (above). The `.cell` name cells are the API's whole answers for two real testnet name
+// cells of data layout 4 on lane V's test store (2026-12-06, each file's `_source`): `dotcell.json`
+// is up1127consent.cell's of first byte 0x04 (it was a hand-kept layout 3 capture whose decode began
+// with a segment `layout_version` no API answers since), `dotcell-0x84.json` deedctl1128.cell's.
 // The two token cells also carry the cell detail's `display` (lane "compatible token pages", round
 // 2). The captures are older than that field, so it is written here by the API's one rule
 // (`transaction_cells.rs`, `display()`) from the capture's own values: the token row's name, symbol
@@ -257,6 +261,20 @@ describe('cellInventoryItem: what inventory item a cell is, from its display alo
       // builder's from the display, every identity by its canonical id, as a feed row and a
       // transaction's cell sheet link the same name (the page reads a name or its id alike)
       href: '/identities/dotcell/0x69891a9109bd92da60ba5d884e82ff89ec3fe1c7',
+    });
+    // a name cell of data layout 4, its first byte with or without the high bit (lane V): the name
+    // its display carries, as every name
+    expect(cellInventoryItem(cell(dotcell), 'row')).toEqual({
+      kind: 'identity',
+      standard: 'dotcell',
+      id: '0xac6a428172e92e0def5062bd3bdb130370d70040',
+      name: 'up1127consent.cell',
+      href: '/identities/dotcell/0xac6a428172e92e0def5062bd3bdb130370d70040',
+    });
+    expect(cellInventoryItem(cell(dotcell0x84), 'row')).toMatchObject({
+      kind: 'identity',
+      standard: 'dotcell',
+      name: 'deedctl1128.cell',
     });
     // a .bit Cell is named by the account its own data names, as the display carries it
     expect(cellInventoryItem(cell(bitCell), 'row')).toEqual({

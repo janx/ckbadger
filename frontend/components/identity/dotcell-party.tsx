@@ -11,10 +11,13 @@ import type { ShortSize } from '@/lib/shorten';
 /**
  * A party of a `.cell` name as the chain names it.
  *
- * The chain stores an owner/manager as the FIRST 20 BYTES of a lock script
- * hash. The API resolves that prefix to a full lock hash only when exactly one
- * known lock matches it, so a prefix on its own identifies no address and must
- * never be rendered as one.
+ * A name of data layout 3 stores an owner/manager as the FIRST 20 BYTES of a
+ * lock script hash; the API resolves that prefix to a full lock hash only when
+ * exactly one known lock matches it, so a prefix on its own identifies no
+ * address and must never be rendered as one. A name of data layout 4 stores the
+ * WHOLE lock hash (lane V): the API answers it as `lockHash`, with that lock's
+ * exact address where a cell under it is indexed; it never reaches the prefix
+ * branch. (A holders row is keyed by the 20 bytes under both layouts.)
  */
 export interface PartyDisplay {
   hashPrefix: string | null;
@@ -55,8 +58,8 @@ function PartyIdentity({ party, size }: { party: PartyDisplay; size: ShortSize |
   }
 
   // A full lock hash the API sends with no address: its script is not indexed
-  // (a sale's seller); the address page accepts the hash. Every known lock has
-  // an address.
+  // (a sale's seller; a layout 4 party whose lock no cell is under); the
+  // address page accepts the hash. Every known lock has an address.
   if (party.lockHash) {
     return (
       // the lock hash is the link to its address, not a copy target (lane c2-finish, rulings
@@ -71,8 +74,9 @@ function PartyIdentity({ party, size }: { party: PartyDisplay; size: ShortSize |
     );
   }
 
-  // Only a 20-byte prefix: no link, and the whole prefix stays readable in the
-  // tooltip so it can be copied and searched.
+  // Only a 20-byte prefix (a layout 3 party no one known lock begins): no link,
+  // and the whole prefix stays readable in the tooltip so it can be copied and
+  // searched.
   if (party.hashPrefix) {
     return (
       <>

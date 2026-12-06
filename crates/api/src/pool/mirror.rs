@@ -23,8 +23,8 @@ use ckbadger_store::types::TxActions;
 use ckbadger_store::{read_view, CkbadgerStore};
 
 use super::resolve::{
-    fetch_bounded, resolve_pool_tx, resolve_previous_outputs, PoolParentCells, ResolvedCell,
-    ResolvedPoolTx,
+    fetch_bounded, frozen_rereads, resolve_pool_tx, resolve_previous_outputs, FrozenReread,
+    PoolParentCells, ResolvedCell, ResolvedPoolTx,
 };
 use super::snapshot::{
     Interpretation, MirrorStatus, PartialReason, PoolEntryError, PoolLockScript, PoolParticipant,
@@ -674,6 +674,16 @@ impl PoolRefresher {
                 }
             };
 
+            // The frozen items it reads back, from this process's store
+            // view: a store that cannot answer is a reason that passes.
+            let rereads = match self.frozen_rereads(&resolved).await {
+                Ok(rereads) => rereads,
+                Err(error) => {
+                    self.transient_failure(hash, round, error, entry_errors);
+                    continue;
+                }
+            };
+
             let existing = next.get(&hash);
             let is_retry = existing.is_some();
             let first_seen_ms = match existing {
@@ -681,7 +691,14 @@ impl PoolRefresher {
                 None => now_ms,
             };
 
-            match build_record(&resolved, status, entry, first_seen_ms, self.config.network) {
+            match build_record(
+                &resolved,
+                &rereads,
+                status,
+                entry,
+                first_seen_ms,
+                self.config.network,
+            ) {
                 Ok(record) => {
                     self.retry.remove(&hash);
                     fresh_outputs.insert(hash, record.outputs.clone());
@@ -694,6 +711,32 @@ impl PoolRefresher {
             }
         }
         added
+    }
+
+    /// The frozen items `resolved` reads back with their consumed side
+    /// ([`frozen_rereads`], the live path's rule over the frozen rows), from
+    /// this process's store view: on a blocking thread under a pinned read
+    /// view, as [`Self::store_indexed`]. A transaction that consumes no cell
+    /// the read refused (every transaction on a chain with none) is not
+    /// cloned or sent there: `frozen_rereads` would read nothing for it.
+    async fn frozen_rereads(&self, resolved: &ResolvedPoolTx) -> Result<Vec<FrozenReread>, String> {
+        if !resolved.inputs.iter().any(|input| {
+            input
+                .cell
+                .as_ref()
+                .is_some_and(|cell| cell.unread_item_protocol)
+        }) {
+            return Ok(Vec::new());
+        }
+        let store = self.store.clone();
+        let resolved = resolved.clone();
+        tokio::task::spawn_blocking(move || {
+            let _view = read_view::acquire_read();
+            frozen_rereads(&store, &resolved)
+                .map_err(|e| format!("the frozen items it reads back: {e:#}"))
+        })
+        .await
+        .map_err(|e| format!("pool frozen-item lookup task failed: {e}"))?
     }
 
     /// Which of these transactions this process's store view already has.
@@ -826,6 +869,7 @@ fn topological_order(
 /// not be interpreted.
 fn build_record(
     resolved: &ResolvedPoolTx,
+    rereads: &[FrozenReread],
     status: PoolStatus,
     entry: PoolEntryMeta,
     first_seen_ms: i64,
@@ -841,7 +885,7 @@ fn build_record(
         )
     })?;
 
-    let built = match resolved.tx_view(&zero_block_hash, time_added_ms) {
+    let built = match resolved.tx_view(&zero_block_hash, time_added_ms, rereads) {
         Some(view) => {
             let mut built = build_tx_actions_with_production_detectors_with_io(&[view], network)
                 .map_err(|e| format!("activity interpretation failed: {e}"))?;

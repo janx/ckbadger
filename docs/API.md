@@ -43,7 +43,7 @@ output_index`; activity cursors encode `block_num:tx_idx`; spore/cluster list cu
 
 ## Modules
 
-`api_routes()` (`crates/api/src/routes/mod.rs`) merges 19 modules.
+`api_routes()` (`crates/api/src/routes/mod.rs`) merges 20 modules.
 Four files in `routes/` are helpers rather than mounted modules: `tx_lookup.rs`
 (imported by `transactions.rs`), `proposal_window.rs` (the shared
 proposal-window scan used by `blocks.rs` and `graph.rs`), `address_presence.rs` (the one
@@ -187,6 +187,12 @@ drawn party (`GlobalActivityResponse.participants`) is described this way, besid
   `lockHashPrefix`. `address` and `lockHash` are filled in when exactly one known lock script
   starts with that prefix, and are `null` when none does — an unresolved party is reported as its
   prefix, never as a fabricated address. Two matching lock scripts is a `500`, not a guess.
+- A party a protocol NAMED by its whole lock hash (a `.cell` name of data layout 4, lane
+  "protocol drift", V) carries that `lockHash` and its lock's exact `address` (no prefix resolve;
+  `null` only when no lock script is known for it), and `lockHashPrefix` is `null`. A holder named
+  by 20 bytes and by its whole hash in one transaction is one party (the indexer merges them). The
+  action's metadata (`dotcell` `from`, `to`, `manager`, `seller`, `buyer`, `managerFrom`,
+  `managerTo`) names a layout 3 party by `0x` and 40 hex digits, a layout 4 party by 64.
 - `roles` lists what the protocol said the party did (`owner_from`, `owner_to`, `manager_to`);
   empty for a plain cell participant.
 - A named party that held no cell has `ckbDelta` and `usedDelta` of exactly `"0"` — that zero is
@@ -270,13 +276,13 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 
 Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
 
-Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version.
+Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version. The versions of an id that can have two live cells, an m-NFT token's and (since the protocol drift round's lane S) a did:ckb item's, a `.bit Cell`'s and a `.bit` account's, may hold two live versions, and the item's row is held to them as the token's always was (a live row's owner holds one of them; a row not live, or frozen, may stand beside one); every other item's versions hold at most one live version (a second is a 500 naming the item).
 
 Where `action` comes from differs by standard (second fix round of the object lane, READ-M2 M2-1). For `.bit`, `.bit Cell` and did:ckb it is the action the indexer recorded on the created out point; for `.cell` the indexer records the name's own `dotcell` actions (`protocolActions`) and the route reads them. For a Spore and an m-NFT the store records no action: the route classifies the transaction from the item's cells in it, a cell created and none consumed `mint`, one consumed and one created `transfer`, one consumed only `burn`; it never says `update` for them. A classified `transfer` therefore says only that the cell was spent and made again: whether anyone received it is `versionDiff.ownerChanged` (the lock compared), and the page calls it a transfer only where that is `true`.
 
 Two reads the versions route now makes (READ-M2 M2-7): each version's recorded action, so an identity out point with no action byte is a 500 naming the item and the transaction; and, for a did:ckb version whose data changed (`versionDiff.handleChanged`), both documents out of the local CKB store reader (the CKB node database the configuration names), so a version whose transactions that store does not hold, or an API running without the reader, is a 500 naming the store, where the route answered before the field was added. A version that no lifecycle transaction created is a 500 too; the versions and the lifecycle are read from the same out-point rows, so it guards the route's own invariant and no store the indexer writes reaches it.
 
-Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
+A cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) lists every Spore of the cluster that is live as the read last read it, a frozen one too (its row's `unread` mark): a row's `txHash`, `outputIndex`, `ownerAddress` and lock fields are those of the Spore's live cell, or, for a frozen Spore, of the last cell the read read, which the transaction its mark names spent (protocol drift round, lane U). Each row of a cluster's gallery carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
 
 A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/genetics`) is the `id` its content states beside its DNA, where the content is JSON and that `id` is a JSON integer of 64 bits (`u64` or `i64`), as an exact decimal string: the DOB protocols define no number, and the page titles the object "collection name #number" by it. An `id` that is a JSON string is no number: the genetics answer states it as it stands in `idText` (`null` otherwise; it was sent in `number`, so `"2730"` and `2730` read alike), and the page quotes it in the DNA heading, never after a "#". Any other `id` is neither: a float, an integer past 64 bits, `null`, a bool, an array, an object; so is a content that is not JSON or states no `id`, and every object that is not a DOB.
 
@@ -395,7 +401,9 @@ A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/geneti
   name's own `dotcell` actions' coarse action, by the precedence `mint` > `recycle` > `burn` >
   `transfer` > `renew` > `update`: `register`, `register_subname` and `takeover` are `mint`,
   `transfer` and `buy` `transfer`, `renew` `renew`, `recycle` `recycle`, `list`, `cancel_sale`,
-  `edit_records`, `edit_manager` and `touch` `update`; or `update` for a ring neighbour the
+  `edit_records`, `edit_manager`, `touch`, `unread` (a transaction made the name's cell one the
+  read refuses) and `expiry_decrease` (the expiry went down while the owner stayed) `update`; or
+  `update` for a ring neighbour the
   transaction rewrote, named by a registration or recycle or recorded as an unattributed
   `ring_relink`, which is a row of its own when it is the transaction's only `dotcell` action);
   each once, in the order `mint`, `transfer`, `burn`, `recycle`, `renew`, `update` (the enum's).
@@ -430,11 +438,30 @@ A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/geneti
   page** of its live sub-names: `children` (at most 50), `childrenHasMore`, `childrenNextCursor`.
   `sale` is set when the owner prefix is a Sale Lock instance's (the indexer's rule: a lock with
   the Sale Lock's code whose args are `seller32 ‖ price`), null otherwise; a lock with that code
-  and args that are no sale is not a listing, and `owner` is that lock as it is
+  and args that are no sale is not a listing, and `owner` is that lock as it is.
+  `layoutVersion` is the name's data layout (3 or 4) and `firstByte` the name cell's first byte as
+  the chain has it (`0x03`, `0x04`, `0x83`, `0x84`): its low seven bits are the layout, its high
+  bit is kept as the chain has it, what it means not known (lane "protocol drift", V; additive:
+  every other field answers a layout 3 name as before)
 - `PartyRef` (a `.cell` name's owner, manager and sale seller) — `hashPrefix`, `lockHash`,
   `address`, and `lockScriptName`, the registry's name for the party's lock code hash, the one
   name every route gives a lock's registry name (it was `scriptName`, the word a type call and a
-  code cell keep)
+  code cell keep). A party is answered at the width the name's data stores it: under data layout
+  3 the first 20 bytes of its lock hash (`hashPrefix`), with `lockHash` and `address` the one
+  known lock they begin (`null` when none is); under layout 4 the whole lock hash (`lockHash`),
+  `address` its lock's exact address (`null` only when no lock script is known for it) and
+  `hashPrefix` its first 20 bytes, the owner index's key under both layouts. The same holds for
+  the names list's `ownerLockHash` / `ownerAddress` / `ownerHashPrefix`. A holder row of
+  `…/holders` is keyed by the 20 bytes under both layouts and resolves them to the one known
+  lock they begin
+- `…/protocol` of a `.cell` name: each version's `fields` are the parser's table of that
+  version's layout (`DotCellLayout::table`): `firstByte` [0,1) (it was `layoutVersion` while the
+  read knew layout 3 alone), `recordsHash`, `nextId`, `expiredAt`, `owner` and `manager`
+  ([58,78) and [78,98) under layout 3, [58,90) and [90,122) under layout 4), `label`; `decoded`
+  carries `layoutVersion`, `firstByte` and `owner` / `manager` as `PartyRef`s; `recordEdits`'
+  `last.editor` is the manager of the version the newest edit consumed, at that version's width,
+  and `editorRun` counts a layout 3 manager and the layout 4 manager its 20 bytes begin as one
+  party
 - `CursorPaginatedResponse<DotCellNameRef>` — `…/children`: `identityId`, `label`, `name`
 
 **`.cell` sub-names**
@@ -674,21 +701,21 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
 
 ### cells (crates/api/src/routes/cells.rs)
 
-| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                         |
-| ------ | ------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                            |
-| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                         |
-| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                               |
-| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                               |
-| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                         |
-| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                           |
-| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                    |
-| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                |
-| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself |
-| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                     |
-| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                         |
-| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                   |
-| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor). A name's owner is the first 20 bytes of its owner's lock hash, so this is a prefix seek on the address's own lock hash       |
+| Method | Path                                             | Handler                      | Purpose                                                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------ | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/live-summary`                     | `get_live_cell_summary`      | Exact O(1) live-cell class/data counts at a verifiable canonical tip                                                                                                                                                                                                                                                             |
+| GET    | `/api/v1/cells/live`                             | `list_live_cells`            | List live cells with optional lock/type/type_code_hash filters (cursor)                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/cells/by-script`                        | `list_cells_by_script`       | List cells matching a script reference (`code_hash`, `hash_type`, `script_kind=lock\|type\|both`)                                                                                                                                                                                                                                |
+| GET    | `/api/v1/cells/{tx_hash}/{output_index}`         | `get_cell`                   | Get cell detail (live or consumed) including data/dep_group/code_cell_of/DAO info                                                                                                                                                                                                                                                |
+| GET    | `/api/v1/addresses/top`                          | `get_top_addresses`          | Top addresses by balance (warmup cache)                                                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/addresses/active`                       | `get_active_addresses`       | Most-active addresses in last N `days` (warmup cache)                                                                                                                                                                                                                                                                            |
+| GET    | `/api/v1/addresses/{addr}`                       | `get_address`                | Address summary (balance, used_capacity, live_cells_count, lock_script info)                                                                                                                                                                                                                                                     |
+| GET    | `/api/v1/addresses/{addr}/transactions`          | `get_address_transactions`   | List recent transactions for an address (cursor)                                                                                                                                                                                                                                                                                 |
+| GET    | `/api/v1/addresses/prefix/{prefix}/transactions` | `get_prefix_transactions`    | List the transactions a protocol NAMED a 20-byte lock-hash prefix in without it holding a cell (cursor) — the `addr_txs_by_prefix` half of an address's history, read as itself                                                                                                                                                  |
+| GET    | `/api/v1/addresses/{addr}/tokens`                | `get_address_tokens`         | List token balances for an address (cursor)                                                                                                                                                                                                                                                                                      |
+| GET    | `/api/v1/addresses/{addr}/holdings`              | `address_holdings::holdings` | Exact current physical holdings and six-class live-cell capacity totals                                                                                                                                                                                                                                                          |
+| GET    | `/api/v1/addresses/{addr}/cells`                 | `address_holdings::cells`    | Current physical cells, optionally filtered by class before cursor pagination                                                                                                                                                                                                                                                    |
+| GET    | `/api/v1/addresses/{addr}/dotcell-names`         | `get_address_dotcell_names`  | List the `.cell` names this address owns (cursor): a seek of the owner index by its lock hash's first 20 bytes, keeping a layout 4 name only when its whole owner is that lock hash. Each row carries `unread`, the name's unread mark in the row form every list row carries (`{blockNumber, txIndex}`), `null` for a read name |
 
 **Params**
 
@@ -774,6 +801,25 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
 - `CellDetailResponse` — full cell detail with `lock`/`type_script` (`ScriptResponse`), `data`, `data_analysis`, `dep_group_items`, `code_cell_of: Vec<CodeCellScript>`, `dao_info: Option<DaoInfo>`, `used_capacity_breakdown: OccupiedCapacityBreakdown`, and the cell's class as the transaction detail serves it:
   - `address: string` — always the owner's address: every lock has one, whatever the length of
     its args (RFC 0021 sets no length limit).
+  - `unreadable` — set when the cell is under an item protocol's type script and the protocol's
+    one read refused it (its `display` is then `null`: an ordinary cell): `protocolCode`,
+    `protocol`, `reasonCode`, `detail`, `reason` (the words of the stored codes,
+    `ckbadger_store::unread::reason_words`) and `infrastructure` (the DAS root AccountCell), from
+    the read the route runs and held to the store's record of it (a disagreement is a 500 naming
+    the cell); `null` otherwise. An address's cell rows (`/addresses/{addr}/cells`) answer the
+    same. An item whose successor is such a cell is frozen at its last readable state: its
+    answers carry `unread` (`blockNumber`, `txIndex`; on an item's detail also `txHash` and
+    `cells`, that transaction's outputs the read refused with their reasons), its collection's
+    detail `unreadCount`, and its feed reads that transaction as `unread`, never a burn or a
+    recycle (protocol drift round, lane U). A transaction that creates a readable cell of the
+    item while it is frozen reads as the indexer recorded it, by the indexer's way-back rule
+    (`protocol_cell::reads_back_with_consumed_side`) over the cells the read refused that the
+    transaction consumed (any under the created cell's type script, not only the freeze's): with
+    the frozen state as its consumed side (a transfer of a Spore or an m-NFT token, given up by
+    the frozen cell's holder) when it consumes such a cell and no readable cell of the item, else
+    as its own cells show. A second freeze of a frozen item reads `unread` too, the item's mark
+    staying the first freeze's. A pending transaction of the tx-pool mirror that reads a frozen
+    item back reads the same way, from the item's row.
   - `typeCellType: string` — always present: the cell's class by its type script
     (`transaction_structure::cell_type`),
     `plain | sudt | xudt | xudt_compatible | <registry slug> | typed` — the
@@ -798,6 +844,14 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     whose data names no file has no display either. `dataAnalysis.deterministic` decodes such a
     cell by no protocol (the `.bit` AccountCell's byte map excepted, which says the cell names
     no account).
+  - A `.cell` name cell the read reads: `dataAnalysis.deterministic.kind` is `dotcell_name`
+    (`dotcell_ring_root` for the ring root), its segments the parser's table of the cell's layout
+    (`DotCellLayout::table`, lane "protocol drift", V): `first_byte` [0,1), whose value says the
+    byte, its layout and its high bit as they are (`0x84: layout 4, high bit 1`; it was
+    `layout_version`, `3`), `records_hash`, `next_id`, `expired_at`, then under layout 3
+    `owner_hash20` [58,78) and `manager_hash20` [78,98), under layout 4 `owner_lock_hash` [58,90)
+    and `manager_lock_hash` [90,122), then `label`. A cell under the Cells Account type script
+    whose first byte the read does not know is an ordinary cell with its `unreadable` answer.
   - A Nervos DAO cell: `dataAnalysis.deterministic.kind` is `dao_deposit_cell` (8 zero bytes),
     `dao_withdraw_request_cell` (8 bytes naming its deposit's block) or `dao_unspendable_cell`
     (any other length, lane X7: one `data` segment over its bytes, none when it holds none), the
@@ -812,6 +866,20 @@ could trail `total` on `/transactions` and `/cells/live` by that block.)
     `nameBy` (the pair's hash type where it is not the registry's reference for this code),
     `codeHash`, `hashType`, `deploymentTypeHash` (omitted for a cell with no type script) and
     `deploymentDataHash`.
+  - `codeCell.typeIdVersions[]` — the Type ID lineage of the code cell's binary: each code cell of
+    each Type ID the binary was deployed under, with its version, block and `registered`, whether
+    the registry lists that version for the Type ID's family (a registered Type ID's family is its
+    registration's, an unregistered one's the version's own; listed AND a version of that family:
+    `utils::is_registered_for_reference`, the one decision since the protocol drift round's lane
+    X; `false` for a binary the chain delivered under the Type ID that the registry does not list,
+    and for another family's binary), and `otherFamily`: `{familyId, familyName}`, the binary's
+    family by the family rule (the registry's, or the first registered Type ID's to deploy it),
+    where the Type ID is a registered one of another family than the binary's (lane X's rule,
+    `utils::other_family`), `null` otherwise (`familyName` is never null as built). It says whose
+    the binary is; it does not say whether the registry lists that binary. So USDI Asset's testnet code cell (its Type ID ran the
+    xUDT binary `0x50bd8d66…1b95` from block 15,069,956, then its own) has, for the xUDT binary,
+    `"registered":false,"otherFamily":{"familyId":"xudt","familyName":"xUDT"}`, and for its own
+    binary `"registered":true,"otherFamily":null`.
 - `AddressResponse` — lock_script_hash, balance, used_capacity, lock_script (`ScriptResponse`) + `lock_script_info: LockScriptInfo`, the name of the code the lock's pair (code hash, hash type) runs, with its `nameBy`: a lock whose pair runs no code the registry names has none, whatever another hash type of its code hash is named (`deprecated` reflects the pair's label, e.g. an address on a superseded ACP deployment reports `true`).
   `address` is always the canonical lowercase RFC-0021 encoding of the lock script on the serving
   network — never the raw input echoed back. Every address route and the search take an address
@@ -963,7 +1031,8 @@ outpoint history. Broken index targets, inconsistent balance aggregates, or
 contradictory item evidence are errors, not partial totals. No store is written.
 
 These physical counts deliberately exclude protocol-named `.cell` rights held
-through an owner/manager lock-hash prefix. Keep `/addresses/{addr}/dotcell-names`
+through the owner/manager a name's data names (the first 20 bytes of a lock hash
+under data layout 3, the whole lock hash under layout 4). Keep `/addresses/{addr}/dotcell-names`
 as a separate named-rights view; do not add its cells/capacity to this partition.
 
 Address transaction rows expose required `cycles: number|null` and
@@ -1845,6 +1914,13 @@ disabled or empty state. A point lookup still returns not found.
   (registry 14, fix round P1).
   Every deployment-scoped field describes **the queried pair**, never a sibling deployment
   that happens to share the same bytecode, nor the code hash by another hash type:
+  `registered` is whether the registry lists the binary the pair resolves to (`codeHash`) for
+  the pair's family (`familyId`, above), by the one decision of the family detail's versions,
+  below; `null` where the pair resolves to no one binary. `otherFamily` is that binary's family,
+  by the family rule (the registry's, or the first registered Type ID's to deploy it), where it
+  is another family's than the pair's (a registered Type ID running another family's binary:
+  `{familyId, familyName}`), `null` otherwise and where the pair resolves to no one binary. It
+  says whose the binary is; it does not say whether the registry lists that binary.
   `cellsCount`/`liveCellsCount`/`ownedCapacitySum`/`ownedKnowledgeSum` (cells ever and live whose
   lock or type script is exactly the pair, as lock plus as type) and `scriptKind` come from the
   pair's own `script_reference_info` row (zero when the pair has no indexed usage), and `codeCellTxHash`/`codeCellOutputIndex`/`codeCellsLiveCount`/`codeCellsTotal`
@@ -1853,7 +1929,29 @@ disabled or empty state. A point lookup still returns not found.
   ambiguous references too, from the reference's own record.
 - `CodeCellResponse` — `tx_hash`, `output_index` (option of either)
 - `CodeCellsResponse` — `code_cells: Vec<CodeCellEntry>`, counts, optional `resolved_version_hash`, optional ambiguity
-- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). `category` is the
+- `ScriptFamilyDetailResponse` — family + `versions` (from `crate::response`). Each version's
+  `registered` is whether the registry lists it for this family: it is registered under a hash
+  type (the list `/hardforks` states as a marker's `hashTypes`) AND it is a version of this
+  family (`utils::is_registered_for_reference`, the one decision since the protocol drift round's
+  lane X; for a family's own versions the second half always holds). `false` for a binary the
+  chain delivered under the family's Type ID that the registry does not list, a version of the
+  family by its Type ID lineage (`apply_type_id_lineage`: its family, its code cell, its block, no
+  registered reference), observed on chain and not in the registry. `versions` lists the family's
+  own binaries only. `binariesOfOtherFamilies` lists the binaries the family's registered Type IDs
+  ran that are another family's versions (or of no family), in chain order per binary, each
+  `{versionHash, familyId, familyName, typeScriptHash, blockNumber}`: the binary, its own family
+  (the registry's, or the first registered Type ID's to deploy it; `null` for none), the Type ID
+  of this family that ran it and the block whose code cell under that Type ID held it; such a
+  binary is no version of this family, and the Type ID is counted and named in this family
+  whatever it runs (lane X). Empty for most families; on testnet USDI Asset's answers
+  `[{"versionHash":"0x50bd8d66…1b95","familyId":"xudt","familyName":"xUDT","typeScriptHash":"0xcc9dc33e…7037","blockNumber":15069956}]`.
+  Each version also carries `deployedUnderOtherFamilies`: the registered Type IDs of other
+  families that deployed this binary, in chain order, each `{typeScriptHash, familyId,
+familyName, blockNumber}` (the Type ID; its family, the registration's, and that family's name;
+  the block whose code cell under it held the binary); the binary stays this family's version (on testnet xUDT's
+  binary answers `[{"typeScriptHash":"0xcc9dc33e…7037","familyId":"usdi-asset","familyName":"USDI
+Asset","blockNumber":15069956}]`), `[]` for a binary no other family's registered Type ID
+  deployed. `category` is the
   family's category as the store holds it: the label label import wrote, from the bundled registry
   (`docs/metadata/scripts/`) with the operator's overlay over it
   (`<work_dir>/metadata/scripts/*.toml`); always sent, `null` for a family that has none. The
@@ -1887,6 +1985,70 @@ disabled or empty state. A point lookup still returns not found.
 - `ScriptUsageResponse` — totals + `by_deployment: Vec<DeploymentUsage>`
 - `ScriptCapacityHistoryChartResponse` for the two capacity history routes: the `StackedAreaChartResponse` below, `historyPeak` and `firstDay`, both the history's, whatever day the window opens (`null` for an answer of no day). `historyPeak` is the first day of the history holding the greatest CKB (`capacity`), exact, read over every day from the history's first day through the answer's last day: a window that ends at the last complete day (`days`, or no `to`) states the unranged answer's peak, and a window that ends before it the history's peak through its last day (no later day is read). It was `totalPeak`, the window's own first greatest day, which a script page stated as the script's peak (code review 2026-12-04, S1). `firstDay` is the answer's first day where the window opens at or before it, and an earlier day where the window opens inside the history, so a reader knows whether the answer's first day is the history's beginning or only the window's edge.
 - `StackedAreaChartResponse` (from statistics) for capacity history charts. Each day's `values` carry `occupiedCapacity`, `freeCapacity` and `capacity`, the whole its cells hold, all three stated by the route (`held_point` in `asset_calendar.rs`, the free part by the one helper `utils::assets::free_part`, which refuses an occupied part under zero or above the whole, the day failing with its date and its operands), so a page sums nothing; the series are `occupiedCapacity` ("Occupied") and `freeCapacity` ("Free"), from one helper (`held_series`). They were `used` and `unused` (part B, the third read's S4: one name for a held point's parts on every route, as the token history and the cell versions name them).
+
+---
+
+### protocol_reads (crates/api/src/routes/protocol_reads.rs)
+
+| Method | Path                     | Handler              | Purpose                                                                                                   |
+| ------ | ------------------------ | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/protocol-reads` | `get_protocol_reads` | The protocols this explorer reads as items on this network, and the binary each registered reference runs |
+
+**Responses**
+
+- `ProtocolReadsResponse` — `network` (this API's, `mainnet` or `testnet`) and `protocols`, one
+  per item protocol the registry deploys on the network, by `familyId` (its registry file stem,
+  the family label import writes). The set is the indexer's own: the registry's protocol pairs of
+  the network (`PROTOCOL_REGISTRY.protocol_pairs_on`) whose cells the indexer's classifier
+  (`sync::classify_type_script_semantic_tag`) tags with an item protocol
+  (`CellSemanticTag::is_item_protocol`): Spore, Cluster, m-NFT issuer / class / token, did:ckb,
+  `.bit Cell`, `.bit` AccountCell, `.cell` name. Each protocol's `references` are the pairs the
+  registry registers for it there (`codeHash`, `hashType`; `type` first, then by hash type in VM
+  order and by code hash), each with the `binary` it runs:
+  - by `type`: the binary the indexer binds the Type ID to (`script_reference_to_version`, written
+    only from Type ID lineage), with `registered` (whether the registry lists the binary for the
+    protocol's family: listed AND a version of that family, `utils::is_registered_for_reference`,
+    the one decision the family detail's versions read; `false` for a binary the registry lists
+    nowhere and for another family's binary), its `familyId` (its version row's: the protocol's
+    for a binary the registry lists nowhere, another family's for that family's binary), its
+    `otherFamily` (the binary's family in the shape every answer stating a binary's `registered`
+    gives it: `{familyId, familyName}` of another family's binary, by the family rule, the
+    registry's or the first registered Type ID's to deploy it, `null` otherwise and for a
+    data-hash reference; it does not say whether the registry lists that binary) and its
+    `codeCell`
+    (`txHash`, `outputIndex`: the live code cell under the Type ID that holds it; `blockNumber`: the
+    block that created that cell, the version's last `type_id_deployments` entry under the
+    reference). `binary` is `null` where the Type ID is bound to nothing (no live code cell under it
+    on this network: never deployed here, or retired). A binding whose live code cell is missing or
+    holds another binary, and a bound version with no row or no deployment under the reference, are
+    the store contradicting itself: a 500 naming the reference;
+  - by a data hash type: the reference itself, a binary the registry lists by definition
+    (`registered: true`, `codeCell: null`). A binary pair runs alike on either network, so a
+    protocol's data-hash references include the binaries the registry validates for the other
+    network's deployment; a store of this network holds no version row for those (`familyId:
+null`).
+
+  A Type ID reference running a binary the registry does not list is one the chain upgraded after
+  the registry was written, and one running another family's binary runs code the protocol's
+  registry entry does not name: either way this explorer's reading of the protocol's cells was
+  written against the registered binaries and has not been checked against it (`ckbadger verify`
+  F11 `protocol_binaries_registered`, whose finding says which of the two). Read only, from existing rows; the request's read view is
+  pinned as every store route's.
+
+  Each protocol also answers (protocol drift round, lane U) `unreadableCells`, the cells under its
+  type scripts its read refused, from the unreadable-protocol markers (`object_outpoints` kind
+  0x05; the DAS root AccountCell is infrastructure, not one): `total` (ever), `live` (no
+  `consumed_cells` row), `first` and `last` by position (`blockNumber`, `txIndex`, `txHash`,
+  `outputIndex` and the reason), `byReason` (one entry per reason code and detail: the reason by
+  `protocolCode`, `protocol`, `reasonCode`, `detail` and its words `reason`
+  (`ckbadger_store::unread::reason_words`), `total`, `live`, `firstLive`); and `unreadItems`, its
+  items at their last readable state (a transaction made their cell one the read refuses: the
+  unread mark), the sum of the collection aggregates' `unread_count` that count its items (Spores:
+  every cluster aggregate, the clusterless Spores' included; m-NFT tokens: every class aggregate;
+  each identity standard its own), `null` for Cluster, m-NFT issuer and m-NFT class, which no
+  aggregate counts. The markers are walked in pages of 1,000 (one position read and one spend read
+  a page); the cost is linear in the markers (`ckbadger verify` F12 `protocol_cells_readable`,
+  `ckbadger status` and the TUI read this answer).
 
 ---
 

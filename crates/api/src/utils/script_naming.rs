@@ -352,6 +352,35 @@ impl<'a> ScriptNamer<'a> {
             .and_then(|family_id| registry.families.get(family_id));
         version_words(version_hash, version, family)
     }
+
+    /// The family of a binary a pair runs, where it is not the pair's
+    /// family ([`other_family`]): only a `type` pair is a Type ID; read from
+    /// the registry this namer loads once a request.
+    pub fn other_family(
+        &mut self,
+        version_hash: &[u8],
+        version: &ScriptVersionInfo,
+        reference: &[u8],
+        hash_type: u8,
+    ) -> anyhow::Result<Option<crate::response::OtherFamilyResponse>> {
+        if hash_type != 1 {
+            return Ok(None);
+        }
+        if self.registry.is_none() {
+            self.registry = Some(ScriptRegistry::load(self.store)?);
+        }
+        let registry = self
+            .registry
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the script registry was not loaded"))?;
+        other_family(
+            version_hash,
+            version,
+            reference,
+            &registry.membership,
+            &registry.families,
+        )
+    }
 }
 
 /// THE name of a family, as every reader prints it (lane I6B fix round, R9):
@@ -426,6 +455,185 @@ pub fn version_words(
             }))
         }
     }
+}
+
+/// The hash type bytes in VM order: `type` (resolved by Type ID), then the
+/// data-hash forms by the CKB-VM version they run on (`data1`, `data2`,
+/// `data`). The order of `/hardforks`' lanes and of a version's registered
+/// hash types ([`registered_hash_types`]).
+pub const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
+
+/// The hash types the registry registers a version under: the forms of its
+/// `registered_references` (label import is their one writer; chain
+/// observations never add one), each hash type once, in [`HASH_TYPE_LANES`]
+/// order. Empty for a binary the registry does not name: one the chain
+/// delivered under a registered Type ID (the indexer's Type ID lineage gives it
+/// a version row, its family, the deployment block and the reference's
+/// binding, and no registration: `apply_type_id_lineage`), and one of no family.
+///
+/// A form whose byte is no CKB hash type is a row no writer makes (label
+/// import writes the registry's hash type labels' bytes): refused, naming the
+/// version, so that "registered" ([`is_registered_version`]) and these hash
+/// types cannot disagree.
+pub fn registered_hash_types(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+) -> anyhow::Result<Vec<&'static str>> {
+    for (reference, form) in &version.registered_references {
+        anyhow::ensure!(
+            HASH_TYPE_LANES.contains(form),
+            "script version 0x{} registers the reference 0x{} by the byte {form}, which is no \
+             CKB hash type",
+            hex::encode(version_hash),
+            hex::encode(reference)
+        );
+    }
+    HASH_TYPE_LANES
+        .iter()
+        .filter(|lane| {
+            version
+                .registered_references
+                .iter()
+                .any(|(_, form)| form == *lane)
+        })
+        .map(|lane| {
+            hash_type_to_string(*lane)
+                .ok_or_else(|| anyhow::anyhow!("hash type lane {lane} has no label"))
+        })
+        .collect()
+}
+
+/// THE decision whether the registry names a script version (protocol drift
+/// round, lane W): it is registered under at least one hash type
+/// ([`registered_hash_types`], whose list `/hardforks` states as a marker's
+/// `hashTypes`, so the two read one rule). A version the chain delivered under
+/// a registered Type ID and the registry does not list is not: it carries its
+/// family's name and is counted with its family, but no one has read the
+/// registry's entry for it, and the explorer's reading of the protocol's cells
+/// was written against the binaries the registry lists.
+pub fn is_registered_version(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+) -> anyhow::Result<bool> {
+    Ok(!registered_hash_types(version_hash, version)?.is_empty())
+}
+
+/// THE decision whether the registry names a script version for the reading
+/// of the family of a reference that runs or ran it (protocol drift round,
+/// lane X): the version is registered ([`is_registered_version`]) and is a
+/// version of that family. `reference_family` is the reference's family by
+/// the family rule (`ScriptFamilyMembershipIndex`): a registered Type ID's
+/// registration, whatever it runs; an unregistered reference's, the family of
+/// what it runs (so the version's own). A registered Type ID of family F
+/// running a binary the registry lists only under family G is not registered
+/// for F: the code F's cells run is not the code F's reading was written
+/// against. `/protocol-reads` (and through it verify F11), a family's
+/// versions, a code cell's Type ID lineage and the lookup all read it.
+pub fn is_registered_for_reference(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    reference_family: Option<&str>,
+) -> anyhow::Result<bool> {
+    Ok(is_registered_version(version_hash, version)?
+        && version.family_id.is_some()
+        && version.family_id.as_deref() == reference_family)
+}
+
+/// One deployment of a binary under a registered Type ID of a family that is
+/// not the binary's (protocol drift round, lane X): a fact the chain states
+/// and both rows record (the version row's `type_id_deployments`, the
+/// reference's registration). The family rule keeps the binary its family
+/// and the reference its registration's; this names where they part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeploymentAcrossFamilies {
+    pub version_hash: Vec<u8>,
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub version_family: Option<String>,
+    pub type_script_hash: Vec<u8>,
+    /// The registered Type ID's family (its registration's).
+    pub type_id_family: String,
+    pub block_number: i64,
+}
+
+/// THE rule of a binary and a Type ID of two families (lane X): where
+/// `reference` is a registered Type ID (observed) whose family is not the
+/// family of the binary `version`, that Type ID's family and the binary's
+/// (`None` for a binary of no family); else `None`. Every answer that tells
+/// the two apart reads it: [`deployments_across_families`] (a family's
+/// `binariesOfOtherFamilies`, a version's `deployedUnderOtherFamilies`) and
+/// [`other_family`] (an answer's `otherFamily`).
+pub fn family_across<'a>(
+    version: &'a ScriptVersionInfo,
+    reference: &[u8],
+    membership: &'a ScriptFamilyMembershipIndex,
+) -> Option<(&'a str, Option<&'a str>)> {
+    let type_id_family = membership.registered_type_id_family(reference)?;
+    let version_family = version.family_id.as_deref();
+    (version_family != Some(type_id_family)).then_some((type_id_family, version_family))
+}
+
+/// THE list of [`DeploymentAcrossFamilies`] of `versions` (every version
+/// row), in their order and each row's deployments' (chain) order: a family
+/// page reads it both ways, the binaries its registered Type IDs ran that are
+/// other families', and, for each of its versions, the other families'
+/// registered Type IDs that deployed it.
+pub fn deployments_across_families(
+    versions: &[(Vec<u8>, ScriptVersionInfo)],
+    membership: &ScriptFamilyMembershipIndex,
+) -> Vec<DeploymentAcrossFamilies> {
+    versions
+        .iter()
+        .flat_map(|(version_hash, version)| {
+            version
+                .type_id_deployments
+                .iter()
+                .filter_map(move |(reference, block)| {
+                    let (type_id_family, version_family) =
+                        family_across(version, reference, membership)?;
+                    Some(DeploymentAcrossFamilies {
+                        version_hash: version_hash.clone(),
+                        version_family: version_family.map(str::to_string),
+                        type_script_hash: reference.clone(),
+                        type_id_family: type_id_family.to_string(),
+                        block_number: *block,
+                    })
+                })
+        })
+        .collect()
+}
+
+/// An answer's `otherFamily` for the binary `version` (`version_hash`) run by
+/// `reference` (protocol drift round, lane U, sixth dispatch): the binary's
+/// family and its name where [`family_across`] holds (the reference is a
+/// registered Type ID of another family than the binary's), `None`
+/// otherwise. So an answer whose `registered` is `false` says whether the
+/// binary is another family's (this) or one the registry lists nowhere
+/// (`None`). A binary of no family is no family's, other or not (`None`: the
+/// registry lists no binary without giving it a family, and the Type ID
+/// lineage gives every binary a registered Type ID deploys one, so such a
+/// binary is listed nowhere). A family with no row is the store
+/// contradicting itself: refused, naming it.
+pub fn other_family(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    reference: &[u8],
+    membership: &ScriptFamilyMembershipIndex,
+    families: &HashMap<String, ScriptFamilyInfo>,
+) -> anyhow::Result<Option<crate::response::OtherFamilyResponse>> {
+    let Some((_, Some(family_id))) = family_across(version, reference, membership) else {
+        return Ok(None);
+    };
+    let family = families.get(family_id).ok_or_else(|| {
+        anyhow::anyhow!(
+            "binary 0x{} is family {family_id}'s, which has no family row",
+            hex::encode(version_hash)
+        )
+    })?;
+    Ok(Some(crate::response::OtherFamilyResponse {
+        family_id: family_id.to_string(),
+        family_name: Some(family_name(family).to_string()),
+    }))
 }
 
 #[cfg(test)]
@@ -665,5 +873,114 @@ mod tests {
                 assert_eq!(names.name(&copy, hash_type).unwrap(), None);
             }
         }
+    }
+
+    /// Protocol drift round, lane W: whether the registry names a version and
+    /// the hash types it registers it under are one rule. A version the chain
+    /// delivered under a registered Type ID (the lineage's row: its family, its
+    /// deployment, no registration) has no hash type and is not registered; a
+    /// registered one lists each form's hash type once, in lane order; a form
+    /// whose byte is no CKB hash type is refused rather than dropped (dropped,
+    /// the list would be empty while the version holds a form).
+    #[test]
+    fn registered_is_exactly_a_version_with_a_registered_hash_type() {
+        let reference = [0xd9; 32];
+        let binary = [0xe4; 32];
+        let observed = ScriptVersionInfo {
+            version_hash: binary.to_vec(),
+            family_id: Some("dotcell-account".into()),
+            type_id_deployments: vec![(reference.to_vec(), 23_201_400)],
+            canonical_reference_hash: Some(reference.to_vec()),
+            canonical_hash_type: Some(1),
+            ..Default::default()
+        };
+        assert!(registered_hash_types(&binary, &observed)
+            .unwrap()
+            .is_empty());
+        assert!(!is_registered_version(&binary, &observed).unwrap());
+
+        let registered = ScriptVersionInfo {
+            registered_references: vec![
+                (binary.to_vec(), 0),
+                (binary.to_vec(), 2),
+                (reference.to_vec(), 1),
+                (binary.to_vec(), 4),
+            ],
+            ..observed.clone()
+        };
+        assert_eq!(
+            registered_hash_types(&binary, &registered).unwrap(),
+            vec!["type", "data1", "data2", "data"]
+        );
+        assert!(is_registered_version(&binary, &registered).unwrap());
+
+        let malformed = ScriptVersionInfo {
+            registered_references: vec![(reference.to_vec(), 3)],
+            ..observed
+        };
+        let error = is_registered_version(&binary, &malformed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("by the byte 3"), "{error}");
+        assert!(error.contains(&hex::encode(binary)), "{error}");
+        assert!(registered_hash_types(&binary, &malformed).is_err());
+    }
+
+    /// Lane X: a version is registered for a reference's family only when it
+    /// is registered and is that family's; the testnet shape (USDI Asset's
+    /// registered Type ID running the xUDT binary the registry lists under
+    /// xUDT) is one deployment across families, listed once, from the rows.
+    #[test]
+    fn registered_for_a_reference_is_registered_for_its_family_and_crossings_are_listed() {
+        let xudt_type_id = [0x25; 32];
+        let usdi_type_id = [0xcc; 32];
+        let xudt_binary = [0x50; 32];
+        let usdi_binary = [0x28; 32];
+        let xudt = ScriptVersionInfo {
+            version_hash: xudt_binary.to_vec(),
+            family_id: Some("xudt".into()),
+            registered_references: vec![(xudt_type_id.to_vec(), 1)],
+            type_id_deployments: vec![
+                (xudt_type_id.to_vec(), 10_000_000),
+                (usdi_type_id.to_vec(), 15_069_956),
+            ],
+            ..Default::default()
+        };
+        let usdi = ScriptVersionInfo {
+            version_hash: usdi_binary.to_vec(),
+            family_id: Some("usdi-asset".into()),
+            registered_references: vec![(usdi_type_id.to_vec(), 1)],
+            type_id_deployments: vec![(usdi_type_id.to_vec(), 15_880_637)],
+            ..Default::default()
+        };
+        assert!(is_registered_for_reference(&xudt_binary, &xudt, Some("xudt")).unwrap());
+        assert!(!is_registered_for_reference(&xudt_binary, &xudt, Some("usdi-asset")).unwrap());
+        assert!(!is_registered_for_reference(&xudt_binary, &xudt, None).unwrap());
+        assert!(is_registered_for_reference(&usdi_binary, &usdi, Some("usdi-asset")).unwrap());
+        let unlisted = ScriptVersionInfo {
+            registered_references: vec![],
+            ..usdi.clone()
+        };
+        assert!(
+            !is_registered_for_reference(&usdi_binary, &unlisted, Some("usdi-asset")).unwrap(),
+            "an unlisted binary is registered for no family"
+        );
+        let versions = vec![
+            (usdi_binary.to_vec(), usdi.clone()),
+            (xudt_binary.to_vec(), xudt.clone()),
+        ];
+        let membership =
+            ScriptFamilyMembershipIndex::new([&usdi, &xudt], std::iter::empty(), 20_000_000)
+                .unwrap();
+        assert_eq!(
+            deployments_across_families(&versions, &membership),
+            vec![DeploymentAcrossFamilies {
+                version_hash: xudt_binary.to_vec(),
+                version_family: Some("xudt".into()),
+                type_script_hash: usdi_type_id.to_vec(),
+                type_id_family: "usdi-asset".into(),
+                block_number: 15_069_956,
+            }]
+        );
     }
 }

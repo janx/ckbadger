@@ -1001,6 +1001,150 @@ pub struct PeersData {
     pub error: Option<String>,
 }
 
+/// `/protocol-reads` as the TUI and `ckbadger status` read it (lane "protocol
+/// drift", U, plan W-5): the parts their lines say.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReadsSummary {
+    pub protocols: Vec<ProtocolReadSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReadSummary {
+    pub family_id: String,
+    pub references: Vec<ProtocolReferenceSummary>,
+    pub unreadable_cells: UnreadableCellsSummary,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolReferenceSummary {
+    pub code_hash: String,
+    pub hash_type: String,
+    pub binary: Option<ProtocolBinarySummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolBinarySummary {
+    pub version_hash: String,
+    /// Whether the registry lists the binary for the protocol's family (lane
+    /// X: `registered` is for the reference's family).
+    pub registered: bool,
+    /// The binary's own family (its version row's): the protocol's for a
+    /// binary the registry lists nowhere (its Type ID lineage gave it the
+    /// family), another family's for a binary of that family; `null` for a
+    /// binary with no row.
+    pub family_id: Option<String>,
+    pub code_cell: Option<ProtocolCodeCellSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolCodeCellSummary {
+    pub block_number: i64,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableCellsSummary {
+    pub total: u64,
+    pub live: u64,
+    pub first: Option<UnreadableCellAtSummary>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadableCellAtSummary {
+    pub block_number: i64,
+    /// The protocol's name (`.cell name`, `Spore`, …).
+    pub protocol: String,
+}
+
+/// THE lines the TUI and `ckbadger status` say of the protocols this
+/// explorer reads as items: one naming, by protocol, how many cells the read
+/// refused (how many live) and the block of the first; one naming each item
+/// protocol's Type ID that runs a binary the registry does not list; one
+/// naming each that runs another family's binary (the binary's own family is
+/// not the protocol's: the registry, or the binary's first registered
+/// deployer, makes it that family's; lane X). None when there is none of
+/// these.
+pub fn protocol_read_lines(answer: &ProtocolReadsSummary) -> Vec<String> {
+    let mut lines = Vec::new();
+    let unreadable: Vec<String> = answer
+        .protocols
+        .iter()
+        .filter_map(|protocol| {
+            let cells = &protocol.unreadable_cells;
+            let first = cells.first.as_ref()?;
+            Some(format!(
+                "{} {} ({} live), the first at block {}",
+                first.protocol, cells.total, cells.live, first.block_number
+            ))
+        })
+        .collect();
+    if !unreadable.is_empty() {
+        lines.push(format!(
+            "Unreadable protocol cells: {}",
+            unreadable.join("; ")
+        ));
+    }
+    // A Type ID's binary the registry does not list for the protocol's
+    // family is one of two things, told apart by the binary's own family: the
+    // protocol's (or none), a binary the registry lists nowhere; another
+    // family's, that family's binary.
+    let mut unlisted: Vec<String> = Vec::new();
+    let mut other_family: Vec<String> = Vec::new();
+    for protocol in &answer.protocols {
+        for reference in protocol
+            .references
+            .iter()
+            .filter(|reference| reference.hash_type == "type")
+        {
+            let Some(binary) = reference
+                .binary
+                .as_ref()
+                .filter(|binary| !binary.registered)
+            else {
+                continue;
+            };
+            let created = binary
+                .code_cell
+                .as_ref()
+                .map(|cell| format!(" (code cell created at block {})", cell.block_number))
+                .unwrap_or_default();
+            match binary
+                .family_id
+                .as_deref()
+                .filter(|family| *family != protocol.family_id)
+            {
+                None => unlisted.push(format!(
+                    "{} Type ID {} runs {}{created}",
+                    protocol.family_id, reference.code_hash, binary.version_hash
+                )),
+                Some(family) => other_family.push(format!(
+                    "{} Type ID {} runs {family}'s binary {}{created}",
+                    protocol.family_id, reference.code_hash, binary.version_hash
+                )),
+            }
+        }
+    }
+    if !unlisted.is_empty() {
+        lines.push(format!(
+            "Binaries the registry does not list: {}",
+            unlisted.join("; ")
+        ));
+    }
+    if !other_family.is_empty() {
+        lines.push(format!(
+            "Binaries of another family: {}",
+            other_family.join("; ")
+        ));
+    }
+    lines
+}
+
 /// Recent window (seconds) bounding the hourly `/network/history` trend fetches so the API
 /// payload stays flat over time. 48h is generous versus the handful of visible trend bars.
 const PEERS_TREND_WINDOW_SECS: u64 = 48 * 3600;
@@ -1062,6 +1206,18 @@ impl TuiDb {
             out.reachable_history = h.points;
         }
         out
+    }
+
+    /// [`protocol_read_lines`] of the network's `/protocol-reads`; a failed
+    /// read is its one line.
+    pub async fn get_protocol_read_lines(&self) -> Vec<String> {
+        match self
+            .fetch_json::<ProtocolReadsSummary>("/protocol-reads")
+            .await
+        {
+            Ok(answer) => protocol_read_lines(&answer),
+            Err(error) => vec![format!("Protocol reads: {error}")],
+        }
     }
 
     /// GET `self.api_url + path` and decode JSON, mapping every failure to a String

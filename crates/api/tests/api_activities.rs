@@ -1780,6 +1780,7 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
     batch.put_identity(
         &[0xEE; 20],
         &ckbadger_store::types::IdentityEntry {
+            unread: None,
             standard: IdentityStandard::DotCell,
             owner_lock_hash: None,
             name: Some("owner.cell".to_string()),
@@ -1789,10 +1790,10 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
             extra: ckbadger_store::types::IdentityExtra::DotCell {
                 label: "owner".to_string(),
                 namespace_args: [0x5c; 20],
-                layout_version: 1,
+                first_byte: 1,
                 expired_at: 1_900_000_000,
-                owner_hash20: prefix,
-                manager_hash20: prefix,
+                owner: ckbadger_store::types::ParticipantId::LockPrefix(prefix),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix(prefix),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: vec![],
@@ -2831,6 +2832,7 @@ async fn identity_item_deltas_name_their_standard() {
         batch.put_item_outpoint(item, &created, index, &[byte; 20]);
     }
     let row = |standard, name: &str, extra| IdentityEntry {
+        unread: None,
         standard,
         owner_lock_hash: Some(lock_hash.to_vec()),
         name: Some(name.to_string()),
@@ -2870,10 +2872,10 @@ async fn identity_item_deltas_name_their_standard() {
             IdentityExtra::DotCell {
                 label: "verification".to_string(),
                 namespace_args: [0x06; 20],
-                layout_version: 1,
+                first_byte: 1,
                 expired_at: 1_900_000_000,
-                owner_hash20: [0x42; 20],
-                manager_hash20: [0x42; 20],
+                owner: ckbadger_store::types::ParticipantId::LockPrefix([0x42; 20]),
+                manager: ckbadger_store::types::ParticipantId::LockPrefix([0x42; 20]),
                 next_id: [0; 20],
                 records_hash: [0; 32],
                 records: vec![],
@@ -3136,6 +3138,7 @@ fn seed_named_cluster_spore_and_mnft(store: &Arc<CkbadgerStore>) -> (Vec<u8>, Ve
     let spore = vec![0x51; 32];
     let token = [vec![0x3c; 24], vec![0, 0, 0, 7]].concat();
     let entry = |standard, collection_id: Option<Vec<u8>>, name: Option<&str>, extra| ObjectEntry {
+        unread: None,
         standard,
         collection_id,
         token_id: None,

@@ -2131,6 +2131,7 @@ async fn dotcell_transaction_app(index_identities: bool) -> (axum::Router, Strin
             batch.put_identity(
                 &name.id,
                 &IdentityEntry {
+                    unread: None,
                     standard: IdentityStandard::DotCell,
                     owner_lock_hash: None,
                     name: Some(format!("{}.cell", name.label)),
@@ -2140,10 +2141,10 @@ async fn dotcell_transaction_app(index_identities: bool) -> (axum::Router, Strin
                     extra: IdentityExtra::DotCell {
                         label: name.label.clone(),
                         namespace_args,
-                        layout_version: name.layout_version,
+                        first_byte: name.first_byte,
                         expired_at: name.expired_at,
-                        owner_hash20: name.owner_hash20,
-                        manager_hash20: name.manager_hash20,
+                        owner: name.owner,
+                        manager: name.manager,
                         next_id: name.next_id,
                         records_hash: name.records_hash,
                         records,

@@ -225,5 +225,13 @@
     "hashType": "data1"
   },
   "typeCellType": "spore",
-  "typeScriptHash": "0x6c5ee3d61642c408bec3ad290775f451693d4225e3bb0a33d013fd64e64d7d2d"
+  "typeScriptHash": "0x6c5ee3d61642c408bec3ad290775f451693d4225e3bb0a33d013fd64e64d7d2d",
+  "unreadable": {
+    "detail": 8,
+    "infrastructure": false,
+    "protocol": "Spore",
+    "protocolCode": 1,
+    "reason": "data (8 bytes) is not a SporeData table",
+    "reasonCode": 2
+  }
 }

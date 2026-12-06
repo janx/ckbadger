@@ -381,6 +381,7 @@ it('keeps its own cell on a feed line by its role, as text on its own page', asy
       transferred: 0,
       remadeSameLock: 0,
       updated: 0,
+      unread: 0,
       items: [{ id: spore, change: 'minted' }],
     },
   } as CollectionFeedActivity;

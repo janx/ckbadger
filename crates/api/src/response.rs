@@ -544,6 +544,15 @@ pub struct ScriptVersionDetailResponse {
     pub script_kind: Option<String>,
     pub website: Option<String>,
     pub deprecated: bool,
+    /// Whether the registry lists this version for the family whose page
+    /// lists it: it is registered under a hash type (the list `/hardforks`
+    /// states as a marker's `hashTypes`) AND it is a version of that family
+    /// (`utils::is_registered_for_reference`, the one decision since lane X;
+    /// a family lists only its own versions, so the second half holds).
+    /// `false` for a binary the chain delivered under the family's Type ID
+    /// that the registry does not list: it is the family's version by its
+    /// Type ID lineage, observed on chain, and not in the registry.
+    pub registered: bool,
     pub canonical_reference_hash: Option<String>,
     pub canonical_hash_type: Option<String>,
     pub deployed_at: Option<i64>,
@@ -557,6 +566,57 @@ pub struct ScriptVersionDetailResponse {
     pub code_cells_total: i64,
     pub deployments: Vec<ScriptVersionDeploymentResponse>,
     pub references: Vec<ScriptObservedReferenceResponse>,
+    /// The registered Type IDs of other families that deployed this binary
+    /// (protocol drift round, lane X), in chain order: the binary is this
+    /// family's version, and each of those references is counted and named in
+    /// its own family, whatever it runs. Empty for a binary no other family's
+    /// registered Type ID deployed.
+    #[serde(default)]
+    pub deployed_under_other_families: Vec<ScriptDeploymentUnderOtherFamilyResponse>,
+}
+
+/// The family of a binary an answer states a `registered` flag of, where it
+/// is another family's than the reference's (protocol drift round, lane U,
+/// sixth dispatch; `utils::other_family`, lane X's rule): with it, an answer
+/// whose `registered` is `false` tells another family's binary from one the
+/// registry lists nowhere (`otherFamily: null`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherFamilyResponse {
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub family_id: String,
+    /// The family's name (its row's). Never null as built: a family with no
+    /// row is the store contradicting itself (a 500).
+    pub family_name: Option<String>,
+}
+
+/// One deployment of a family's version under another family's registered
+/// Type ID (lane X, `utils::deployments_across_families`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptDeploymentUnderOtherFamilyResponse {
+    pub type_script_hash: String,
+    /// The Type ID's family (its registration's).
+    pub family_id: String,
+    pub family_name: String,
+    /// The block whose code cell under the Type ID held the binary.
+    pub block_number: i64,
+}
+
+/// A binary one of a family's registered Type IDs deployed that is another
+/// family's version, or of none (lane X, `utils::deployments_across_families`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptBinaryOfOtherFamilyResponse {
+    pub version_hash: String,
+    /// The binary's family (the registry's, or the first registered Type
+    /// ID's to deploy it).
+    pub family_id: Option<String>,
+    pub family_name: Option<String>,
+    pub type_script_hash: String,
+    /// The block whose code cell under the Type ID held the binary.
+    pub block_number: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -583,6 +643,12 @@ pub struct ScriptFamilyDetailResponse {
     pub references: Vec<ScriptObservedReferenceResponse>,
     pub code_classes: Vec<ScriptCodeClassTotalResponse>,
     pub history: Vec<ScriptHistoryMarkerResponse>,
+    /// The binaries the family's registered Type IDs deployed that are other
+    /// families' versions (protocol drift round, lane X), in chain order per
+    /// binary: `versions` lists the family's own binaries only, and these are
+    /// what its Type IDs ran besides. Empty for most families.
+    #[serde(default)]
+    pub binaries_of_other_families: Vec<ScriptBinaryOfOtherFamilyResponse>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

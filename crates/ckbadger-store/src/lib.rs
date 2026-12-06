@@ -31,6 +31,7 @@ pub mod network_types;
 pub mod read_view;
 pub mod store;
 pub mod types;
+pub mod unread;
 
 // Domain operation modules (impl blocks on CkbadgerStore)
 mod activity_ops;
@@ -140,3 +141,7 @@ pub use sync_ops::HeartbeatTick;
 pub use token_ops::token_live_cells_from_daily;
 pub use tx_ops::TxCyclesWrite;
 pub use types::*;
+pub use unread::{
+    NeverAnItem, UnreadMark, UnreadableProtocolMarker, UnreadableProtocolOutpoint,
+    UNREADABLE_PROTOCOL_MARKER_LEN,
+};

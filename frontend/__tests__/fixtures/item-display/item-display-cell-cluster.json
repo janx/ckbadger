@@ -257,5 +257,6 @@
     "hashType": "data1"
   },
   "typeCellType": "spore-cluster",
-  "typeScriptHash": "0x0010b6d1f3cbf52751f22f7c9ef75f6f3b098a3b1becea69ea178a627dbb2511"
+  "typeScriptHash": "0x0010b6d1f3cbf52751f22f7c9ef75f6f3b098a3b1becea69ea178a627dbb2511",
+  "unreadable": null
 }

@@ -30,7 +30,7 @@ use crate::parser::analyze_spore_media_profile;
 use crate::rpc::BlockResponseWithCycles;
 use crate::sync::bulk_build::binary_facts::build_bulk_facts_arena_from_rpc_blocks;
 use crate::sync::bulk_build::facts::{
-    CellFacts, CellProtocolFacts, ResolvedInputFacts, ResolvedTxFacts,
+    CellFacts, CellProtocolFacts, Reread, ResolvedInputFacts, ResolvedTxFacts,
 };
 use crate::sync::bulk_build::interner::IdentityInterner;
 use crate::sync::bulk_build::materialize::{MaterializedRow, Materializer};
@@ -68,10 +68,11 @@ pub(crate) struct ObjectOwner {
     spore_hourly_transfers: BTreeMap<Vec<u8>, i64>,
     did_owner_counts: BTreeMap<Vec<u8>, i64>,
     dotcell_agg: Option<IdentityCollectionAggregate>,
-    /// Per-owner live counts keyed by the 20-byte owner prefix the chain
-    /// stores, NOT by a lock hash.
+    /// Per-owner live counts keyed by the owner's 20-byte prefix (the whole
+    /// owner under data layout 3, the first 20 bytes of the whole lock hash
+    /// under layout 4), NOT by a lock hash.
     dotcell_owner_counts: BTreeMap<Vec<u8>, i64>,
-    /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner_hash20 ‖ name_id.
+    /// `CF_DOTCELL_NAME_BY_OWNER` keys: owner prefix ‖ name_id.
     dotcell_name_by_owner: BTreeSet<Vec<u8>>,
     dotcell_rings: BTreeMap<Vec<u8>, DotCellRingRoot>,
     dotbit_owner_counts: BTreeMap<Vec<u8>, i64>,
@@ -125,20 +126,39 @@ impl BulkReducer for ObjectOwner {
     }
 
     fn apply_tx(&mut self, tx: &ResolvedTxFacts<'_>, ctx: &ReducerContext<'_>) -> Result<()> {
+        // The items the transaction froze (store layout 15): their rows get
+        // the unread mark; their inputs carry no facts, so nothing below
+        // consumes them.
+        if let Some(unread) = tx.unread.as_deref() {
+            for frozen in &unread.frozen {
+                self.freeze(frozen).with_context(|| consuming_tx(tx))?;
+            }
+        }
         let date_yyyymmdd = keys::timestamp_ms_to_date(tx.chain_time_ms);
-        let mnft_tokens_consumed_in_tx = tx
+        // The frozen items the transaction reads back with their consumed
+        // side (store layout 15, the way back): their frozen state is a
+        // consumed item of this transaction, as a consumed input's would be
+        // (the late consume of their rows is the inserts', where the row
+        // they read carries the mark).
+        let rereads: &[Reread] = tx
+            .unread
+            .as_deref()
+            .map_or(&[], |unread| unread.rereads.as_slice());
+        let consumed_items = tx
             .resolved_inputs
             .iter()
-            .filter_map(|input| match input.protocol_facts.as_ref() {
-                Some(CellProtocolFacts::MnftToken(token)) => Some(token.token_id.clone()),
+            .filter_map(|input| input.protocol_facts.as_ref())
+            .chain(rereads.iter().map(|reread| &reread.facts));
+        let mnft_tokens_consumed_in_tx = consumed_items
+            .clone()
+            .filter_map(|facts| match facts {
+                CellProtocolFacts::MnftToken(token) => Some(token.token_id.clone()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
-        let spores_consumed_in_tx = tx
-            .resolved_inputs
-            .iter()
-            .filter_map(|input| match input.protocol_facts.as_ref() {
-                Some(CellProtocolFacts::Spore(spore)) => Some(spore.spore_id.to_vec()),
+        let spores_consumed_in_tx = consumed_items
+            .filter_map(|facts| match facts {
+                CellProtocolFacts::Spore(spore) => Some(spore.spore_id.to_vec()),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
@@ -231,6 +251,10 @@ impl BulkReducer for ObjectOwner {
                 );
             }
             self.apply_input(input).with_context(|| consuming_tx(tx))?;
+        }
+        for reread in rereads {
+            self.reread_consumed_side(reread, &mut identity_items, &mut consumed_for_actions)
+                .with_context(|| consuming_tx(tx))?;
         }
 
         for cell in tx.cells.iter() {
@@ -801,6 +825,468 @@ impl ObjectOwner {
         Ok(())
     }
 
+    /// Mark the row of the item a transaction froze
+    /// (`facts::freeze_inputs`, the freeze rule): its unread mark, and its
+    /// collection aggregate's count of unread items where one exists for
+    /// it. Nothing else about the item changes (store layout 15). An item
+    /// whose row is missing is the run contradicting itself: its facts were
+    /// live.
+    fn freeze(&mut self, frozen: &crate::sync::bulk_build::facts::FrozenInput) -> Result<()> {
+        // A row frozen again while frozen (a second live cell of the item
+        // spent into a cell the read refuses) keeps its first freeze's mark
+        // with the second frozen cell's capacities beside its own, and its
+        // aggregate does not count it again (lane "protocol drift", S;
+        // `UnreadMark::after_freeze`, which the live writers call alike).
+        // `true` when the row was not frozen.
+        let mark = |unread: &mut Option<ckbadger_store::UnreadMark>| -> Result<bool> {
+            let (mark, first) = ckbadger_store::UnreadMark::after_freeze(*unread, frozen.mark)?;
+            *unread = Some(mark);
+            Ok(first)
+        };
+        let missing = |what: &str, id: &[u8]| {
+            anyhow!(
+                "frozen {what} 0x{} has no row: block={} tx_index={}",
+                hex::encode(id),
+                frozen.mark.block_number,
+                frozen.mark.tx_index
+            )
+        };
+        let count = |unread_count: &mut i64, id: &[u8]| -> Result<()> {
+            *unread_count = checked_next_i64(*unread_count, 1, "unread_count freeze", id, 0)?;
+            Ok(())
+        };
+        match &frozen.facts {
+            CellProtocolFacts::Spore(spore) => {
+                let entry = self
+                    .spore_entries
+                    .get_mut(spore.spore_id.as_slice())
+                    .ok_or_else(|| missing("Spore", &spore.spore_id))?;
+                if mark(&mut entry.unread)? {
+                    if let Some(agg) = entry
+                        .collection_id
+                        .as_ref()
+                        .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
+                    {
+                        count(&mut agg.unread_count, &spore.spore_id)?;
+                    }
+                }
+            }
+            CellProtocolFacts::Cluster(cluster) => {
+                mark(
+                    &mut self
+                        .spore_entries
+                        .get_mut(cluster.cluster_id.as_slice())
+                        .ok_or_else(|| missing("Cluster", &cluster.cluster_id))?
+                        .unread,
+                )?;
+            }
+            CellProtocolFacts::MnftIssuer(issuer) => {
+                mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(issuer.issuer_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT issuer", &issuer.issuer_id))?
+                        .unread,
+                )?;
+            }
+            CellProtocolFacts::MnftClass(class) => {
+                mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(class.class_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT class", &class.class_id))?
+                        .unread,
+                )?;
+            }
+            CellProtocolFacts::MnftToken(token) => {
+                let first = mark(
+                    &mut self
+                        .mnft_entries
+                        .get_mut(token.token_id.as_slice())
+                        .ok_or_else(|| missing("m-NFT token", &token.token_id))?
+                        .unread,
+                )?;
+                if let Some(agg) = self
+                    .object_collection_aggs
+                    .get_mut(&token.class_id)
+                    .filter(|_| first)
+                {
+                    count(&mut agg.unread_count, &token.token_id)?;
+                }
+            }
+            CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root() => {
+                mark(
+                    &mut self
+                        .dotcell_rings
+                        .get_mut(dotcell.namespace_args.as_slice())
+                        .ok_or_else(|| {
+                            missing(".cell ring root of namespace", &dotcell.namespace_args)
+                        })?
+                        .unread,
+                )?;
+            }
+            facts @ (CellProtocolFacts::DidCkb(_)
+            | CellProtocolFacts::BitCell(_)
+            | CellProtocolFacts::Dotbit(_)
+            | CellProtocolFacts::DotCell(_)) => {
+                let (standard, id) = match facts {
+                    CellProtocolFacts::DidCkb(did) => {
+                        (IdentityStandard::DidCkb, did.did_id.as_slice())
+                    }
+                    CellProtocolFacts::BitCell(bit) => {
+                        (IdentityStandard::BitCell, bit.identity_id.as_slice())
+                    }
+                    CellProtocolFacts::Dotbit(account) => {
+                        (IdentityStandard::DotBit, account.account_id.as_slice())
+                    }
+                    CellProtocolFacts::DotCell(dotcell) => {
+                        (IdentityStandard::DotCell, dotcell.name.id.as_slice())
+                    }
+                    _ => unreachable!("the arm's facts are an identity's"),
+                };
+                let first = mark(
+                    &mut self
+                        .identities
+                        .get_mut(keys::encode_identity_data_key(standard, id).as_slice())
+                        .ok_or_else(|| missing(standard.as_str(), id))?
+                        .unread,
+                )?;
+                let agg = match standard {
+                    IdentityStandard::DidCkb => self.did_agg.as_mut(),
+                    IdentityStandard::BitCell => self.bit_cell_agg.as_mut(),
+                    IdentityStandard::DotBit => self.dotbit_agg.as_mut(),
+                    IdentityStandard::DotCell => self.dotcell_agg.as_mut(),
+                };
+                if let Some(agg) = agg.filter(|_| first) {
+                    count(&mut agg.unread_count, id)?;
+                }
+            }
+            CellProtocolFacts::XudtExtensions(_) => bail!(
+                "xUDT extension facts are no item and are never frozen: block={} tx_index={}",
+                frozen.mark.block_number,
+                frozen.mark.tx_index
+            ),
+        }
+        Ok(())
+    }
+
+    /// The consumed side of a frozen item the transaction reads back with
+    /// it (store layout 15, the way back), as an input of the item would
+    /// have given it: an identity's collection row counts it consumed and
+    /// its action starts from the frozen state, with the frozen holder as
+    /// the input's owner. The item's row must carry the mark the sequencer
+    /// recorded. No chain can make it carry another: the sequencer keeps a
+    /// freeze record exactly while the reducer keeps the row frozen (both
+    /// set at the freeze, both ended at the item's next readable creation),
+    /// so a mismatch is the two disagreeing about a freeze, and the run
+    /// stops naming the item rather than write a consumed side the row does
+    /// not have.
+    fn reread_consumed_side<'t>(
+        &self,
+        reread: &'t Reread,
+        identity_items: &mut BTreeMap<ItemCellStandard, IdentityTxItems>,
+        consumed_for_actions: &mut BTreeMap<
+            (IdentityStandard, &'t [u8]),
+            ConsumedIdentityAction<'t>,
+        >,
+    ) -> Result<()> {
+        let stale = |row_mark: Option<ckbadger_store::UnreadMark>, id: &[u8]| {
+            anyhow!(
+                "item 0x{} read back with its consumed side, whose row carries {:?} where the sequencer's freeze record holds {:?}: the bulk sync's sequencer and object reducer disagree about the item's freeze (each ends it at the item's next readable creation; store layout 15)",
+                hex::encode(id),
+                row_mark,
+                reread.mark
+            )
+        };
+        let identity =
+            |standard: IdentityStandard, id: &'t [u8]| -> Result<(IdentityStandard, &'t [u8])> {
+                let row = self
+                    .identities
+                    .get(keys::encode_identity_data_key(standard, id).as_slice())
+                    .ok_or_else(|| {
+                        crate::db::writer::dotbit::missing_identity_at_consume(standard, id)
+                    })?;
+                if row.unread != Some(reread.mark) {
+                    return Err(stale(row.unread, id));
+                }
+                Ok((standard, id))
+            };
+        let (standard, item_standard, id) = match &reread.facts {
+            CellProtocolFacts::Dotbit(item) => {
+                let (standard, id) = identity(IdentityStandard::DotBit, &item.account_id)?;
+                (standard, ItemCellStandard::DotBit, id)
+            }
+            CellProtocolFacts::DidCkb(item) => {
+                let (standard, id) = identity(IdentityStandard::DidCkb, &item.did_id)?;
+                (standard, ItemCellStandard::DidCkb, id)
+            }
+            CellProtocolFacts::BitCell(item) => {
+                let (standard, id) = identity(IdentityStandard::BitCell, &item.identity_id)?;
+                (standard, ItemCellStandard::BitCell, id)
+            }
+            CellProtocolFacts::DotCell(item) => {
+                if !item.name.is_root() {
+                    identity(IdentityStandard::DotCell, &item.name.id)?;
+                }
+                return Ok(());
+            }
+            CellProtocolFacts::Spore(item) => {
+                let row = self
+                    .spore_entries
+                    .get(item.spore_id.as_slice())
+                    .ok_or_else(|| crate::db::writer::missing_spore_at_consume(&item.spore_id))?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, &item.spore_id))
+                };
+            }
+            CellProtocolFacts::Cluster(item) => {
+                let row = self
+                    .spore_entries
+                    .get(item.cluster_id.as_slice())
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "re-read Cluster 0x{} has no row",
+                            hex::encode(item.cluster_id)
+                        )
+                    })?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, &item.cluster_id))
+                };
+            }
+            facts @ (CellProtocolFacts::MnftIssuer(_)
+            | CellProtocolFacts::MnftClass(_)
+            | CellProtocolFacts::MnftToken(_)) => {
+                let id = facts
+                    .item_id()
+                    .ok_or_else(|| anyhow!("m-NFT facts without an id: {facts:?}"))?;
+                let row = self.mnft_entries.get(id).ok_or_else(|| {
+                    anyhow!("re-read m-NFT item 0x{} has no row", hex::encode(id))
+                })?;
+                return if row.unread == Some(reread.mark) {
+                    Ok(())
+                } else {
+                    Err(stale(row.unread, id))
+                };
+            }
+            CellProtocolFacts::XudtExtensions(_) => {
+                bail!("xUDT extension facts are no item and are never read back")
+            }
+        };
+        identity_items
+            .entry(item_standard)
+            .or_insert_with(|| IdentityTxItems::new(item_standard))
+            .record_consumed(id);
+        let row = self
+            .identities
+            .get(keys::encode_identity_data_key(standard, id).as_slice())
+            .ok_or_else(|| crate::db::writer::dotbit::missing_identity_at_consume(standard, id))?;
+        consumed_for_actions.insert(
+            (standard, id),
+            ConsumedIdentityAction {
+                state: IdentityActionState::from_entry(row).with_context(|| {
+                    format!(
+                        "identity action snapshot of a re-read: item=0x{}",
+                        hex::encode(id)
+                    )
+                })?,
+                dotbit_input_owner: (standard == IdentityStandard::DotBit)
+                    .then_some(reread.owner_lock_hash.as_slice()),
+            },
+        );
+        Ok(())
+    }
+
+    /// The late consume of a frozen item read again (store layout 15, the
+    /// way back): what consuming its frozen cell would have done, done by the
+    /// transaction that reads it again — the item dailies debited by the
+    /// capacities its mark keeps (never by the unreadable cell's), the
+    /// ordinary consume of its row by its id — and its collection's unread
+    /// count back by one where its freeze counted it. The inserts call it
+    /// where the row they already read carries the mark, before they write
+    /// the item's new state (no lookup an ordinary insert does not make).
+    /// Whether the transaction also takes the frozen state as its consumed
+    /// side is `apply_tx`'s, from the sequencer's `rereads`.
+    fn late_consume_frozen_object(
+        &mut self,
+        id: &[u8],
+        entry: &ObjectEntry,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<()> {
+        let mark = entry.unread.ok_or_else(|| {
+            anyhow!(
+                "late consume of an item that is not frozen: 0x{}",
+                hex::encode(id)
+            )
+        })?;
+        let date = keys::timestamp_ms_to_date(tx.chain_time_ms);
+        let capacity = i128::from(mark.capacity);
+        let occupied = i128::from(mark.occupied_capacity);
+        match entry.standard {
+            ObjectStandard::Spore => {
+                self.record_spore_daily_delta(
+                    id,
+                    entry.collection_id.as_deref(),
+                    date,
+                    -capacity,
+                    -occupied,
+                );
+                self.consume_spore(id)?;
+                if let Some(agg) = entry
+                    .collection_id
+                    .as_ref()
+                    .and_then(|cluster| self.cluster_aggs.get_mut(cluster))
+                {
+                    agg.unread_count = checked_next_i64(
+                        agg.unread_count,
+                        -1,
+                        "cluster unread_count re-read",
+                        id,
+                        tx.block_number,
+                    )?;
+                }
+            }
+            ObjectStandard::SporeCluster => {
+                let cluster_id: [u8; 32] = id
+                    .try_into()
+                    .map_err(|_| anyhow!("a Cluster id is 32 bytes: 0x{}", hex::encode(id)))?;
+                self.consume_cluster(&cluster_id)?;
+            }
+            ObjectStandard::MnftIssuer => {
+                let issuer_id: [u8; 20] = id.try_into().map_err(|_| {
+                    anyhow!("an m-NFT issuer id is 20 bytes: 0x{}", hex::encode(id))
+                })?;
+                self.consume_mnft_issuer(&issuer_id)?;
+            }
+            ObjectStandard::MnftClass => self.consume_mnft_class(id)?,
+            ObjectStandard::MnftToken => {
+                let class_id = entry
+                    .collection_id
+                    .clone()
+                    .ok_or_else(|| anyhow!("m-NFT token 0x{} has no class", hex::encode(id)))?;
+                let daily = self
+                    .object_daily_deltas
+                    .entry((class_id.clone(), date))
+                    .or_insert((0, 0));
+                daily.0 -= capacity;
+                daily.1 -= occupied;
+                self.consume_mnft_token(id)?;
+                if let Some(agg) = self.object_collection_aggs.get_mut(&class_id) {
+                    agg.unread_count = checked_next_i64(
+                        agg.unread_count,
+                        -1,
+                        "m-NFT collection unread_count re-read",
+                        id,
+                        tx.block_number,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The object row an insert of `id` reads: the one it found, or, when
+    /// that one is frozen, the row after its late consume
+    /// ([`Self::late_consume_frozen_object`]; a second lookup only then).
+    fn object_row_after_late_consume(
+        &mut self,
+        mnft: bool,
+        id: &[u8],
+        mut existing: Option<ObjectEntry>,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<Option<ObjectEntry>> {
+        if let Some(frozen) = existing.take_if(|entry| entry.unread.is_some()) {
+            self.late_consume_frozen_object(id, &frozen, tx)?;
+            existing = if mnft {
+                self.mnft_entries.get(id).cloned()
+            } else {
+                self.spore_entries.get(id).cloned()
+            };
+        }
+        Ok(existing)
+    }
+
+    /// The identity row an insert reads under `key` (`standard ‖ id`): the
+    /// one it found, or, when that one is frozen, the row after its late
+    /// consume ([`Self::late_consume_frozen_identity`]).
+    fn identity_row_after_late_consume(
+        &mut self,
+        standard: IdentityStandard,
+        id: &[u8],
+        key: &[u8],
+        mut existing: Option<IdentityEntry>,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<Option<IdentityEntry>> {
+        if let Some(frozen) = existing.take_if(|entry| entry.unread.is_some()) {
+            let mark = frozen.unread.ok_or_else(|| {
+                anyhow!(
+                    "late consume of an identity that is not frozen: 0x{}",
+                    hex::encode(id)
+                )
+            })?;
+            self.late_consume_frozen_identity(standard, id, mark, tx)?;
+            existing = self.identities.get(key).cloned();
+        }
+        Ok(existing)
+    }
+
+    /// [`Self::late_consume_frozen_object`] for an identity (`.bit`, `.bit
+    /// Cell`, `.cell` name; did:ckb items never freeze, and are consumed
+    /// alike if one were).
+    fn late_consume_frozen_identity(
+        &mut self,
+        standard: IdentityStandard,
+        id: &[u8],
+        mark: ckbadger_store::UnreadMark,
+        tx: &ResolvedTxFacts<'_>,
+    ) -> Result<()> {
+        let date = keys::timestamp_ms_to_date(tx.chain_time_ms);
+        let daily = self
+            .object_daily_deltas
+            .entry((standard.sentinel_collection_id().to_vec(), date))
+            .or_insert((0, 0));
+        daily.0 -= i128::from(mark.capacity);
+        daily.1 -= i128::from(mark.occupied_capacity);
+        let width = |len: usize| {
+            anyhow!(
+                "{} id 0x{} is not {len} bytes",
+                standard.as_str(),
+                hex::encode(id)
+            )
+        };
+        match standard {
+            IdentityStandard::DidCkb => self.consume_did(id)?,
+            IdentityStandard::DotBit => {
+                self.consume_dotbit(&id.try_into().map_err(|_| width(20))?)?
+            }
+            IdentityStandard::BitCell => {
+                self.consume_bit_cell(&id.try_into().map_err(|_| width(32))?)?
+            }
+            IdentityStandard::DotCell => {
+                self.consume_dotcell(&id.try_into().map_err(|_| width(20))?)?
+            }
+        }
+        let agg = match standard {
+            IdentityStandard::DidCkb => self.did_agg.as_mut(),
+            IdentityStandard::BitCell => self.bit_cell_agg.as_mut(),
+            IdentityStandard::DotBit => self.dotbit_agg.as_mut(),
+            IdentityStandard::DotCell => self.dotcell_agg.as_mut(),
+        };
+        if let Some(agg) = agg {
+            agg.unread_count = checked_next_i64(
+                agg.unread_count,
+                -1,
+                "identity unread_count re-read",
+                id,
+                tx.block_number,
+            )?;
+        }
+        Ok(())
+    }
+
     fn apply_input(&mut self, input: &ResolvedInputFacts) -> Result<()> {
         let Some(protocol) = input.protocol_facts.as_ref() else {
             return Ok(());
@@ -852,19 +1338,49 @@ impl ObjectOwner {
                 // facts: its protocol's one read could not read it
                 // (`facts::parse_protocol_facts`), so it is an ordinary cell.
                 // Live sync spends these after the handoff and must find
-                // them recorded (`object_outpoints`, kind
-                // UNINDEXED_PROTOCOL_OUTPUT). One test on the tag, where a
-                // factless output was compared with the `.bit` tag.
+                // them recorded (`object_outpoints`): the unreadable-protocol
+                // marker, or for protocol infrastructure its own kind, by the
+                // read's verdict the transaction keeps (`TxUnread`) and the
+                // one rule the live writer writes by
+                // (`UnreadableProtocolCell::marker`). One test on the tag,
+                // where a factless output was compared with the `.bit` tag.
                 let output_index =
                     Self::as_i16_outpoint_index(&cell.outpoint, "unindexed protocol output")?;
-                self.object_outpoints.insert(
-                    keys::encode_unindexed_protocol_outpoint_key(
-                        &cell.outpoint.tx_hash,
-                        output_index,
-                    )
-                    .to_vec(),
-                    Vec::new(),
-                );
+                let verdict = tx
+                    .unread
+                    .as_ref()
+                    .and_then(|unread| {
+                        unread
+                            .outputs
+                            .iter()
+                            .find(|(index, _)| *index == cell.outpoint.index)
+                    })
+                    .map(|(_, verdict)| verdict)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "an output under an item protocol's type script has no facts and no verdict of the read: outpoint=0x{}:{}, tag={:?}",
+                            hex::encode(cell.outpoint.tx_hash),
+                            cell.outpoint.index,
+                            cell.semantic_tag
+                        )
+                    })?;
+                let (key, value) = match verdict.marker()? {
+                    Some(marker) => (
+                        keys::encode_unindexed_protocol_outpoint_key(
+                            &cell.outpoint.tx_hash,
+                            output_index,
+                        ),
+                        marker.encode().to_vec(),
+                    ),
+                    None => (
+                        keys::encode_protocol_infrastructure_outpoint_key(
+                            &cell.outpoint.tx_hash,
+                            output_index,
+                        ),
+                        Vec::new(),
+                    ),
+                };
+                self.object_outpoints.insert(key.to_vec(), value);
             }
             return Ok(());
         };
@@ -987,10 +1503,30 @@ impl ObjectOwner {
         tx: &ResolvedTxFacts<'_>,
     ) -> Result<()> {
         let cluster_id = cluster.cluster_id.to_vec();
-        let existing = self.spore_entries.get(&cluster_id);
+        // What the insert keeps of the row it reads (its creation); a frozen
+        // row is late-consumed first (store layout 15), which keeps it too.
+        let (frozen, created) = match self.spore_entries.get(&cluster_id) {
+            Some(entry) if entry.standard != ObjectStandard::SporeCluster => {
+                return Err(crate::db::writer::spore_or_cluster_over_the_others_row(
+                    ObjectStandard::SporeCluster,
+                    entry.standard,
+                    &cluster_id,
+                    tx.block_number,
+                ));
+            }
+            Some(entry) => (
+                entry.unread.is_some().then(|| entry.clone()),
+                Some((entry.created_at_block, entry.created_at_tx.clone())),
+            ),
+            None => (None, None),
+        };
+        if let Some(frozen) = frozen {
+            self.late_consume_frozen_object(&cluster_id, &frozen, tx)?;
+        }
         self.spore_entries.insert(
             cluster_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::SporeCluster,
                 collection_id: None,
                 token_id: None,
@@ -998,11 +1534,12 @@ impl ObjectOwner {
                 name: cluster.name.clone(),
                 description: cluster.description.clone(),
                 is_live: true,
-                created_at_block: existing
-                    .map(|entry| entry.created_at_block)
+                created_at_block: created
+                    .as_ref()
+                    .map(|(block, _)| *block)
                     .unwrap_or(tx.block_number),
-                created_at_tx: existing
-                    .map(|entry| entry.created_at_tx.clone())
+                created_at_tx: created
+                    .map(|(_, tx_hash)| tx_hash)
                     .unwrap_or_else(|| tx.tx_hash.to_vec()),
                 extra: ObjectExtra::SporeCluster,
             },
@@ -1037,6 +1574,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::DidCkb, &did_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DidCkb,
+            &did_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -1071,6 +1615,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DidCkb,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: None,
@@ -1162,6 +1707,21 @@ impl ObjectOwner {
 
         if name.is_root() {
             let namespace = facts.namespace_args.to_vec();
+            let previous_root = self.dotcell_rings.get(&namespace);
+            // A frozen root read again (store layout 15, the way back): the
+            // late consume of its frozen cell, which owns no identity state,
+            // is its day's debit by the capacities its mark keeps.
+            if let Some(mark) = previous_root.and_then(|root| root.unread) {
+                let daily = self
+                    .object_daily_deltas
+                    .entry((
+                        DOTCELL_SENTINEL_COLLECTION.to_vec(),
+                        keys::timestamp_ms_to_date(tx.chain_time_ms),
+                    ))
+                    .or_insert((0, 0));
+                daily.0 -= i128::from(mark.capacity);
+                daily.1 -= i128::from(mark.occupied_capacity);
+            }
             let created_at_block = self
                 .dotcell_rings
                 .get(&namespace)
@@ -1170,6 +1730,7 @@ impl ObjectOwner {
             self.dotcell_rings.insert(
                 namespace,
                 DotCellRingRoot {
+                    unread: None,
                     root_tx_hash: cell.outpoint.tx_hash.to_vec(),
                     root_output_index: output_index,
                     first_id: name.next_id,
@@ -1187,12 +1748,19 @@ impl ObjectOwner {
         // `bit`) is another row.
         let key = keys::encode_identity_data_key(IdentityStandard::DotCell, &name.id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DotCell,
+            &name.id,
+            &key,
+            existing,
+            tx,
+        )?;
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
         let old_owner20 = existing
             .as_ref()
             .filter(|_| was_live)
             .map(|entry| match &entry.extra {
-                IdentityExtra::DotCell { owner_hash20, .. } => Ok(owner_hash20.to_vec()),
+                IdentityExtra::DotCell { owner, .. } => Ok(owner.prefix20().to_vec()),
                 other => Err(anyhow!(
                     "dotcell identity 0x{} carries {:?} instead of DotCell extra",
                     hex::encode(&id),
@@ -1205,12 +1773,16 @@ impl ObjectOwner {
             name,
             tx.timestamp_ms,
         )?;
+        // The owner index and the holder counts key a name by its owner's
+        // 20-byte prefix, under either layout.
+        let new_owner20 = name.owner.prefix20();
 
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotCell,
-                owner_lock_hash: None,
+                owner_lock_hash: crate::db::writer::dotcell::dotcell_owner_lock_hash(name),
                 name: Some(format!("{}.cell", name.label)),
                 is_live: true,
                 created_at_block: match existing.as_ref() {
@@ -1224,10 +1796,10 @@ impl ObjectOwner {
                 extra: IdentityExtra::DotCell {
                     label: name.label.clone(),
                     namespace_args: facts.namespace_args,
-                    layout_version: name.layout_version,
+                    first_byte: name.first_byte,
                     expired_at: name.expired_at,
-                    owner_hash20: name.owner_hash20,
-                    manager_hash20: name.manager_hash20,
+                    owner: name.owner,
+                    manager: name.manager,
                     next_id: name.next_id,
                     records_hash: name.records_hash,
                     records: facts.records.clone(),
@@ -1237,13 +1809,13 @@ impl ObjectOwner {
         );
 
         if let Some(old) = old_owner20.as_deref() {
-            if old != name.owner_hash20 {
+            if old != new_owner20 {
                 self.dotcell_name_by_owner
                     .remove(&keys::encode_dotcell_name_by_owner_key(old, &name.id)[..]);
             }
         }
         self.dotcell_name_by_owner
-            .insert(keys::encode_dotcell_name_by_owner_key(&name.owner_hash20, &name.id).to_vec());
+            .insert(keys::encode_dotcell_name_by_owner_key(&new_owner20, &name.id).to_vec());
 
         if existing.is_none() {
             if let Some(parent) = name.parent_id() {
@@ -1296,7 +1868,7 @@ impl ObjectOwner {
             dotcell_owner_counts,
             "dotcell",
             old_owner20.as_deref(),
-            Some(&name.owner_hash20[..]),
+            Some(&new_owner20[..]),
             agg,
         )?;
         self.insert_spore_outpoint_rows(keys::ItemById::DotCell, &name.id, cell, None)?;
@@ -1325,16 +1897,18 @@ impl ObjectOwner {
             );
         }
         let old_owner20 = match &entry.extra {
-            IdentityExtra::DotCell { owner_hash20, .. } => *owner_hash20,
+            IdentityExtra::DotCell { owner, .. } => owner.prefix20(),
             other => bail!(
                 "dotcell identity 0x{} carries {:?} instead of DotCell extra",
                 hex::encode(id),
                 std::mem::discriminant(other)
             ),
         };
-        // `owner_hash20` stays as it was so a recycled name still shows its
-        // last owner; only the live index and counters drop it.
+        // The extra's owner stays as it was so a recycled name still shows
+        // its last owner; the live index and counters drop it, and so does
+        // `owner_lock_hash` (a current holder's only), as the live consume.
         entry.is_live = false;
+        entry.owner_lock_hash = None;
 
         self.dotcell_name_by_owner
             .remove(&keys::encode_dotcell_name_by_owner_key(&old_owner20, id)[..]);
@@ -1368,15 +1942,18 @@ impl ObjectOwner {
         let spore_id = spore.spore_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.spore_entries.get(&spore_id).cloned();
-        if existing
+        let existing = self.object_row_after_late_consume(false, &spore_id, existing, tx)?;
+        if let Some(found) = existing
             .as_ref()
-            .is_some_and(|entry| entry.standard == ObjectStandard::SporeCluster)
+            .map(|entry| entry.standard)
+            .filter(|standard| *standard != ObjectStandard::Spore)
         {
-            bail!(
-                "spore id collides with cluster entry: spore_id=0x{} block={}",
-                hex::encode(&spore_id),
-                tx.block_number
-            );
+            return Err(crate::db::writer::spore_or_cluster_over_the_others_row(
+                ObjectStandard::Spore,
+                found,
+                &spore_id,
+                tx.block_number,
+            ));
         }
 
         let was_live = existing.as_ref().is_some_and(|entry| entry.is_live);
@@ -1424,6 +2001,7 @@ impl ObjectOwner {
         self.spore_entries.insert(
             spore_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::Spore,
                 collection_id: Some(cluster_id.clone()),
                 token_id: None,
@@ -1615,6 +2193,7 @@ impl ObjectOwner {
         let issuer_id = issuer.issuer_id.to_vec();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&issuer_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &issuer_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftIssuer)
@@ -1629,6 +2208,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             issuer_id,
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftIssuer,
                 collection_id: None,
                 token_id: None,
@@ -1664,6 +2244,7 @@ impl ObjectOwner {
         let class_id = class.class_id.clone();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&class_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &class_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftClass)
@@ -1692,6 +2273,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             class_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftClass,
                 collection_id: Some(class.issuer_id.to_vec()),
                 token_id: None,
@@ -1766,6 +2348,7 @@ impl ObjectOwner {
         let class_id = token.class_id.clone();
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let existing = self.mnft_entries.get(&token_id).cloned();
+        let existing = self.object_row_after_late_consume(true, &token_id, existing, tx)?;
         if existing
             .as_ref()
             .is_some_and(|entry| entry.standard != ObjectStandard::MnftToken)
@@ -1810,6 +2393,7 @@ impl ObjectOwner {
         self.mnft_entries.insert(
             token_id.clone(),
             ObjectEntry {
+                unread: None,
                 standard: ObjectStandard::MnftToken,
                 collection_id: Some(class_id.clone()),
                 token_id: Some(token_id.clone()),
@@ -1953,6 +2537,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::DotBit, &dotbit.account_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::DotBit,
+            &dotbit.account_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -2011,6 +2602,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::DotBit,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: witnessed.name,
@@ -2101,6 +2693,13 @@ impl ObjectOwner {
         let owner_lock = ctx.resolve_identity(cell.lock_script_hash_id).to_vec();
         let key = keys::encode_identity_data_key(IdentityStandard::BitCell, &bit_cell.identity_id);
         let existing = self.identities.get(key.as_slice()).cloned();
+        let existing = self.identity_row_after_late_consume(
+            IdentityStandard::BitCell,
+            &bit_cell.identity_id,
+            &key,
+            existing,
+            tx,
+        )?;
         let previous = IdentityActionState::for_output(consumed_for_action, existing.as_ref())
             .with_context(|| {
                 format!(
@@ -2142,6 +2741,7 @@ impl ObjectOwner {
         self.identities.insert(
             key.to_vec(),
             IdentityEntry {
+                unread: None,
                 standard: IdentityStandard::BitCell,
                 owner_lock_hash: Some(owner_lock.clone()),
                 name: Some(bit_cell.account.clone()),
@@ -2230,11 +2830,11 @@ impl ObjectOwner {
                     did_id,
                 )
             })?;
+        // A row already not live: two live cells of one id, each spent, a
+        // chain shape (lane "protocol drift", S; the live path's
+        // `consume_spore` says why): consuming it changes nothing.
         if !entry.is_live {
-            bail!(
-                "did:ckb identity already consumed: did_id=0x{}",
-                hex::encode(did_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone();
         entry.is_live = false;
@@ -2368,8 +2968,12 @@ impl ObjectOwner {
         Ok(())
     }
 
-    /// Why a consumed m-NFT issuer's entry is a live issuer's, by the issuer
-    /// contract (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop): its
+    /// What the issuer contract's source says of a consumed issuer's entry
+    /// (ckb-nft-scripts v0.1.0, v0.2.0, v0.3.0, v0.4.0, develop), which holds
+    /// for the binaries read and not for the next one its Type ID may name
+    /// (lane "protocol drift", S: an entry already not live is consumed as a
+    /// class's, changing nothing; `db/writer/mnft.rs`
+    /// `consume_mnft_issuer_or_class`): its
     /// cells are counted by the whole script from v0.2.0 (`type_.as_slice() ==
     /// issuer_type.as_slice()`) and by the type args alone in v0.1.0
     /// (`count_cells_by_type_args(source, &|type_args: &Bytes| type_args[..] ==
@@ -2380,9 +2984,10 @@ impl ObjectOwner {
     /// { return Err(Error::TypeArgsInvalid); }` over `blake2b(first_input,
     /// first_output_index)`): one creation an args, which holds the conclusion
     /// for v0.1.0 too (re-sync round E, round 2, G5). The issuer id is the first
-    /// 20 bytes of the script's hash: one script, one live cell. Ids are 20 (issuer), 24 (class) and 28 or
-    /// more (token) bytes, so no id names two standards. The checks below are the
-    /// store contradicting itself (re-sync round C, round 2, R1).
+    /// 20 bytes of the script's hash: one script, one live cell, by that source.
+    /// Ids are 20 (issuer), 24 (class) and 28 or more (token) bytes, so no id
+    /// names two standards: the missing entry and the standard check below are
+    /// the store contradicting itself (re-sync round C, round 2, R1).
     fn consume_mnft_issuer(&mut self, issuer_id: &[u8; 20]) -> Result<()> {
         let entry = self
             .mnft_entries
@@ -2400,11 +3005,12 @@ impl ObjectOwner {
                 hex::encode(issuer_id)
             );
         }
+        // An entry already not live: a chain shape, as a class's (lane
+        // "protocol drift", S; `db/writer/mnft.rs`
+        // `consume_mnft_issuer_or_class` says why): consuming it changes
+        // nothing.
         if !entry.is_live {
-            bail!(
-                "mNFT issuer already consumed: issuer_id=0x{}",
-                hex::encode(issuer_id)
-            );
+            return Ok(());
         }
         entry.is_live = false;
         entry.owner_lock_hash = None;
@@ -2515,11 +3121,12 @@ impl ObjectOwner {
                     account_id,
                 )
             })?;
+        // A row already not live: two live AccountCells of one account, each
+        // spent, a chain shape (lane "protocol drift", S; the live path's
+        // `consume_dotbit_account_with_state` says why): consuming it changes
+        // nothing.
         if !entry.is_live {
-            bail!(
-                ".bit account already consumed: account_id=0x{}",
-                hex::encode(account_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(
@@ -2560,11 +3167,11 @@ impl ObjectOwner {
                     identity_id,
                 )
             })?;
+        // A row already not live: two live cells of one id, each spent, a
+        // chain shape (lane "protocol drift", S; the live path's
+        // `consume_spore` says why): consuming it changes nothing.
         if !entry.is_live {
-            bail!(
-                ".bit Cell identity already consumed: identity_id=0x{}",
-                hex::encode(identity_id)
-            );
+            return Ok(());
         }
         let old_owner = entry.owner_lock_hash.clone().ok_or_else(|| {
             anyhow!(
@@ -3201,8 +3808,8 @@ pub(crate) fn materialize_object_state_for_test(
         build_bulk_facts_arena_from_rpc_blocks(blocks, &interner, Network::Mainnet)?;
     let mut previous_chain_time_ms = None;
     super::super::assign_chain_times_to_facts(&mut arena, &mut previous_chain_time_ms)?;
-    let resolved = BulkSequencer::default().resolve(&arena)?;
     let frozen = interner.snapshot_for_reads();
+    let resolved = BulkSequencer::default().resolve_with_view(&arena, &frozen)?;
     let ctx = ReducerContext::new(&frozen);
     let mut owner = ObjectOwner::default();
 
@@ -3988,6 +4595,7 @@ mod tests {
         type_hash: InternId,
     ) -> ResolvedTxFacts<'static> {
         ResolvedTxFacts {
+            unread: None,
             tx_hash,
             block_number: 21_080_336,
             block_hash: [0x80; 32],
@@ -4247,6 +4855,7 @@ mod tests {
         let did_id = [0x33; 32];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x01; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4285,6 +4894,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x02; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4349,6 +4959,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x03; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4410,6 +5021,7 @@ mod tests {
         };
 
         let tx3 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x04; 32],
             block_number: 100,
             block_hash: [0x80; 32],
@@ -4656,6 +5268,7 @@ mod tests {
         token_id.extend_from_slice(&9u32.to_be_bytes());
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x21; 32],
             block_number: 200,
             block_hash: [0x90; 32],
@@ -4756,6 +5369,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x22; 32],
             block_number: 201,
             block_hash: [0x91; 32],
@@ -4821,6 +5435,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x23; 32],
             block_number: 202,
             block_hash: [0x92; 32],
@@ -4975,8 +5590,12 @@ mod tests {
     }
 
     /// An AccountCell output whose protocol facts named no account (the DAS
-    /// root AccountCell) materializes the unindexed-outpoint marker live sync
-    /// reads after the handoff — and no account row.
+    /// root AccountCell) materializes the never-an-item row live sync reads
+    /// after the handoff — and no account row. Re-pinned for store layout 15
+    /// (lane "protocol drift", T): the facts builder keeps the read's verdict
+    /// on the transaction (`TxUnread`), which a hand-built transaction now
+    /// carries, and the root, protocol infrastructure, has its own kind
+    /// (0x09, value empty) instead of the unreadable-protocol marker (0x05).
     #[test]
     fn object_owner_records_unindexed_account_cell_outpoint_marker() {
         let interner = crate::sync::bulk_build::interner::IdentityInterner::default();
@@ -4984,6 +5603,18 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx = ResolvedTxFacts {
+            unread: Some(Box::new(crate::sync::bulk_build::facts::TxUnread {
+                outputs: vec![(
+                    1,
+                    crate::parser::protocol_cell::UnreadableProtocolCell {
+                        protocol: crate::parser::protocol_cell::DOTBIT_ACCOUNT,
+                        reason: crate::parser::protocol_cell::UnreadableReason::DasRootAccountCell,
+                        infrastructure: true,
+                    },
+                )],
+                frozen: Vec::new(),
+                rereads: Vec::new(),
+            })),
             tx_hash: [0x35; 32],
             block_number: 310,
             block_hash: [0xa5; 32],
@@ -5033,7 +5664,13 @@ mod tests {
                 Ok(())
             })
             .expect("emit snapshot rows");
-        let marker = keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec();
+        let marker = keys::encode_protocol_infrastructure_outpoint_key(&[0x35; 32], 1).to_vec();
+        assert!(
+            !rows.iter().any(|row| row.cf_name == CF_OBJECT_OUTPOINTS
+                && row.key
+                    == keys::encode_unindexed_protocol_outpoint_key(&[0x35; 32], 1).to_vec()),
+            "the root is no unreadable cell"
+        );
         assert!(
             !rows.iter().any(|row| row.cf_name == CF_STATS_MNFT),
             "stats_mnft holds statistics only"
@@ -5066,6 +5703,7 @@ mod tests {
         let account_id = [0x51; 20];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 300,
             block_hash: [0xa0; 32],
@@ -5107,6 +5745,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 301,
             block_hash: [0xa1; 32],
@@ -5172,6 +5811,7 @@ mod tests {
         };
 
         let tx2 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x33; 32],
             block_number: 302,
             block_hash: [0xa2; 32],
@@ -5437,6 +6077,7 @@ mod tests {
                   dotbit_action: Option<&str>,
                   resolved_inputs: Vec<ResolvedInputFacts>,
                   cells: Vec<CellFacts>| ResolvedTxFacts {
+            unread: None,
             tx_hash: [tx_byte; 32],
             block_number,
             block_hash: [block_number as u8; 32],

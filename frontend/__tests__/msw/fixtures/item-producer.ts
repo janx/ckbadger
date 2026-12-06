@@ -312,6 +312,7 @@ export const collectionGalleryFilteredProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0202020202020202020202020202020202020202020202020202020202020202',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -659,6 +660,8 @@ export const sporeDetailProducer = {
   txHash: '0x476dac1106cc14a9bf59b6d3517bc04bf93cec42ae633bb731bc1757b933b7f9',
   // The Nervape 3x spore's type script hash, as /spore/objects/{id} reports it.
   typeScriptHash: '0x303e7b5e16db979e24e79690a8f3a3436cffd00e8c60b40e067db097136cc998',
+  // the answer's unread mark since lane U (protocol drift round), none on this store
+  unread: null,
 } satisfies SporeDetail;
 export const sporeCellVersionsProducer = {
   data: [
@@ -732,6 +735,9 @@ export const clusterDetailProducer = {
   ownerLockHash: '0x5e917826cb528fa25e9de839dbed4358e230de466bae590758efb7d481f8ab6c',
   sporesCount: 8,
   totalCount: 8,
+  // the answer's unread mark and count since lane U (protocol drift round), none on this store
+  unread: null,
+  unreadCount: 0,
 } satisfies SporeCluster;
 export const objectCollectionDetailProducer = {
   activitiesCount: 0,
@@ -752,6 +758,9 @@ export const objectCollectionDetailProducer = {
   ownedKnowledge: '183200000000',
   standard: 'spore',
   totalCount: 8,
+  // the answer's unread count and mark since lane U (protocol drift round), none on this store
+  unreadCount: 0,
+  unread: null,
 } satisfies ObjectCollection;
 export const clusterProtocolProducer = {
   clusterId: '0x7777777777777777777777777777777777777777777777777777777777777777',
@@ -847,6 +856,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0101010101010101010101010101010101010101010101010101010101010101',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -878,6 +888,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0202020202020202020202020202020202020202020202020202020202020202',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -909,6 +920,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0303030303030303030303030303030303030303030303030303030303030303',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -940,6 +952,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0404040404040404040404040404040404040404040404040404040404040404',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -971,6 +984,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0505050505050505050505050505050505050505050505050505050505050505',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -1002,6 +1016,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_1,
       ownerLockHash: GALLERY_OWNER_1_LOCK_HASH,
       sporeId: '0x0606060606060606060606060606060606060606060606060606060606060606',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -1033,6 +1048,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_3,
       ownerLockHash: GALLERY_OWNER_3_LOCK_HASH,
       sporeId: '0x0707070707070707070707070707070707070707070707070707070707070707',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -1064,6 +1080,7 @@ export const collectionGalleryProducer = pagedRead({
       ownerAddress: GALLERY_OWNER_3,
       ownerLockHash: GALLERY_OWNER_3_LOCK_HASH,
       sporeId: '0x0808080808080808080808080808080808080808080808080808080808080808',
+      unread: null,
       traits: [
         {
           name: 'Face',
@@ -1590,6 +1607,7 @@ export const dotcellProtocolProducer = {
         expiredAt: '1900000000',
         label: 'alice',
         layoutVersion: 3,
+        firstByte: '0x03',
         manager: {
           address: null,
           hashPrefix: '0x6262626262626262626262626262626262626262',
@@ -1610,7 +1628,7 @@ export const dotcellProtocolProducer = {
       fields: [
         {
           end: 1,
-          name: 'layoutVersion',
+          name: 'firstByte',
           start: 0,
           valueHex: '0x03',
         },

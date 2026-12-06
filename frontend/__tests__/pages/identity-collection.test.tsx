@@ -10,6 +10,7 @@ import {
 } from '@/__tests__/utils/item-read-fixtures';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { collectionActivityFeedProducer } from '@/__tests__/msw/fixtures/collection-feed';
+import { DOTCELL_READ_WITH_UNREADABLE_CELLS } from '@/__tests__/utils/protocol-reads';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -175,6 +176,7 @@ it('uses whole-scope current DID documents for PDS grouping with explicit overla
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const pds = await screen.findByRole('region', { name: 'PDS distribution' });
@@ -246,6 +248,52 @@ it('names each identity owner by address, a .cell owner by its prefix when unres
   expect(within(carol).queryByRole('link', { name: /0x4646/ })).not.toBeInTheDocument();
   expect(carol).toHaveTextContent('address not indexed');
 });
+// Lane V (protocol drift round): a `.cell` name of data layout 4 stores its owner's WHOLE lock
+// hash; the names list answers it as `ownerLockHash` with that lock's exact `ownerAddress`, and
+// `ownerHashPrefix` is only its first 20 bytes (lane V's hand-back, item 2; the owner is
+// up1127consent.cell's on a real test store). The row names the owner by its lock, never by the
+// prefix; a lock no cell is under (no address) by its whole hash.
+it('names a layout 4 .cell owner by its lock, never by its first 20 bytes (lane V)', async () => {
+  const item = identityItem('dotbit');
+  const lockHash = '0x58e6c6f873af57732daae458be3c56c2c847b14123b09908c29da905e754fc42';
+  const address =
+    'ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv8596vksa3v8yagv5l6p888u5fgdthygq43tf4k';
+  const nobody = '0x' + '3c'.repeat(32);
+  vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+    emptyPage([
+      {
+        ...item,
+        nftId: '0xac6a428172e92e0def5062bd3bdb130370d70040',
+        name: 'up1127consent.cell',
+        standard: 'dotcell',
+        ownerLockHash: lockHash,
+        ownerAddress: address,
+        ownerHashPrefix: lockHash.slice(0, 42),
+      },
+      {
+        ...item,
+        nftId: '0x' + '47'.repeat(20),
+        name: 'nobody.cell',
+        standard: 'dotcell',
+        ownerLockHash: nobody,
+        ownerAddress: null,
+        ownerHashPrefix: nobody.slice(0, 42),
+      },
+    ])
+  );
+  render(<Page collectionId="dotcell" />);
+  const region = await screen.findByRole('region', { name: 'Collection items' });
+  const held = (await within(region).findByText('up1127consent.cell')).closest('tr')!;
+  expect(within(held).getByRole('link', { name: `ckt1…${address.slice(-8)}` })).toHaveAttribute(
+    'href',
+    `/mainnet/address/${address}`
+  );
+  expect(held).not.toHaveTextContent(/prefix/);
+  const unheld = within(region).getByText('nobody.cell').closest('tr')!;
+  expect(unheld).toHaveTextContent('address not indexed');
+  expect(unheld).not.toHaveTextContent(/prefix|resolved/);
+  expect(unheld).not.toHaveTextContent(nobody.slice(0, 42));
+});
 // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is — the eyebrow over
 // its one figure, the live count with what was minted and what is gone beside it — and states "CKB
 // held" once: the metrics row said it with its share, and the partition under it said it again.
@@ -303,6 +351,7 @@ it('writes the head’s occupied and free CKB in the summary form, exact in the 
     activitiesCount: 3,
     ownedCapacity: '123456789012345',
     ownedKnowledge: '121990600000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="dotbit" />);
   const held = await screen.findByRole('group', { name: 'CKB held in its cells' });
@@ -333,6 +382,7 @@ it('draws a collection with every identity live as a whole bar under its figure 
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const figure = (await screen.findByText('identities live')).closest(
@@ -379,6 +429,7 @@ it('counts PDS identities in the singular for one (visual pass)', async () => {
     activitiesCount: 3,
     ownedCapacity: '100000000000',
     ownedKnowledge: '20400000000',
+    unreadCount: 0,
   });
   render(<Page collectionId="did:ckb" />);
   const pds = await screen.findByRole('region', { name: 'PDS distribution' });
@@ -465,6 +516,7 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     activitiesCount: 115,
     ownedCapacity: '4151400000000',
     ownedKnowledge: '4131400000000',
+    unreadCount: 0,
   };
   it('names its standard in its h1 alone, the facts row its holders and activities', async () => {
     vi.mocked(api.getIdentityCollection).mockResolvedValue(did);
@@ -506,6 +558,83 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     const pds = await screen.findByRole('region', { name: 'PDS distribution' });
     expect(await within(pds).findByText(/more than one/)).toHaveTextContent(
       /^Every live identity names a server; an identity can name more than one\.$/
+    );
+  });
+});
+
+// Protocol drift round, lane U (BRIEF-2 steps 4, 5, 6) on the identity collection page.
+describe('what this explorer could not read, on an identity collection (lane U)', () => {
+  const FREEZE = { blockNumber: 23206788, txIndex: 1 };
+  it('marks an item not read since a block in its row, in the row’s own words', async () => {
+    vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+      emptyPage([{ ...identityItem('dotbit'), unread: FREEZE }])
+    );
+    render(<Page collectionId="dotbit" />);
+    const list = await screen.findByRole('region', { name: 'Collection items' });
+    await waitFor(() =>
+      expect(within(list).getAllByText('not read since #23,206,788').length).toBeGreaterThan(0)
+    );
+  });
+  it('counts its items not read where its counts stand, and nothing when there are none', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotbit',
+      standard: 'dotbit',
+      name: '.bit',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 1,
+    });
+    const view = render(<Page collectionId="dotbit" />);
+    const facts = await screen.findByRole('region', { name: 'Metrics' });
+    expect(within(facts).getByText('Not read', { selector: 'dt' }).parentElement).toHaveTextContent(
+      /^Not read1\W*counted as live, at the last state this explorer read$/
+    );
+    view.unmount();
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotbit',
+      standard: 'dotbit',
+      name: '.bit',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 0,
+    });
+    render(<Page collectionId="dotbit" />);
+    const none = await screen.findByRole('region', { name: 'Metrics' });
+    expect(within(none).queryByText('Not read')).toBeNull();
+  });
+  it('says on the .cell collection how many of its cells this explorer could not read, since when and why', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue({
+      collectionId: 'dotcell',
+      standard: 'dotcell',
+      name: '.cell',
+      totalCount: 2,
+      liveCount: 1,
+      holdersCount: 1,
+      activitiesCount: 3,
+      ownedCapacity: '100000000000',
+      ownedKnowledge: '20400000000',
+      unreadCount: 0,
+    });
+    vi.mocked(api.getProtocolReads).mockResolvedValue({
+      network: 'testnet',
+      protocols: [DOTCELL_READ_WITH_UNREADABLE_CELLS],
+    });
+    render(<Page collectionId="dotcell" />);
+    const note = await screen.findByTestId('protocol-read-note');
+    expect(note).toHaveTextContent(
+      /^This explorer could not read 176 cells under the \.cell name type script \(176 live now\), the first at block #23,206,788\. Why: dotcell first byte 0x05 unsupported \(the read knows 0x03, 0x04, 0x83, 0x84\)\./
+    );
+    expect(within(note).getByRole('link', { name: '#23,206,788' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/23206788'
     );
   });
 });

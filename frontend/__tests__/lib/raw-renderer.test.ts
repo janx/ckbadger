@@ -420,6 +420,7 @@ describe('renderRawPage', () => {
 
   it('renders did:ckb item raw with default profile', async () => {
     vi.mocked(api.getDidCkbItemDetail).mockResolvedValue({
+      unread: null,
       nftId: '0xdid',
       name: 'alice.did',
       standard: 'did_ckb',
@@ -469,6 +470,7 @@ describe('renderRawPage', () => {
 
   it('renders dotbit item raw with default profile', async () => {
     vi.mocked(api.getDotbitItemDetail).mockResolvedValue({
+      unread: null,
       bitCells: [],
       nftId: '0xdotbit',
       name: 'alice.bit',
@@ -519,6 +521,7 @@ describe('renderRawPage', () => {
 
   it('renders .bit Cell item raw with default profile', async () => {
     vi.mocked(api.getBitCellItemDetail).mockResolvedValue({
+      unread: null,
       nftId: '0xbitcell',
       name: 'alice.bit-cell',
       standard: 'bit_cell',
@@ -567,6 +570,7 @@ describe('renderRawPage', () => {
 
   it('renders .cell item raw with default profile', async () => {
     vi.mocked(api.getDotCellItemDetail).mockResolvedValue({
+      unread: null,
       identityId: '0x62d71147ac82b83c8531126cacb0d2f072bfd94a',
       label: 'support',
       name: 'support.cell',
@@ -574,6 +578,7 @@ describe('renderRawPage', () => {
       createdAtBlock: 18_000_000,
       createdAtTx: `0x${'7'.repeat(64)}`,
       layoutVersion: 3,
+      firstByte: '0x03',
       namespaceArgs: `0x${'5'.repeat(64)}`,
       expiredAt: 1_821_507_678,
       state: 'active',
@@ -645,6 +650,7 @@ describe('renderRawPage', () => {
 
   it('renders mnft item raw with default profile', async () => {
     vi.mocked(api.getMnftItemDetail).mockResolvedValue({
+      unread: null,
       nftId: '0xmnft',
       standard: 'm_nft',
       isLive: true,

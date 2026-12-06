@@ -15,6 +15,7 @@ fn test_spore_insert_retrieve() {
 
     let spore_id = vec![0xAA; 32];
     let entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: Some(vec![0xBB; 32]),
         token_id: None,
@@ -56,6 +57,7 @@ fn test_spore_consume_burn() {
 
     // Insert a live spore
     let live_entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::Spore,
         collection_id: Some(vec![0x22; 32]),
         token_id: None,
@@ -83,6 +85,7 @@ fn test_spore_consume_burn() {
 
     // "Burn" (consume) the spore by writing the same id with is_live=false
     let burned_entry = ObjectEntry {
+        unread: None,
         standard: live_entry.standard,
         collection_id: live_entry.collection_id.clone(),
         token_id: None,
@@ -116,6 +119,7 @@ fn test_object_entry_insert_retrieve() {
 
     let object_id = vec![0x55; 32];
     let entry = ObjectEntry {
+        unread: None,
         standard: ObjectStandard::MnftToken,
         collection_id: Some(vec![0x66; 32]),
         token_id: Some(vec![0x00, 0x01]),
@@ -161,6 +165,7 @@ fn test_list_spores_with_limit() {
         let mut spore_id = vec![0u8; 32];
         spore_id[0] = i;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::Spore,
             collection_id: None,
             token_id: None,
@@ -199,6 +204,7 @@ fn test_list_objects_with_limit() {
         let mut object_id = vec![0u8; 32];
         object_id[0] = i;
         let entry = ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: None,
             token_id: Some(vec![i]),

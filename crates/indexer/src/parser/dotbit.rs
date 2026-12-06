@@ -1073,6 +1073,7 @@ mod tests {
             crate::parser::registry::Network::Mainnet,
         )
         .expect("the live read");
+        let unread = read.unread_output_indices_for_test();
         let accounts = read
             .items
             .into_iter()
@@ -1084,7 +1085,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        (accounts, read.unindexed_output_indices)
+        (accounts, unread)
     }
 
     /// `tx` as the live parser stage builds it (`CellParser::parse_outputs`).

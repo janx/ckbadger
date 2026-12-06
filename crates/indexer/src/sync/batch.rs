@@ -100,9 +100,11 @@ pub(crate) struct LiveProtocolOutputs {
     mnft_classes: Vec<(usize, crate::parser::mnft::ParsedMnftClass)>,
     mnft_tokens: Vec<(usize, crate::parser::mnft::ParsedMnftToken)>,
     dotbit_accounts: Vec<crate::parser::ParsedDotbitAccountOutput>,
-    /// Ordinary cells under an item protocol's type script: each gets the
-    /// unindexed-protocol marker (re-sync round C, rule 2).
-    pub(crate) unindexed_output_indices: Vec<i16>,
+    /// Ordinary cells under an item protocol's type script, each with the
+    /// read's verdict on it (the protocol and why): each gets the
+    /// unreadable-protocol marker, or for protocol infrastructure its own
+    /// kind (re-sync round C, rule 2; store layout 15).
+    pub(crate) unread_outputs: Vec<(i16, crate::parser::protocol_cell::UnreadableProtocolCell)>,
     /// The read's verdict per output, in output order: the item's facts, or
     /// `None` (no item protocol, or unreadable). The activity builder takes
     /// it from the output's view and never reads protocol data itself.
@@ -115,12 +117,149 @@ impl LiveProtocolOutputs {
     pub(crate) fn dotbit_accounts_for_test(&self) -> &[crate::parser::ParsedDotbitAccountOutput] {
         &self.dotbit_accounts
     }
+
+    /// The output indices of the cells the read could not read.
+    pub(crate) fn unread_output_indices_for_test(&self) -> Vec<i16> {
+        self.unread_outputs
+            .iter()
+            .map(|(index, _)| *index)
+            .collect()
+    }
+}
+
+/// The freeze rule's facts of one transaction on the live path (store layout
+/// 15, `protocol_cell::freezes`): the type script hashes of its outputs the
+/// read refused (protocol infrastructure excluded) and the items its readable
+/// outputs are. Both empty, and nothing allocated, for a transaction with no
+/// unreadable output: then no consumed cell is asked about.
+pub(crate) struct LiveFreezeFacts {
+    pub(crate) unread_type_scripts: Vec<Vec<u8>>,
+    readable_items: Vec<(crate::parser::protocol_cell::ItemStandard, Vec<u8>)>,
+}
+
+impl LiveFreezeFacts {
+    pub(crate) fn of(tx_data: &TxData, outputs: &LiveProtocolOutputs) -> Result<Self> {
+        let mut unread_type_scripts = Vec::new();
+        for (index, cell) in &outputs.unread_outputs {
+            if cell.infrastructure {
+                continue;
+            }
+            let script = usize::try_from(*index)
+                .ok()
+                .and_then(|index| tx_data.cells.get(index))
+                .and_then(|cell| cell.type_script_hash.clone())
+                .ok_or_else(|| {
+                    anyhow!(
+                        "an unreadable protocol output has no type script: tx=0x{}, output_index={index}",
+                        hex::encode(tx_data.hash)
+                    )
+                })?;
+            unread_type_scripts.push(script);
+        }
+        let readable_items = if unread_type_scripts.is_empty() {
+            Vec::new()
+        } else {
+            outputs
+                .items
+                .iter()
+                .flatten()
+                .filter_map(crate::parser::protocol_cell::CellProtocolFacts::item_key)
+                .map(|(standard, id)| (standard, id.to_vec()))
+                .collect()
+        };
+        Ok(Self {
+            unread_type_scripts,
+            readable_items,
+        })
+    }
+
+    /// Whether the transaction freezes the consumed item `item`, whose cell
+    /// was under the type script `consumed_type_script`.
+    pub(crate) fn freezes(
+        &self,
+        consumed_type_script: Option<&[u8]>,
+        item: crate::parser::protocol_cell::ItemKey<'_>,
+    ) -> bool {
+        let Some(script) = consumed_type_script.filter(|_| !self.unread_type_scripts.is_empty())
+        else {
+            return false;
+        };
+        let scripts: Vec<&[u8]> = self.unread_type_scripts.iter().map(Vec::as_slice).collect();
+        crate::parser::protocol_cell::freezes(
+            &scripts,
+            &script,
+            item,
+            self.readable_items
+                .iter()
+                .map(|(standard, id)| (*standard, id.as_slice())),
+        )
+    }
+}
+
+/// A frozen item a transaction reads back with its consumed side, on the
+/// live path (store layout 15, `protocol_cell::reads_back_with_consumed_side`):
+/// read from the item's row by the consume pass, for the activity builder
+/// (`TxView::rereads`). The frozen holder is the row's (a `.cell` name's
+/// holders are in its frozen name).
+pub(crate) struct LiveReread {
+    standard: crate::parser::protocol_cell::ItemStandard,
+    id: Vec<u8>,
+    owner_lock_hash: Vec<u8>,
+    dotcell: Option<crate::parser::DotCellNameData>,
+}
+
+impl LiveReread {
+    fn view(&self) -> crate::db::writer::activities::RereadView<'_> {
+        crate::db::writer::activities::RereadView {
+            standard: self.standard,
+            id: &self.id,
+            dotcell: self.dotcell.as_ref(),
+            owner_lock_hash: &self.owner_lock_hash,
+        }
+    }
+}
+
+/// The unread mark a frozen item's row gets: the freezing transaction's
+/// block number and position, and the frozen cell's capacity, occupied
+/// capacity and lock hash.
+pub(crate) fn unread_mark(
+    block_number: i64,
+    tx_idx: usize,
+    capacity: i64,
+    occupied_capacity: i64,
+    lock_hash: [u8; 32],
+) -> Result<ckbadger_store::UnreadMark> {
+    let context = || format!("unread mark: block={block_number}, tx_index={tx_idx}");
+    Ok(ckbadger_store::UnreadMark {
+        block_number,
+        tx_index: u32::try_from(tx_idx).map_err(|_| anyhow!("{}: position", context()))?,
+        capacity: u64::try_from(capacity)
+            .map_err(|_| anyhow!("{}: capacity {capacity}", context()))?,
+        occupied_capacity: u64::try_from(occupied_capacity)
+            .map_err(|_| anyhow!("{}: occupied capacity {occupied_capacity}", context()))?,
+        lock_hash,
+    })
+}
+
+impl ConsumedDailyItem {
+    /// The item standard of the freeze rule this daily item is.
+    fn item_standard(self) -> crate::parser::protocol_cell::ItemStandard {
+        use crate::parser::protocol_cell::ItemStandard;
+        match self {
+            Self::Spore => ItemStandard::Spore,
+            Self::MnftToken => ItemStandard::MnftToken,
+            Self::Dotbit => ItemStandard::DotbitAccount,
+            Self::BitCell => ItemStandard::BitCell,
+            Self::DidCkb => ItemStandard::DidCkb,
+            Self::DotCell => ItemStandard::DotCellName,
+        }
+    }
 }
 
 /// Read every output of `tx_data` that the classification puts under an item
 /// protocol, once, by the one read, and log each read the way the bulk sync
 /// does (`facts::parse_protocol_facts`). A cell the read cannot read is an
-/// ordinary cell, never an error: it lands in `unindexed_output_indices`.
+/// ordinary cell, never an error: it lands in `unread_outputs`.
 /// `network` is the indexer's network (`Config::network`).
 pub(crate) fn live_protocol_outputs(
     tx_data: &TxData,
@@ -170,8 +309,8 @@ pub(crate) fn live_protocol_outputs(
         log_protocol_cell_read(network, block_number, &tx_data.hash, output_index, &read);
         let facts = match read {
             ProtocolCellRead::Item(facts) => facts,
-            ProtocolCellRead::Unreadable(_) => {
-                outputs.unindexed_output_indices.push(output_index_i16);
+            ProtocolCellRead::Unreadable(cell) => {
+                outputs.unread_outputs.push((output_index_i16, cell));
                 continue;
             }
             ProtocolCellRead::NoItemProtocol => continue,
@@ -407,7 +546,7 @@ pub(crate) fn consumed_item_dailies(
     input_cell_info: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
     batch_cell_infos: &HashMap<(Vec<u8>, i16), PositionedCellInfo>,
 ) -> Result<ConsumedItemDailies> {
-    use crate::parser::protocol_cell::CellProtocolFacts;
+    use crate::parser::protocol_cell::{CellProtocolFacts, ItemStandard};
     use crate::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
     use crate::sync::CellSemanticTag;
 
@@ -433,7 +572,7 @@ pub(crate) fn consumed_item_dailies(
                 );
             }
         }
-        for index in &outputs.unindexed_output_indices {
+        for (index, _) in &outputs.unread_outputs {
             created.insert((tx_data.hash.to_vec(), *index), None);
         }
     }
@@ -443,8 +582,31 @@ pub(crate) fn consumed_item_dailies(
         cluster: EntityDailyChanges::new(),
         object: EntityDailyChanges::new(),
     };
-    for tx_data in all_tx_data.iter().filter(|tx| !tx.is_cellbase) {
+    // The way back (store layout 15): a frozen item read again leaves its
+    // day by the capacities its mark keeps (its late consume), at the
+    // transaction that reads it again. Frozen = its row's mark in the store
+    // (an earlier batch's freeze), or a freeze earlier in this batch; read
+    // again earlier in this batch = no longer frozen. Asked only while the
+    // chain holds an unreadable cell (one seek a batch).
+    let unread_possible = protocol_outputs.iter().any(|outputs| {
+        outputs
+            .unread_outputs
+            .iter()
+            .any(|(_, cell)| !cell.infrastructure)
+    }) || !store
+        .list_unreadable_protocol_outpoints(None, 1)?
+        .is_empty();
+    let mut frozen_in_batch: HashMap<(ItemStandard, Vec<u8>), FrozenDaily> = HashMap::new();
+    let mut read_again_in_batch: HashSet<(ItemStandard, Vec<u8>)> = HashSet::new();
+    for (tx_data, outputs) in all_tx_data
+        .iter()
+        .zip(protocol_outputs)
+        .filter(|(tx, _)| !tx.is_cellbase)
+    {
         let block = tx_data.block_number;
+        // A consumed item the transaction freezes leaves no day (store
+        // layout 15): the freeze rule, as the consume pass asks it.
+        let freeze_facts = LiveFreezeFacts::of(tx_data, outputs)?;
         for input in &tx_data.inputs {
             let index = parsed_input_outpoint_index_i16(
                 input.previous_output_index,
@@ -481,8 +643,11 @@ pub(crate) fn consumed_item_dailies(
                     hex::encode(&key.0)
                 )
             };
-            // (spore id, cluster) for a Spore, the collection for the rest.
-            let (spore, collection): (Option<Vec<u8>>, Vec<u8>) = match created.get(&key) {
+            // (spore id, cluster) for a Spore, the collection for the rest,
+            // and the item's id.
+            let (spore, collection, item_id): (Option<Vec<u8>>, Vec<u8>, Vec<u8>) = match created
+                .get(&key)
+            {
                 Some(None) => continue,
                 Some(Some(CellProtocolFacts::Spore(spore))) => (
                     Some(spore.spore_id.to_vec()),
@@ -490,11 +655,15 @@ pub(crate) fn consumed_item_dailies(
                         .cluster_id
                         .map(|id| id.to_vec())
                         .unwrap_or_else(|| SOLE_SPORES_SENTINEL_COLLECTION.to_vec()),
+                    spore.spore_id.to_vec(),
                 ),
                 Some(Some(item)) => {
-                    match super::bulk_build::owners::object::nft_collection_of_item(item) {
-                        Some(collection) => (None, collection),
-                        None => continue,
+                    match (
+                        super::bulk_build::owners::object::nft_collection_of_item(item),
+                        item.item_id(),
+                    ) {
+                        (Some(collection), Some(id)) => (None, collection, id.to_vec()),
+                        _ => continue,
                     }
                 }
                 None => {
@@ -536,7 +705,7 @@ pub(crate) fn consumed_item_dailies(
                                     hex::encode(&key.0)
                                 )
                             })?;
-                            (Some(id), cluster)
+                            (Some(id.clone()), cluster, id)
                         }
                         ConsumedDailyItem::MnftToken => {
                             let row = store.get_mnft(&id)?.ok_or_else(|| {
@@ -553,7 +722,7 @@ pub(crate) fn consumed_item_dailies(
                                     hex::encode(&key.0)
                                 )
                             })?;
-                            (None, class)
+                            (None, class, id)
                         }
                         ConsumedDailyItem::Dotbit
                         | ConsumedDailyItem::BitCell
@@ -565,22 +734,263 @@ pub(crate) fn consumed_item_dailies(
                                     anyhow!("{} has no identity collection", item.protocol())
                                 })?
                                 .to_vec(),
+                            id,
                         ),
                     }
                 }
             };
-            let capacity = -i128::from(info.capacity);
-            let occupied = -i128::from(info.occupied_capacity());
-            match spore {
-                Some(spore_id) => {
-                    dailies.spore.add(block, spore_id, capacity, occupied)?;
-                    dailies.cluster.add(block, collection, capacity, occupied)?;
-                }
-                None => dailies.object.add(block, collection, capacity, occupied)?,
+            // Asked only of a transaction with an unreadable output: the
+            // script hash is derived for none other.
+            if !freeze_facts.unread_type_scripts.is_empty()
+                && freeze_facts.freezes(
+                    info.type_script_hash().as_ref().map(|hash| hash.as_slice()),
+                    (item.item_standard(), &item_id),
+                )
+            {
+                let key = (item.item_standard(), item_id);
+                let read_again = read_again_in_batch.remove(&key);
+                // An item frozen again while frozen (lane "protocol drift",
+                // S): its late consume debits every frozen cell, as its mark
+                // keeps them (`UnreadMark::after_freeze`): the earlier
+                // freeze's debit, this batch's or the store's row's.
+                let earlier = match frozen_in_batch.remove(&key) {
+                    Some(earlier) => Some(earlier),
+                    None if read_again => None,
+                    None => FrozenDaily::of_store_item(store, &key, info.type_args.as_deref())?,
+                };
+                let (capacity, occupied) = (
+                    i128::from(info.capacity) + earlier.as_ref().map_or(0, |e| e.capacity),
+                    i128::from(info.occupied_capacity())
+                        + earlier.as_ref().map_or(0, |e| e.occupied),
+                );
+                frozen_in_batch.insert(
+                    key,
+                    FrozenDaily {
+                        spore,
+                        collection,
+                        capacity,
+                        occupied,
+                    },
+                );
+                continue;
+            }
+            dailies.debit(
+                block,
+                spore,
+                collection,
+                i128::from(info.capacity),
+                i128::from(info.occupied_capacity()),
+            )?;
+        }
+        if !unread_possible {
+            continue;
+        }
+        for (index, facts) in outputs
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| Some((index, item.as_ref()?)))
+        {
+            let Some((standard, id)) = facts.item_key() else {
+                continue;
+            };
+            let key = (standard, id.to_vec());
+            let frozen = match frozen_in_batch.remove(&key) {
+                Some(frozen) => Some(frozen),
+                None if read_again_in_batch.contains(&key) => None,
+                None => FrozenDaily::of_store(store, facts)?,
+            };
+            if let Some(frozen) = frozen {
+                read_again_in_batch.insert(key);
+                dailies
+                    .debit(
+                        block,
+                        frozen.spore,
+                        frozen.collection,
+                        frozen.capacity,
+                        frozen.occupied,
+                    )
+                    .with_context(|| {
+                        format!(
+                            "the late consume of a frozen item: block={block}, tx=0x{}, output_index={index}",
+                            hex::encode(tx_data.hash)
+                        )
+                    })?;
             }
         }
     }
     Ok(dailies)
+}
+
+/// What a frozen item's late consume debits from its day (store layout 15):
+/// a Spore's id and cluster, or the collection of the rest, and the
+/// capacities its mark keeps (the frozen cell's).
+struct FrozenDaily {
+    spore: Option<Vec<u8>>,
+    collection: Vec<u8>,
+    capacity: i128,
+    occupied: i128,
+}
+
+impl FrozenDaily {
+    /// The capacities the store's row of a consumed item keeps in its unread
+    /// mark, when it carries one (a second freeze of a frozen item, lane
+    /// "protocol drift", S): `(standard, id)` the item, `type_args` the
+    /// consumed cell's (a `.cell` ring root's row is its namespace's). The
+    /// spore and collection are the caller's.
+    fn of_store_item(
+        store: &CkbadgerStore,
+        (standard, id): &(crate::parser::protocol_cell::ItemStandard, Vec<u8>),
+        type_args: Option<&[u8]>,
+    ) -> Result<Option<Self>> {
+        use crate::parser::protocol_cell::ItemStandard;
+        let mark = match standard {
+            ItemStandard::Spore | ItemStandard::Cluster => {
+                store.get_spore(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::MnftIssuer | ItemStandard::MnftClass | ItemStandard::MnftToken => {
+                store.get_mnft(id)?.and_then(|row| row.unread)
+            }
+            ItemStandard::DotbitAccount => store
+                .get_identity(IdentityStandard::DotBit, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::BitCell => store
+                .get_identity(IdentityStandard::BitCell, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DidCkb => store
+                .get_identity(IdentityStandard::DidCkb, id)?
+                .and_then(|row| row.unread),
+            ItemStandard::DotCellName if *id == crate::db::writer::dotcell::dotcell_root_id() => {
+                let namespace: [u8; 20] = type_args
+                    .and_then(|args| args.try_into().ok())
+                    .ok_or_else(|| {
+                        anyhow!("a consumed .cell ring root's cell has no 20-byte namespace")
+                    })?;
+                store
+                    .get_dotcell_ring(&namespace)?
+                    .and_then(|root| root.unread)
+            }
+            ItemStandard::DotCellName => store
+                .get_identity(IdentityStandard::DotCell, id)?
+                .and_then(|row| row.unread),
+        };
+        Ok(mark.map(|mark| Self {
+            spore: None,
+            collection: Vec::new(),
+            capacity: i128::from(mark.capacity),
+            occupied: i128::from(mark.occupied_capacity),
+        }))
+    }
+
+    /// The day debit of the item `facts` reads a created cell as, when its
+    /// row in the store carries the unread mark: by its row's collection (a
+    /// Spore's cluster, an m-NFT token's class, an identity's standard, a
+    /// ring root's `.cell` collection) and its mark. `None` for an item that
+    /// is not frozen or is in no day (a Cluster, an m-NFT issuer or class).
+    fn of_store(
+        store: &CkbadgerStore,
+        facts: &crate::parser::protocol_cell::CellProtocolFacts,
+    ) -> Result<Option<Self>> {
+        use crate::parser::protocol_cell::CellProtocolFacts;
+        let of = |spore: Option<Vec<u8>>,
+                  collection: Option<Vec<u8>>,
+                  mark: ckbadger_store::UnreadMark,
+                  id: &[u8]|
+         -> Result<Self> {
+            Ok(Self {
+                spore,
+                collection: collection.ok_or_else(|| {
+                    anyhow!(
+                        "a frozen item's row has no collection: 0x{}",
+                        hex::encode(id)
+                    )
+                })?,
+                capacity: i128::from(mark.capacity),
+                occupied: i128::from(mark.occupied_capacity),
+            })
+        };
+        let identity = |standard: IdentityStandard, id: &[u8]| -> Result<Option<Self>> {
+            store
+                .get_identity(standard, id)?
+                .and_then(|row| row.unread)
+                .map(|mark| {
+                    of(
+                        None,
+                        Some(standard.sentinel_collection_id().to_vec()),
+                        mark,
+                        id,
+                    )
+                })
+                .transpose()
+        };
+        match facts {
+            CellProtocolFacts::Spore(spore) => store
+                .get_spore(&spore.spore_id)?
+                .and_then(|row| row.unread.map(|mark| (row.collection_id, mark)))
+                .map(|(cluster, mark)| {
+                    of(
+                        Some(spore.spore_id.to_vec()),
+                        cluster,
+                        mark,
+                        &spore.spore_id,
+                    )
+                })
+                .transpose(),
+            CellProtocolFacts::MnftToken(token) => store
+                .get_mnft(&token.token_id)?
+                .and_then(|row| row.unread.map(|mark| (row.collection_id, mark)))
+                .map(|(class, mark)| of(None, class, mark, &token.token_id))
+                .transpose(),
+            CellProtocolFacts::Dotbit(account) => {
+                identity(IdentityStandard::DotBit, &account.account_id)
+            }
+            CellProtocolFacts::BitCell(bit_cell) => {
+                identity(IdentityStandard::BitCell, &bit_cell.identity_id)
+            }
+            CellProtocolFacts::DidCkb(did) => identity(IdentityStandard::DidCkb, &did.did_id),
+            CellProtocolFacts::DotCell(dotcell) if dotcell.name.is_root() => store
+                .get_dotcell_ring(&dotcell.namespace_args)?
+                .and_then(|root| root.unread)
+                .map(|mark| {
+                    of(
+                        None,
+                        Some(DOTCELL_SENTINEL_COLLECTION.to_vec()),
+                        mark,
+                        &dotcell.name.id,
+                    )
+                })
+                .transpose(),
+            CellProtocolFacts::DotCell(dotcell) => {
+                identity(IdentityStandard::DotCell, &dotcell.name.id)
+            }
+            CellProtocolFacts::Cluster(_)
+            | CellProtocolFacts::MnftIssuer(_)
+            | CellProtocolFacts::MnftClass(_)
+            | CellProtocolFacts::XudtExtensions(_) => Ok(None),
+        }
+    }
+}
+
+impl ConsumedItemDailies {
+    /// One consumed item's day debit: a Spore's own day and its cluster's,
+    /// or its collection's.
+    fn debit(
+        &mut self,
+        block: i64,
+        spore: Option<Vec<u8>>,
+        collection: Vec<u8>,
+        capacity: i128,
+        occupied: i128,
+    ) -> Result<()> {
+        match spore {
+            Some(spore_id) => {
+                self.spore.add(block, spore_id, -capacity, -occupied)?;
+                self.cluster.add(block, collection, -capacity, -occupied)?;
+            }
+            None => self.object.add(block, collection, -capacity, -occupied)?,
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn collect_missing_input_outpoints<T>(
@@ -1010,10 +1420,13 @@ struct ActivityInputIndexes<'a> {
 /// through the batch's indexes, outputs straight from the parsed cells with
 /// the writer's one read of each (`output_items`, from
 /// [`live_protocol_outputs`]).
+#[allow(clippy::too_many_arguments)]
 fn build_live_activity_tx_view<'a>(
     network: crate::parser::registry::Network,
     tx_data: &'a TxData,
     output_items: &'a [Option<crate::parser::protocol_cell::CellProtocolFacts>],
+    unread_item_type_scripts: Vec<&'a [u8]>,
+    rereads: &'a [LiveReread],
     block_number: i64,
     block_hash: &'a [u8],
     timestamp_ms: i64,
@@ -1062,6 +1475,8 @@ fn build_live_activity_tx_view<'a>(
         dotbit_action,
         inputs,
         outputs,
+        unread_item_type_scripts,
+        rereads: rereads.iter().map(LiveReread::view).collect(),
     })
 }
 
@@ -3081,6 +3496,24 @@ impl Indexer {
             // This batch's ordinary cells under an item protocol's type script
             // (their marker is written with them).
             let mut batch_unindexed_protocol_outpoints: HashSet<(Vec<u8>, i16)> = HashSet::new();
+            // Of those, the cells the read refused (protocol infrastructure
+            // aside): the unreadable-protocol marker's (store layout 15).
+            let mut batch_unreadable_protocol_outpoints: HashSet<(Vec<u8>, i16)> = HashSet::new();
+            // Whether a frozen item can be read back in this batch (store
+            // layout 15): only after a freeze, which needs an unreadable
+            // cell, this batch's or one the store holds. One seek a batch;
+            // on a chain with no unreadable cell, nothing of the way back
+            // runs.
+            let unread_possible = protocol_outputs.iter().any(|outputs| {
+                outputs
+                    .unread_outputs
+                    .iter()
+                    .any(|(_, cell)| !cell.infrastructure)
+            }) || !self
+                .writer
+                .store()
+                .list_unreadable_protocol_outpoints(None, 1)?
+                .is_empty();
             let mut batch_dotbit_latest_create_order: HashMap<Vec<u8>, u64> = HashMap::new();
             let mut spore_state = self.writer.new_spore_batch_state(entity_stats.clone());
             let mut dotbit_state = self.writer.new_dotbit_batch_state(entity_stats.clone());
@@ -3228,6 +3661,14 @@ impl Indexer {
                 let mut block_output_items: Vec<
                     Vec<Option<crate::parser::protocol_cell::CellProtocolFacts>>,
                 > = vec![Vec::new(); tx_count_for_block];
+                // The freeze rule's set of each transaction (store layout 15),
+                // for the classifier (`TxView::unread_item_type_scripts`).
+                let mut block_unread_scripts: Vec<Vec<Vec<u8>>> =
+                    vec![Vec::new(); tx_count_for_block];
+                // The frozen items each transaction reads back with their
+                // consumed side (store layout 15), for the activity builder.
+                let mut block_rereads: Vec<Vec<LiveReread>> =
+                    (0..tx_count_for_block).map(|_| Vec::new()).collect();
                 for (tx_idx, tx_data) in tx_slice.iter().enumerate() {
                     let tx_global_index = block_tx_idx + tx_idx;
                     let tx = &block_response.block.transactions[tx_idx];
@@ -3237,6 +3678,40 @@ impl Indexer {
                         if let Some(action) = DotbitParser::parse_das_action(&tx.witnesses) {
                             das_action_cache.insert(tx_data.hash, action);
                         }
+                    }
+
+                    // The freeze rule's facts of this transaction (store layout
+                    // 15): empty, and asked of no consumed cell, unless it
+                    // created an output the read refused.
+                    let freeze_facts = LiveFreezeFacts::of(
+                        tx_data,
+                        protocol_outputs.get(tx_global_index).ok_or_else(|| {
+                            anyhow!(
+                                "the parser's protocol read does not cover the batch: block={}, tx=0x{}, tx_global_index={}",
+                                parsed.number,
+                                hex::encode(tx_data.hash),
+                                tx_global_index
+                            )
+                        })?,
+                    )?;
+                    block_unread_scripts[tx_idx] = freeze_facts.unread_type_scripts.clone();
+
+                    // The items this transaction consumes as readable items
+                    // (store layout 15): the consume pass's own facts, which
+                    // the way-back rule reads (`protocol_cell::
+                    // reads_back_with_consumed_side`), never the rows after
+                    // the consumes. Collected only where a frozen item can be
+                    // read back in this batch.
+                    let mut consumed_readable_items: Vec<(
+                        crate::parser::protocol_cell::ItemStandard,
+                        Vec<u8>,
+                    )> = Vec::new();
+                    macro_rules! consumed_readable {
+                        ($standard:expr, $id:expr) => {
+                            if unread_possible {
+                                consumed_readable_items.push(($standard, $id.to_vec()));
+                            }
+                        };
                     }
 
                     // ===== INPUTS FIRST (consumes) =====
@@ -3304,6 +3779,62 @@ impl Indexer {
                                     )
                                 })
                                 .unwrap_or(crate::sync::CellSemanticTag::Plain);
+                            // The frozen cell's lock hash, its unread mark's
+                            // (pass 3 derived the script hashes of every input
+                            // it resolved, and fails the batch at an input it
+                            // cannot resolve).
+                            let frozen_cell_lock = || -> Result<[u8; 32]> {
+                                input_script_hashes
+                                    .get(&key)
+                                    .map(|(lock, _)| *lock)
+                                    .ok_or_else(|| {
+                                        anyhow!(
+                                            "a frozen item's cell has no derived script hashes: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                            parsed.number,
+                                            hex::encode(tx_data.hash),
+                                            hex::encode(&key.0),
+                                            key.1
+                                        )
+                                    })
+                            };
+                            // The unread mark of the consumed cell's item when
+                            // this transaction freezes it (the one rule,
+                            // `protocol_cell::freezes`, store layout 15):
+                            // the item's row gets it and nothing else about
+                            // the item changes.
+                            let frozen_mark = |standard: crate::parser::protocol_cell::ItemStandard,
+                                               id: &[u8]|
+                             -> Result<Option<ckbadger_store::UnreadMark>> {
+                                if freeze_facts.unread_type_scripts.is_empty() {
+                                    return Ok(None);
+                                }
+                                let consumed_script = input_script_hashes
+                                    .get(&key)
+                                    .and_then(|(_, type_hash)| type_hash.as_ref());
+                                if !freeze_facts.freezes(
+                                    consumed_script.map(|hash| hash.as_slice()),
+                                    (standard, id),
+                                ) {
+                                    return Ok(None);
+                                }
+                                let info = consumed_info.ok_or_else(|| {
+                                    anyhow!(
+                                        "a frozen item's cell is unresolved: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                        parsed.number,
+                                        hex::encode(tx_data.hash),
+                                        hex::encode(&key.0),
+                                        key.1
+                                    )
+                                })?;
+                                unread_mark(
+                                    parsed.number,
+                                    tx_idx,
+                                    info.capacity,
+                                    info.occupied_capacity(),
+                                    frozen_cell_lock()?,
+                                )
+                                .map(Some)
+                            };
 
                             if !bulk_sync_active {
                                 match consumed_tag {
@@ -3328,24 +3859,68 @@ impl Indexer {
                                                             key.1
                                                         )
                                                     })?;
-                                                if let Some(previous) = self
-                                                    .writer
-                                                    .consume_dotcell_name(
-                                                        &name_id,
-                                                        &mut data_batch,
-                                                        &mut spore_state,
-                                                    )
-                                                    .with_context(|| {
-                                                        crate::db::writer::dotbit::consumed_cell(
-                                                            &key.0, key.1,
+                                                if let Some(mark) = frozen_mark(
+                                                    crate::parser::protocol_cell::ItemStandard::DotCellName,
+                                                    &name_id,
+                                                )? {
+                                                    // Frozen: the name's row (or the
+                                                    // ring root's) is marked; its
+                                                    // consumed side goes to the
+                                                    // classifier, its id to no view.
+                                                    let namespace: [u8; 20] = consumed_info
+                                                        .and_then(|info| info.type_args.as_deref())
+                                                        .and_then(|args| args.try_into().ok())
+                                                        .ok_or_else(|| {
+                                                            anyhow!(
+                                                                "a frozen .cell cell's type args are no namespace: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                                                parsed.number,
+                                                                hex::encode(tx_data.hash),
+                                                                hex::encode(&key.0),
+                                                                key.1
+                                                            )
+                                                        })?;
+                                                    if let Some(previous) = self
+                                                        .writer
+                                                        .freeze_dotcell_name(
+                                                            &name_id,
+                                                            &namespace,
+                                                            mark,
+                                                            &mut data_batch,
+                                                            &mut spore_state,
                                                         )
-                                                    })?
-                                                {
-                                                    resolved_dotcell_inputs
-                                                        .insert(key.clone(), previous);
+                                                        .with_context(|| {
+                                                            crate::db::writer::dotbit::consumed_cell(
+                                                                &key.0, key.1,
+                                                            )
+                                                        })?
+                                                    {
+                                                        resolved_dotcell_inputs
+                                                            .insert(key.clone(), previous);
+                                                    }
+                                                } else {
+                                                    if let Some(previous) = self
+                                                        .writer
+                                                        .consume_dotcell_name(
+                                                            &name_id,
+                                                            &mut data_batch,
+                                                            &mut spore_state,
+                                                        )
+                                                        .with_context(|| {
+                                                            crate::db::writer::dotbit::consumed_cell(
+                                                                &key.0, key.1,
+                                                            )
+                                                        })?
+                                                    {
+                                                        resolved_dotcell_inputs
+                                                            .insert(key.clone(), previous);
+                                                    }
+                                                    resolved_item_ids
+                                                        .insert(key.clone(), name_id.to_vec());
+                                                    consumed_readable!(
+                                                        crate::parser::protocol_cell::ItemStandard::DotCellName,
+                                                        name_id
+                                                    );
                                                 }
-                                                resolved_item_ids
-                                                    .insert(key.clone(), name_id.to_vec());
                                             }
                                             None if recorded_unindexed(&key)? => {
                                                 resolved_unindexed_inputs.insert(key.clone());
@@ -3363,6 +3938,63 @@ impl Indexer {
                                     | crate::sync::CellSemanticTag::DidCkb
                                     | crate::sync::CellSemanticTag::BitCell => {
                                         match spore_map.get(&key) {
+                                            Some(spore_id)
+                                                if frozen_mark(
+                                                    match consumed_tag {
+                                                        crate::sync::CellSemanticTag::BitCell => {
+                                                            crate::parser::protocol_cell::ItemStandard::BitCell
+                                                        }
+                                                        crate::sync::CellSemanticTag::DidCkb => {
+                                                            crate::parser::protocol_cell::ItemStandard::DidCkb
+                                                        }
+                                                        _ => crate::parser::protocol_cell::ItemStandard::Spore,
+                                                    },
+                                                    spore_id,
+                                                )?
+                                                .is_some() =>
+                                            {
+                                                // Frozen: the item's row is
+                                                // marked; nothing else moves.
+                                                let standard = match consumed_tag {
+                                                    crate::sync::CellSemanticTag::BitCell => {
+                                                        Some(IdentityStandard::BitCell)
+                                                    }
+                                                    crate::sync::CellSemanticTag::DidCkb => {
+                                                        Some(IdentityStandard::DidCkb)
+                                                    }
+                                                    _ => None,
+                                                };
+                                                let info = consumed_info.ok_or_else(|| {
+                                                    anyhow!("a frozen item's cell is unresolved")
+                                                })?;
+                                                let mark = unread_mark(
+                                                    parsed.number,
+                                                    tx_idx,
+                                                    info.capacity,
+                                                    info.occupied_capacity(),
+                                                    frozen_cell_lock()?,
+                                                )?;
+                                                match standard {
+                                                    Some(standard) => self.writer.freeze_identity(
+                                                        standard,
+                                                        spore_id,
+                                                        mark,
+                                                        &mut data_batch,
+                                                        &mut spore_state,
+                                                    ),
+                                                    None => self.writer.freeze_spore_object(
+                                                        spore_id,
+                                                        mark,
+                                                        &mut data_batch,
+                                                        &mut spore_state,
+                                                    ),
+                                                }
+                                                .with_context(|| {
+                                                    crate::db::writer::dotbit::consumed_cell(
+                                                        &key.0, key.1,
+                                                    )
+                                                })?;
+                                            }
                                             Some(spore_id) => {
                                                 // The identity standard the
                                                 // consumed cell's type script
@@ -3398,6 +4030,18 @@ impl Indexer {
                                                     })?;
                                                 resolved_item_ids
                                                     .insert(key.clone(), spore_id.clone());
+                                                consumed_readable!(
+                                                    match consumed_tag {
+                                                        crate::sync::CellSemanticTag::BitCell => {
+                                                            crate::parser::protocol_cell::ItemStandard::BitCell
+                                                        }
+                                                        crate::sync::CellSemanticTag::DidCkb => {
+                                                            crate::parser::protocol_cell::ItemStandard::DidCkb
+                                                        }
+                                                        _ => crate::parser::protocol_cell::ItemStandard::Spore,
+                                                    },
+                                                    spore_id
+                                                );
                                                 if let Some(standard) = item_cell_standard {
                                                     // The item's row, from the
                                                     // items' own actions.
@@ -3454,6 +4098,26 @@ impl Indexer {
                                             .filter(|args| args.len() == 32);
                                         if recorded_unindexed(&key)? {
                                             resolved_unindexed_inputs.insert(key.clone());
+                                        } else if let Some((cluster_id, mark)) = cluster_id
+                                            .map(|id| -> Result<_> {
+                                                Ok((
+                                                    id,
+                                                    frozen_mark(
+                                                        crate::parser::protocol_cell::ItemStandard::Cluster,
+                                                        id,
+                                                    )?,
+                                                ))
+                                            })
+                                            .transpose()?
+                                            .and_then(|(id, mark)| mark.map(|mark| (id, mark)))
+                                        {
+                                            // Frozen: the cluster's row is marked.
+                                            self.writer.freeze_spore_object(
+                                                cluster_id,
+                                                mark,
+                                                &mut data_batch,
+                                                &mut spore_state,
+                                            )?;
                                         } else if let Some(cluster_id) = cluster_id {
                                             if !self.writer.consume_spore_cluster(
                                                 cluster_id,
@@ -3466,6 +4130,10 @@ impl Indexer {
                                             }
                                             resolved_item_ids
                                                 .insert(key.clone(), cluster_id.to_vec());
+                                            consumed_readable!(
+                                                crate::parser::protocol_cell::ItemStandard::Cluster,
+                                                cluster_id
+                                            );
                                         } else {
                                             return Err(neither_row_nor_marker("Cluster"));
                                         }
@@ -3481,9 +4149,34 @@ impl Indexer {
                                         match protocol {
                                             Some(crate::parser::registry::ProtocolScript::MnftToken) => {
                                                 match mnft_map.get(&key) {
+                                                    Some(token_id)
+                                                        if frozen_mark(
+                                                            crate::parser::protocol_cell::ItemStandard::MnftToken,
+                                                            token_id,
+                                                        )?
+                                                        .is_some() =>
+                                                    {
+                                                        // Frozen: the token's row is
+                                                        // marked; nothing else moves.
+                                                        if let Some(mark) = frozen_mark(
+                                                            crate::parser::protocol_cell::ItemStandard::MnftToken,
+                                                            token_id,
+                                                        )? {
+                                                            self.writer.freeze_mnft(
+                                                                token_id,
+                                                                mark,
+                                                                &mut data_batch,
+                                                                &mut mnft_state,
+                                                            )?;
+                                                        }
+                                                    }
                                                     Some(token_id) => {
                                                         resolved_item_ids
                                                             .insert(key.clone(), token_id.clone());
+                                                        consumed_readable!(
+                                                            crate::parser::protocol_cell::ItemStandard::MnftToken,
+                                                            token_id
+                                                        );
                                                         let should_consume =
                                                             should_consume_grouped_mnft_token(
                                                                 batch_mnft_last_output_tx_index
@@ -3549,8 +4242,25 @@ impl Indexer {
                                                         .and_then(|args| args.get(..24))
                                                         .map(<[u8]>::to_vec)
                                                 };
+                                                let item_standard = if is_issuer {
+                                                    crate::parser::protocol_cell::ItemStandard::MnftIssuer
+                                                } else {
+                                                    crate::parser::protocol_cell::ItemStandard::MnftClass
+                                                };
+                                                let frozen = match id.as_deref() {
+                                                    Some(id) => frozen_mark(item_standard, id)?,
+                                                    None => None,
+                                                };
                                                 if recorded_unindexed(&key)? {
                                                     resolved_unindexed_inputs.insert(key.clone());
+                                                } else if let (Some(id), Some(mark)) = (id.as_deref(), frozen) {
+                                                    // Frozen: the row is marked.
+                                                    self.writer.freeze_mnft(
+                                                        id,
+                                                        mark,
+                                                        &mut data_batch,
+                                                        &mut mnft_state,
+                                                    )?;
                                                 } else if let Some(id) = id {
                                                     if !self.writer.consume_mnft_issuer_or_class(
                                                         &id,
@@ -3572,6 +4282,7 @@ impl Indexer {
                                                             },
                                                         ));
                                                     }
+                                                    consumed_readable!(item_standard, id);
                                                     resolved_item_ids.insert(key.clone(), id);
                                                 } else {
                                                     return Err(neither_row_nor_marker(if is_issuer {
@@ -3609,8 +4320,37 @@ impl Indexer {
                                 &batch_cell_infos,
                                 &dotbit_map,
                             );
+                            let dotbit_frozen = match dotbit_account_id.as_deref() {
+                                Some(id) => frozen_mark(
+                                    crate::parser::protocol_cell::ItemStandard::DotbitAccount,
+                                    id,
+                                )?,
+                                None => None,
+                            };
                             if let Some(ref id) = dotbit_account_id {
-                                resolved_item_ids.insert(key.clone(), id.clone());
+                                if let Some(mark) = dotbit_frozen {
+                                    // Frozen: the account's row is marked; the
+                                    // input carries no item to the activity
+                                    // builder (its AccountCell check reads
+                                    // the input as one with no account).
+                                    self.writer
+                                        .freeze_dotbit_account(
+                                            id,
+                                            mark,
+                                            &mut data_batch,
+                                            &mut dotbit_state,
+                                        )
+                                        .with_context(|| {
+                                            crate::db::writer::dotbit::consumed_cell(&key.0, key.1)
+                                        })?;
+                                    resolved_unindexed_inputs.insert(key.clone());
+                                } else {
+                                    resolved_item_ids.insert(key.clone(), id.clone());
+                                    consumed_readable!(
+                                        crate::parser::protocol_cell::ItemStandard::DotbitAccount,
+                                        id
+                                    );
+                                }
                             } else if consumed_tag == crate::sync::CellSemanticTag::Dotbit {
                                 // An AccountCell without an indexed id must have been
                                 // recorded as never an account when it was created.
@@ -3619,7 +4359,10 @@ impl Indexer {
                                 }
                                 resolved_unindexed_inputs.insert(key.clone());
                             }
-                            if let Some(account_id) = dotbit_account_id.as_ref() {
+                            if let Some(account_id) = dotbit_account_id
+                                .as_ref()
+                                .filter(|_| dotbit_frozen.is_none())
+                            {
                                 let latest_create_order =
                                     batch_dotbit_latest_create_order.get(account_id).copied();
                                 if should_consume_dotbit_account(
@@ -3673,6 +4416,315 @@ impl Indexer {
                         }
                     }
 
+                    // ===== THE WAY BACK (store layout 15) =====
+                    // The frozen items this transaction reads back with their
+                    // consumed side (`protocol_cell::reads_back_with_consumed_side`):
+                    // a readable output of an item whose row carries the
+                    // unread mark, under the type script of a cell the read
+                    // refused that the transaction consumed, when the
+                    // transaction consumes no readable cell of the item (the
+                    // consume pass's `consumed_readable_items`). Their frozen
+                    // state is a consumed item of the transaction (its
+                    // collection rows, its items' actions, its activity);
+                    // the late consume of their rows is the inserts' below,
+                    // as for a frozen item read back without one.
+                    let mut reread_keys: HashSet<(
+                        crate::parser::protocol_cell::ItemStandard,
+                        Vec<u8>,
+                    )> = HashSet::new();
+                    if unread_possible {
+                        let mut unread_inputs: Vec<[u8; 32]> = Vec::new();
+                        let tx_inputs: &[usize] = match inputs_by_tx.get(&(block_idx, tx_idx)) {
+                            Some(flat_indices) => flat_indices,
+                            // A cellbase, or a transaction with no input.
+                            None => &[],
+                        };
+                        for &flat_idx in tx_inputs {
+                            let key = (
+                                all_prev_tx_hashes[flat_idx].clone(),
+                                all_prev_indices[flat_idx],
+                            );
+                            if !resolved_unindexed_inputs.contains(&key)
+                                || !(batch_unreadable_protocol_outpoints.contains(&key)
+                                    || self
+                                        .writer
+                                        .store()
+                                        .get_unreadable_protocol_outpoint(&key.0, key.1)?
+                                        .is_some())
+                            {
+                                continue;
+                            }
+                            unread_inputs.push(
+                                input_script_hashes
+                                    .get(&key)
+                                    .and_then(|(_, type_hash)| *type_hash)
+                                    .ok_or_else(|| {
+                                        anyhow!(
+                                            "a consumed unreadable protocol cell has no type script: block={}, tx=0x{}, prev_outpoint=0x{}:{}",
+                                            parsed.number,
+                                            hex::encode(tx_data.hash),
+                                            hex::encode(&key.0),
+                                            key.1
+                                        )
+                                    })?,
+                            );
+                        }
+                        let outputs_read = protocol_outputs.get(tx_global_index).ok_or_else(|| {
+                            anyhow!(
+                                "the parser's protocol read does not cover the batch: block={}, tx=0x{}",
+                                parsed.number,
+                                hex::encode(tx_data.hash)
+                            )
+                        })?;
+                        let readable_items = outputs_read
+                            .items
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, item)| Some((index, item.as_ref()?)));
+                        for (output_index, facts) in readable_items {
+                            if unread_inputs.is_empty() {
+                                break;
+                            }
+                            use crate::parser::protocol_cell::ItemStandard;
+                            let Some((standard, id)) = facts.item_key() else {
+                                continue;
+                            };
+                            let script: [u8; 32] = tx_data
+                                .cells
+                                .get(output_index)
+                                .and_then(|cell| cell.type_script_hash.as_deref())
+                                .and_then(|hash| hash.try_into().ok())
+                                .ok_or_else(|| {
+                                    anyhow!(
+                                        "an item's output has no 32-byte type script hash: block={}, tx=0x{}, output_index={output_index}",
+                                        parsed.number,
+                                        hex::encode(tx_data.hash)
+                                    )
+                                })?;
+                            if !crate::parser::protocol_cell::reads_back_with_consumed_side(
+                                &unread_inputs,
+                                &script,
+                                (standard, id),
+                                consumed_readable_items
+                                    .iter()
+                                    .map(|(standard, id)| (*standard, id.as_slice())),
+                            ) {
+                                continue;
+                            }
+                            // One re-read of an item a transaction, however
+                            // many readable cells of it the transaction
+                            // creates (the bulk sync's record is taken once).
+                            if block_rereads[tx_idx]
+                                .iter()
+                                .any(|reread| reread.standard == standard && reread.id == id)
+                            {
+                                continue;
+                            }
+                            // The ring root owns no item state: its frozen
+                            // row is the insert's alone.
+                            if standard == ItemStandard::DotCellName
+                                && *id == crate::db::writer::dotcell::dotcell_root_id()
+                            {
+                                continue;
+                            }
+                            if bulk_sync_active && standard != ItemStandard::DotbitAccount {
+                                continue;
+                            }
+                            let tx_index_i32 = checked_usize_to_i32(tx_idx, "tx_idx")?;
+                            // The frozen holder: the lock of the cell that
+                            // was frozen, as the row's unread mark keeps it
+                            // (lane "protocol drift", S: every fact about the
+                            // frozen item from its frozen state, as the bulk
+                            // sync's freeze record; never the row's owner,
+                            // which a second live cell's creation rewrites).
+                            // The rows read here carry the mark.
+                            let holder = |mark: Option<ckbadger_store::UnreadMark>| {
+                                mark.map(|mark| mark.lock_hash.to_vec()).ok_or_else(|| {
+                                    anyhow!(
+                                        "a frozen item's row has no unread mark: 0x{}, block={}",
+                                        hex::encode(id),
+                                        parsed.number
+                                    )
+                                })
+                            };
+                            let reread = match standard {
+                                ItemStandard::Spore | ItemStandard::Cluster => {
+                                    let Some(row) =
+                                        self.writer.frozen_spore_object(id, &mut spore_state)?
+                                    else {
+                                        continue;
+                                    };
+                                    if standard == ItemStandard::Spore {
+                                        let collection = row.collection_id.clone().ok_or_else(|| {
+                                            anyhow!(
+                                                "Spore 0x{} has no collection (not even Sole Spores): block={}",
+                                                hex::encode(id),
+                                                parsed.number
+                                            )
+                                        })?;
+                                        object_activity_acc.record(
+                                            &collection,
+                                            &tx_data.hash,
+                                            id,
+                                            &parsed.hash,
+                                            parsed.number,
+                                            tx_index_i32,
+                                            ts_ms,
+                                            false,
+                                        );
+                                    }
+                                    LiveReread {
+                                        standard,
+                                        id: id.to_vec(),
+                                        owner_lock_hash: holder(row.unread)?,
+                                        dotcell: None,
+                                    }
+                                }
+                                ItemStandard::MnftIssuer
+                                | ItemStandard::MnftClass
+                                | ItemStandard::MnftToken => {
+                                    let Some(row) =
+                                        self.writer.frozen_mnft_row(id, &mut mnft_state)?
+                                    else {
+                                        continue;
+                                    };
+                                    if standard == ItemStandard::MnftToken {
+                                        let class = row.collection_id.clone().ok_or_else(|| {
+                                            anyhow!(
+                                                "m-NFT token 0x{} has no class: block={}",
+                                                hex::encode(id),
+                                                parsed.number
+                                            )
+                                        })?;
+                                        object_activity_acc.record(
+                                            &class,
+                                            &tx_data.hash,
+                                            id,
+                                            &parsed.hash,
+                                            parsed.number,
+                                            tx_index_i32,
+                                            ts_ms,
+                                            false,
+                                        );
+                                    }
+                                    LiveReread {
+                                        standard,
+                                        id: id.to_vec(),
+                                        owner_lock_hash: holder(row.unread)?,
+                                        dotcell: None,
+                                    }
+                                }
+                                ItemStandard::DotbitAccount => {
+                                    let Some(row) =
+                                        self.writer.frozen_dotbit_account(id, &mut dotbit_state)?
+                                    else {
+                                        continue;
+                                    };
+                                    identity_tx_activity(
+                                        &mut identity_tx_activity_data,
+                                        ItemCellStandard::DotBit,
+                                        tx_data.hash,
+                                        das_action_cache.get(&tx_data.hash),
+                                        parsed,
+                                        tx_idx,
+                                        ts_ms,
+                                    )?
+                                    .items
+                                    .record_consumed(id);
+                                    LiveReread {
+                                        standard,
+                                        id: id.to_vec(),
+                                        owner_lock_hash: holder(row.unread)?,
+                                        dotcell: None,
+                                    }
+                                }
+                                ItemStandard::BitCell | ItemStandard::DidCkb => {
+                                    let (identity, item_cell) = if standard == ItemStandard::BitCell
+                                    {
+                                        (IdentityStandard::BitCell, ItemCellStandard::BitCell)
+                                    } else {
+                                        (IdentityStandard::DidCkb, ItemCellStandard::DidCkb)
+                                    };
+                                    let Some(row) = self.writer.frozen_identity_row(
+                                        identity,
+                                        id,
+                                        &mut spore_state,
+                                    )?
+                                    else {
+                                        continue;
+                                    };
+                                    identity_tx_activity(
+                                        &mut identity_tx_activity_data,
+                                        item_cell,
+                                        tx_data.hash,
+                                        None,
+                                        parsed,
+                                        tx_idx,
+                                        ts_ms,
+                                    )?
+                                    .items
+                                    .record_consumed(id);
+                                    LiveReread {
+                                        standard,
+                                        id: id.to_vec(),
+                                        owner_lock_hash: holder(row.unread)?,
+                                        dotcell: None,
+                                    }
+                                }
+                                ItemStandard::DotCellName => {
+                                    let id20: [u8; 20] = id.try_into().map_err(|_| {
+                                        anyhow!(
+                                            "a .cell name id is 20 bytes: 0x{}",
+                                            hex::encode(id)
+                                        )
+                                    })?;
+                                    let Some(name) =
+                                        self.writer.frozen_dotcell_name(&id20, &mut spore_state)?
+                                    else {
+                                        continue;
+                                    };
+                                    LiveReread {
+                                        standard,
+                                        id: id.to_vec(),
+                                        owner_lock_hash: Vec::new(),
+                                        dotcell: Some(name),
+                                    }
+                                }
+                            };
+                            reread_keys.insert((standard, id.to_vec()));
+                            block_rereads[tx_idx].push(reread);
+                        }
+                    }
+                    // The late consume of a frozen item this transaction
+                    // reads again, before its insert (store layout 15). The
+                    // transaction has a consumed side of the item when it took
+                    // the frozen state above, or when it consumes a readable
+                    // cell of the item (the way-back rule's second condition):
+                    // then the consume's record that the transaction consumed
+                    // the item stays, whichever consume made it (a grouped
+                    // m-NFT token's input defers its consume to this one).
+                    macro_rules! late_consume {
+                        ($standard:expr, $id:expr, $call:ident, $state:expr $(, $extra:expr)?) => {
+                            if unread_possible {
+                                let id: &[u8] = $id;
+                                self.writer.$call(
+                                    $($extra,)?
+                                    id,
+                                    reread_keys.contains(&($standard, id.to_vec()))
+                                        || consumed_readable_items.iter().any(
+                                            |(standard, consumed)| {
+                                                *standard == $standard && consumed.as_slice() == id
+                                            },
+                                        ),
+                                    parsed.number,
+                                    &tx_data.hash,
+                                    &mut data_batch,
+                                    $state,
+                                )?;
+                            }
+                        };
+                    }
+
                     // ===== OUTPUTS SECOND (inserts) =====
                     let dotbit_create_order = dotbit_create_event_order(tx_global_index)?;
                     // The one read of every output under an item protocol's
@@ -3689,7 +4741,7 @@ impl Indexer {
                         mnft_classes,
                         mnft_tokens,
                         dotbit_accounts,
-                        unindexed_output_indices,
+                        unread_outputs,
                         items,
                     } = {
                         let reads = protocol_outputs.len();
@@ -3706,17 +4758,32 @@ impl Indexer {
                         )?)
                     };
                     block_output_items[tx_idx] = items;
-                    for output_index in unindexed_output_indices {
-                        self.writer.insert_unindexed_protocol_outpoint(
+                    for (output_index, cell) in &unread_outputs {
+                        let output_index = *output_index;
+                        self.writer.insert_unread_protocol_outpoint(
                             &tx_data.hash,
                             output_index,
+                            cell,
                             &mut data_batch,
                         )?;
                         batch_unindexed_protocol_outpoints
                             .insert((tx_data.hash.to_vec(), output_index));
+                        if !cell.infrastructure {
+                            batch_unreadable_protocol_outpoints
+                                .insert((tx_data.hash.to_vec(), output_index));
+                        }
                     }
 
+                    use crate::parser::protocol_cell::ItemStandard as Item;
                     for cluster in &clusters {
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::Cluster,
+                                &cluster.cluster_id[..],
+                                late_consume_frozen_spore_object,
+                                &mut spore_state
+                            );
+                        }
                         self.writer.insert_spore_cluster(
                             cluster,
                             parsed.number,
@@ -3738,6 +4805,14 @@ impl Indexer {
                                 hex::encode(tx_data.hash)
                             )
                         })?;
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::Spore,
+                                &spore.spore_id[..],
+                                late_consume_frozen_spore_object,
+                                &mut spore_state
+                            );
+                        }
                         self.writer.insert_spore_cell(
                             spore,
                             &tx_data.hash,
@@ -3775,6 +4850,15 @@ impl Indexer {
                                 hex::encode(tx_data.hash)
                             )
                         })?;
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::DidCkb,
+                                &did.did_id[..],
+                                late_consume_frozen_identity,
+                                &mut spore_state,
+                                IdentityStandard::DidCkb
+                            );
+                        }
                         // The action recorded on the item's new out point
                         // is the one its row takes: one call.
                         let action = self.writer.insert_did_ckb_cell(
@@ -3812,6 +4896,15 @@ impl Indexer {
                         );
                     }
                     for bit_cell_output in &bit_cells {
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::BitCell,
+                                &bit_cell_output.cell.identity_id[..],
+                                late_consume_frozen_identity,
+                                &mut spore_state,
+                                IdentityStandard::BitCell
+                            );
+                        }
                         let action = self.writer.insert_bit_cell(
                             &bit_cell_output.cell,
                             &tx_data.hash,
@@ -3850,6 +4943,15 @@ impl Indexer {
                                 hex::encode(tx_data.hash)
                             )
                         })?;
+                        if !bulk_sync_active && !name.is_root() {
+                            late_consume!(
+                                Item::DotCellName,
+                                &name.id[..],
+                                late_consume_frozen_identity,
+                                &mut spore_state,
+                                IdentityStandard::DotCell
+                            );
+                        }
                         self.writer.insert_dotcell_name(
                             name,
                             records,
@@ -3871,6 +4973,14 @@ impl Indexer {
                                 output_index
                             )
                         })?;
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::MnftIssuer,
+                                &issuer.issuer_id[..],
+                                late_consume_frozen_mnft,
+                                &mut mnft_state
+                            );
+                        }
                         self.writer.insert_mnft_issuer(
                             issuer,
                             &tx_data.hash,
@@ -3889,6 +4999,14 @@ impl Indexer {
                                 output_index
                             )
                         })?;
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::MnftClass,
+                                &class.class_id[..],
+                                late_consume_frozen_mnft,
+                                &mut mnft_state
+                            );
+                        }
                         self.writer.insert_mnft_class_with_state(
                             class,
                             &tx_data.hash,
@@ -3907,6 +5025,14 @@ impl Indexer {
                                 output_index
                             )
                         })?;
+                        if !bulk_sync_active {
+                            late_consume!(
+                                Item::MnftToken,
+                                &token.token_id[..],
+                                late_consume_frozen_mnft,
+                                &mut mnft_state
+                            );
+                        }
                         self.writer.insert_mnft_token_with_state(
                             token,
                             &tx_data.hash,
@@ -3947,6 +5073,12 @@ impl Indexer {
                             ts_ms,
                         )?;
                         for account in &dotbit_accounts {
+                            late_consume!(
+                                Item::DotbitAccount,
+                                &account.account.account_id[..],
+                                late_consume_frozen_dotbit_account,
+                                &mut dotbit_state
+                            );
                             // The action recorded on the account's new out
                             // point is the one its row takes: one call.
                             let action = self.writer.insert_dotbit_account_with_action(
@@ -4052,11 +5184,15 @@ impl Indexer {
                 let tx_views: Vec<crate::db::writer::activities::TxView<'_>> = tx_slice
                     .iter()
                     .zip(&block_output_items)
-                    .map(|(td, output_items)| {
+                    .zip(&block_unread_scripts)
+                    .zip(&block_rereads)
+                    .map(|(((td, output_items), unread_scripts), rereads)| {
                         build_live_activity_tx_view(
                             network,
                             td,
                             output_items,
+                            unread_scripts.iter().map(Vec::as_slice).collect(),
+                            rereads,
                             parsed.number,
                             &parsed.hash,
                             parsed.timestamp.timestamp_millis(),
@@ -5684,11 +6820,11 @@ mod consumed_daily_item_tests {
                 account: "eight.bit".to_string(),
                 expired_at: 0,
             }),
-            CellProtocolFacts::DotCell(DotCellProtocolFacts {
+            CellProtocolFacts::DotCell(Box::new(DotCellProtocolFacts {
                 name,
                 namespace_args: [9; 20],
                 records: Vec::new(),
-            }),
+            })),
             CellProtocolFacts::XudtExtensions(Vec::new()),
         ];
         let mut tags_seen = Vec::new();
@@ -6309,6 +7445,8 @@ mod tests {
             network,
             &tx,
             &output_items,
+            Vec::new(),
+            &[],
             5_867_661,
             &[0xA9; 32],
             1_700_000_000_000,
@@ -6409,6 +7547,7 @@ mod tests {
             ..TxFacts::default()
         };
         let resolved = ResolvedTxFacts {
+            unread: None,
             tx_hash: DOTBIT_PARITY_TX,
             block_number: 5_867_661,
             block_hash: [0xA9; 32],
@@ -6602,7 +7741,7 @@ mod tests {
                 Network::Mainnet,
             )
             .unwrap();
-            assert_eq!(live.unindexed_output_indices, vec![0]);
+            assert_eq!(live.unread_output_indices_for_test(), vec![0]);
             let bulk = parse_protocol_facts(
                 &parsed_with(data),
                 CellSemanticTag::Dotbit,
@@ -6612,7 +7751,8 @@ mod tests {
                 &DOTBIT_PARITY_TX,
                 0,
                 1,
-            );
+            )
+            .into_item();
             assert!(bulk.is_none());
         };
 
@@ -6705,7 +7845,7 @@ mod tests {
             Network::Mainnet,
         )
         .unwrap();
-        assert!(live.unindexed_output_indices.is_empty(), "{live:?}");
+        assert!(live.unread_outputs.is_empty(), "{live:?}");
         assert_eq!(live.dotbit_accounts.len(), 1);
         let live_id: [u8; 20] = live.dotbit_accounts[0]
             .account
@@ -6723,7 +7863,9 @@ mod tests {
             &DOTBIT_PARITY_TX,
             0,
             1,
-        ) {
+        )
+        .into_item()
+        {
             Some(CellProtocolFacts::Dotbit(dotbit)) => dotbit.account_id,
             other => panic!("bulk must index the nameless account: {other:?}"),
         };
@@ -7487,7 +8629,7 @@ mod tests {
         let (read, logs) = crate::label_import::test_log_capture::capture_warnings(|| {
             live_protocol_outputs(&tx_data_of_rpc(&tx), 22_365_400, Network::Testnet).unwrap()
         });
-        assert_eq!(read.unindexed_output_indices, vec![1]);
+        assert_eq!(read.unread_output_indices_for_test(), vec![1]);
         assert_eq!(read.dotcells.len(), 1);
         assert!(read.items[0].is_some() && read.items[1].is_none());
         for expected in [
@@ -7502,7 +8644,7 @@ mod tests {
         let clean = crate::parser::test_helpers::real_dotcell::T2_REGISTER_JOAOM.transaction();
         let read = live_protocol_outputs(&tx_data_of_rpc(&clean), 1, Network::Testnet).unwrap();
         assert_eq!(read.dotcells.len(), 2);
-        assert!(read.unindexed_output_indices.is_empty());
+        assert!(read.unread_outputs.is_empty());
     }
 
     // ── Live write-path DAO phase-2 fee regression tests ─────────────────
@@ -10886,11 +12028,7 @@ mod tests {
                 .expect("maria");
             assert!(maria.is_live);
             match &maria.extra {
-                IdentityExtra::DotCell {
-                    next_id,
-                    owner_hash20,
-                    ..
-                } => {
+                IdentityExtra::DotCell { next_id, owner, .. } => {
                     assert_eq!(
                         next_id.to_vec(),
                         crate::rpc::parse_hex_to_bytes(
@@ -10898,7 +12036,10 @@ mod tests {
                         ),
                         "the ring relink is undone"
                     );
-                    assert_eq!(*owner_hash20, maria_owner);
+                    assert_eq!(
+                        *owner,
+                        ckbadger_store::types::ParticipantId::LockPrefix(maria_owner)
+                    );
                 }
                 other => panic!("{other:?}"),
             }
@@ -11527,11 +12668,11 @@ mod tests {
             assert!(maria.is_live);
             let (maria_owner, maria_records, maria_next) = match &maria.extra {
                 IdentityExtra::DotCell {
-                    owner_hash20,
+                    owner,
                     records,
                     next_id,
                     ..
-                } => (*owner_hash20, records.len(), *next_id),
+                } => (owner.prefix20(), records.len(), *next_id),
                 other => panic!("{other:?}"),
             };
             assert_eq!(
@@ -11550,7 +12691,7 @@ mod tests {
                 .unwrap()
                 .expect("joaom.cell indexed");
             let joaom_owner = match &joaom.extra {
-                IdentityExtra::DotCell { owner_hash20, .. } => *owner_hash20,
+                IdentityExtra::DotCell { owner, .. } => owner.prefix20(),
                 other => panic!("{other:?}"),
             };
             assert_eq!(
@@ -15205,6 +16346,7 @@ mod tests {
                 .put_spore_direct(
                     &SPORE,
                     &ObjectEntry {
+                        unread: None,
                         standard: ObjectStandard::Spore,
                         collection_id: Some(CLUSTER.to_vec()),
                         token_id: None,
@@ -17416,6 +18558,671 @@ mod tests {
                     assert_eq!(row.live_cells_count, counted, "{path}: {case}");
                 }
             }
+        }
+    }
+
+    /// Protocol drift round, lane X: a registered Type ID may run another
+    /// family's binary, and no sync path stops on it or re-labels the binary.
+    ///
+    /// The real shape (testnet, read from a node by the lead on 2026-12-06):
+    /// USDI Asset's registered Type ID (args `0xf0bad054…0f0b`, type hash
+    /// `0xcc9dc33e…7037`) first held the standard xUDT binary
+    /// (`0x03d02948…4e61:0`, block 15,069,956, data hash `0x50bd8d66…1b95`,
+    /// listed in `xudt.toml` under xUDT's own Type ID `0x25c29dc3…75bb`) and
+    /// from block 15,880,637 (`0xaec423c2…4fee:0`) USDI Asset's own binary
+    /// (`0x28a734e1…94d8`). The two code cells are the real bytes
+    /// (`tests/fixtures/testnet_type_id_code_15069956_xudt.bin`, 33,696 bytes;
+    /// `…_15880637_usdi_asset.bin`, 107,920 bytes), so their data hashes are
+    /// the registry's. The fixture's blocks are 100…106 (the real heights in
+    /// the comments): 101 xUDT's own Type ID deploys its binary, 102 a cell
+    /// under that Type ID and one under the binary by `data1` (before
+    /// 15,069,956), 103 USDI's Type ID deploys the xUDT binary (15,069,956),
+    /// 104 a cell under USDI's Type ID (between), 105 USDI's Type ID replaced
+    /// by its own binary (15,880,637), 106 a second cell under it (after).
+    ///
+    /// xUDT's own testnet Type ID's args are not among the facts read, so its
+    /// type hash cannot be made: the fixtures that deploy it use a stand-in
+    /// Type ID (args `0x25…25`) with the registry MIRRORED in the test
+    /// ([`mirrored_registry`]: `xudt.toml`'s and `usdi-asset.toml`'s testnet
+    /// entries, xUDT's Type ID replaced by the stand-in); the fixture under
+    /// the BUNDLED registry deploys only USDI's real Type ID.
+    mod registered_type_id_runs_another_familys_binary {
+        use super::live_dao_fee::{block, cellbase_tx, indexer_for_live_write_test, lock_script};
+        use super::*;
+        use crate::parser::ScriptParser;
+        use crate::rpc::{CellInput, CellOutput, OutPoint, Script, TransactionView};
+        use crate::sync::bulk_build::ScriptBindingRows;
+        use ckbadger_store::{ScriptFamilyInfo, ScriptVersionInfo};
+
+        const AR: u64 = super::live_dao_fee::AR_DEPOSIT;
+        const XUDT_CODE: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/testnet_type_id_code_15069956_xudt.bin"
+        ));
+        const USDI_CODE: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/testnet_type_id_code_15880637_usdi_asset.bin"
+        ));
+        /// A binary no registry entry lists (a stand-in: ELF magic and a tag).
+        const UNLISTED_CODE: &[u8] = b"\x7fELF lane X: a binary no registry entry lists";
+        const CKB: u64 = 100_000_000;
+        const NO_DATA: &[u8] = b"";
+        const AMOUNT: &[u8] = &[1; 16];
+
+        fn type_id(args: [u8; 32]) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(ckbadger_store::keys::TYPE_ID_CODE_HASH)),
+                hash_type: "type".to_string(),
+                args: format!("0x{}", hex::encode(args)),
+            }
+        }
+
+        /// USDI Asset's real testnet Type ID (type hash `0xcc9dc33e…7037`).
+        fn usdi_type_id() -> Script {
+            let args: [u8; 32] =
+                hex::decode("f0bad0541211603bf14946e09ceac920dd7ed4f862f0ffd53d0d477d6e1d0f0b")
+                    .unwrap()
+                    .try_into()
+                    .unwrap();
+            type_id(args)
+        }
+
+        /// The stand-in for xUDT's own Type ID (its real args are not read).
+        fn xudt_type_id() -> Script {
+            type_id([0x25; 32])
+        }
+
+        /// A cell typed by `reference` (code hash) under `hash_type`.
+        fn user_type(reference: &[u8], hash_type: &str, arg: u8) -> Script {
+            Script {
+                code_hash: format!("0x{}", hex::encode(reference)),
+                hash_type: hash_type.to_string(),
+                args: format!("0x{}", hex::encode([arg; 32])),
+            }
+        }
+
+        fn spend(tx_byte: u8, index: u32) -> CellInput {
+            CellInput {
+                since: "0x0".to_string(),
+                previous_output: OutPoint {
+                    tx_hash: format!("0x{}", hex::encode([tx_byte; 32])),
+                    index: format!("0x{index:x}"),
+                },
+            }
+        }
+
+        fn tx(
+            hash_byte: u8,
+            inputs: Vec<CellInput>,
+            outputs: Vec<(u64, Option<Script>, &[u8])>,
+        ) -> TransactionView {
+            let mut tx = cellbase_tx(hash_byte, 0);
+            tx.inputs = inputs;
+            tx.outputs = outputs
+                .iter()
+                .map(|(capacity, type_, _)| CellOutput {
+                    capacity: format!("0x{:x}", capacity * CKB),
+                    lock: lock_script(),
+                    type_: type_.clone(),
+                })
+                .collect();
+            tx.outputs_data = outputs
+                .iter()
+                .map(|(_, _, data)| format!("0x{}", hex::encode(data)))
+                .collect();
+            tx.witnesses = vec!["0x".to_string()];
+            tx
+        }
+
+        /// Block 100: the cellbase every fixture spends (400,000 CKB).
+        fn funding() -> BlockResponseWithCycles {
+            block(100, AR, vec![cellbase_tx(0x90, 400_000 * CKB)])
+        }
+
+        fn at(number: u64, cellbase: u8, txs: Vec<TransactionView>) -> BlockResponseWithCycles {
+            let mut all = vec![cellbase_tx(cellbase, 100 * CKB)];
+            all.extend(txs);
+            block(number, AR, all)
+        }
+
+        /// The module's chain: USDI's Type ID runs `first` from 103 and
+        /// `second` from 105; xUDT's (stand-in) Type ID deploys the xUDT
+        /// binary at 101 where `xudt_type_id` is given, else 101 holds a plain
+        /// cell and 102's xUDT token is under the real (undeployed) Type ID.
+        fn chain(
+            xudt_type_id: Option<&Script>,
+            first: &[u8],
+            second: &[u8],
+        ) -> Vec<BlockResponseWithCycles> {
+            let xudt_reference = match xudt_type_id {
+                Some(script) => ScriptParser::compute_script_hash(script),
+                None => {
+                    hex::decode("25c29dc317811a6f6f3985a7a9ebc4838bd388d19d0feeecf0bcd60f6c0975bb")
+                        .unwrap()
+                }
+            };
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi = usdi_type_id();
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi);
+            vec![
+                funding(),
+                at(
+                    101,
+                    0x91,
+                    vec![tx(
+                        0xa1,
+                        vec![spend(0x90, 0)],
+                        vec![
+                            match xudt_type_id {
+                                Some(script) => (40_000, Some(script.clone()), XUDT_CODE),
+                                None => (40_000, None, NO_DATA),
+                            },
+                            (359_900, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    102,
+                    0x92,
+                    vec![tx(
+                        0xa2,
+                        vec![spend(0xa1, 1)],
+                        vec![
+                            (200, Some(user_type(&xudt_reference, "type", 0x11)), AMOUNT),
+                            (200, Some(user_type(&xudt_binary, "data1", 0x12)), AMOUNT),
+                            (359_500, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    103,
+                    0x93,
+                    vec![tx(
+                        0xa3,
+                        vec![spend(0xa2, 2)],
+                        vec![
+                            (120_000, Some(usdi.clone()), first),
+                            (239_500, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    104,
+                    0x94,
+                    vec![tx(
+                        0xa4,
+                        vec![spend(0xa3, 1)],
+                        vec![
+                            (200, Some(user_type(&usdi_reference, "type", 0x21)), AMOUNT),
+                            (239_300, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    105,
+                    0x95,
+                    vec![tx(
+                        0xa5,
+                        vec![spend(0xa3, 0), spend(0xa4, 1)],
+                        vec![
+                            (120_000, Some(usdi.clone()), second),
+                            (239_200, None, NO_DATA),
+                        ],
+                    )],
+                ),
+                at(
+                    106,
+                    0x96,
+                    vec![tx(
+                        0xa6,
+                        vec![spend(0xa5, 1)],
+                        vec![
+                            (200, Some(user_type(&usdi_reference, "type", 0x22)), AMOUNT),
+                            (239_000, None, NO_DATA),
+                        ],
+                    )],
+                ),
+            ]
+        }
+
+        /// `xudt.toml`'s and `usdi-asset.toml`'s testnet entries, as label
+        /// import reads them, xUDT's Type ID replaced by the stand-in.
+        fn mirrored_registry(store: &CkbadgerStore) {
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            let hex32 = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+            let xudt: crate::label_import::ScriptMetadata =
+                serde_json::from_value(serde_json::json!({
+                    "metadata_slug": "xudt", "name": "xUDT", "category": "udt",
+                    "testnet": {"versions": [{
+                        "canonical_ref_hash": hex32(&xudt_reference),
+                        "version_hash": hex32(&ScriptParser::compute_data_hash(XUDT_CODE)),
+                        "canonical_hash_type": "type",
+                        "binary_pairs": "validated"
+                    }]}
+                }))
+                .unwrap();
+            let usdi: crate::label_import::ScriptMetadata =
+                serde_json::from_value(serde_json::json!({
+                    "metadata_slug": "usdi-asset", "name": "USDI Asset", "category": "udt",
+                    "testnet": {"versions": [{
+                        "canonical_ref_hash": hex32(&usdi_reference),
+                        "version_hash": hex32(&ScriptParser::compute_data_hash(USDI_CODE)),
+                        "canonical_hash_type": "type",
+                        "binary_pairs": "unread"
+                    }]}
+                }))
+                .unwrap();
+            let result =
+                crate::label_import::import_all(store, "testnet", &[], &[xudt, usdi]).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
+
+        fn bundled_registry(store: &CkbadgerStore) {
+            let result = crate::label_import::run_label_import_bundled(store, "testnet").unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+        }
+
+        fn number(block: &BlockResponseWithCycles) -> u64 {
+            u64::from_str_radix(block.block.header.number.trim_start_matches("0x"), 16).unwrap()
+        }
+
+        fn live_store(
+            seed: &dyn Fn(&CkbadgerStore),
+        ) -> (tempfile::TempDir, Arc<CkbadgerStore>, Indexer) {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(CkbadgerStore::open_test_unified(dir.path()).unwrap());
+            store
+                .set_secondary_epoch_reward(61_369_863_013_698)
+                .unwrap();
+            seed(&store);
+            let indexer = indexer_for_live_write_test(store.clone());
+            (dir, store, indexer)
+        }
+
+        async fn write(indexer: &Indexer, blocks: Vec<BlockResponseWithCycles>, what: &str) {
+            super::live_dao_fee::write_live_blocks_with_parser_token_daily(indexer, blocks)
+                .await
+                .unwrap_or_else(|error| panic!("the live path stopped ({what}): {error:#}"));
+        }
+
+        fn rows(store: &CkbadgerStore) -> ScriptBindingRows {
+            crate::sync::bulk_build::collect_script_binding_rows_for_test(store).unwrap()
+        }
+
+        /// The script rows of `blocks` three ways (the bulk sync over each
+        /// prefix ending at a height of `heights`; the live path a block a
+        /// batch, compared at each height; the live path in one batch,
+        /// compared at the last), and the rollback of each block of
+        /// `deploying` byte-equal to the rows before it. Returns the rows at
+        /// each height.
+        async fn three_ways(
+            blocks: &[BlockResponseWithCycles],
+            seed: &dyn Fn(&CkbadgerStore),
+            deploying: &[u64],
+            heights: &[u64],
+        ) -> std::collections::BTreeMap<u64, ScriptBindingRows> {
+            let _guard =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let mut at = std::collections::BTreeMap::new();
+            for &height in heights {
+                let prefix: Vec<_> = blocks
+                    .iter()
+                    .filter(|block| number(block) <= height)
+                    .cloned()
+                    .collect();
+                let bulk = crate::sync::bulk_build::materialize_bulk_artifacts_with_seed_for_test(
+                    &prefix,
+                    |store| {
+                        seed(store);
+                        Ok(())
+                    },
+                )
+                .unwrap_or_else(|error| panic!("the bulk sync to {height} stopped: {error:#}"));
+                at.insert(height, bulk.script_binding_rows);
+            }
+            let (_dir, store, indexer) = live_store(seed);
+            for block in blocks {
+                let n = number(block);
+                write(&indexer, vec![block.clone()], &format!("block {n}")).await;
+                if let Some(bulk) = at.get(&n) {
+                    assert_eq!(&rows(&store), bulk, "live, a block a batch, vs bulk at {n}");
+                }
+            }
+            let last = number(blocks.last().unwrap());
+            let (_dir, store, indexer) = live_store(seed);
+            write(&indexer, blocks.to_vec(), "one batch").await;
+            assert_eq!(
+                &rows(&store),
+                &at[&last],
+                "live, one batch, vs bulk at {last}"
+            );
+            for &deploy in deploying {
+                let (_dir, store, indexer) = live_store(seed);
+                for block in blocks.iter().filter(|block| number(block) < deploy) {
+                    write(&indexer, vec![block.clone()], "before the rollback").await;
+                }
+                let before = rows(&store);
+                let block = blocks.iter().find(|block| number(block) == deploy).unwrap();
+                write(&indexer, vec![block.clone()], &format!("block {deploy}")).await;
+                store.rollback_to_block(deploy as i64 - 1).unwrap();
+                assert_eq!(rows(&store), before, "the rollback of block {deploy}");
+            }
+            at
+        }
+
+        fn version(rows: &ScriptBindingRows, binary: &[u8]) -> ScriptVersionInfo {
+            bincode::deserialize(
+                rows.get(&(ckbadger_store::CF_SCRIPT_VERSIONS, binary.to_vec()))
+                    .unwrap_or_else(|| panic!("no version row 0x{}", hex::encode(binary))),
+            )
+            .unwrap()
+        }
+
+        fn family(rows: &ScriptBindingRows, id: &str) -> ScriptFamilyInfo {
+            bincode::deserialize(
+                rows.get(&(ckbadger_store::CF_SCRIPT_FAMILIES, id.as_bytes().to_vec()))
+                    .unwrap_or_else(|| panic!("no family row {id}")),
+            )
+            .unwrap()
+        }
+
+        fn by_family(rows: &ScriptBindingRows, id: &str, binary: &[u8]) -> bool {
+            rows.contains_key(&(
+                ckbadger_store::CF_SCRIPT_VERSIONS_BY_FAMILY,
+                ckbadger_store::keys::encode_script_version_by_family_key(id, binary).to_vec(),
+            ))
+        }
+
+        /// The real shape, both paths, three ways, each deploying block rolled
+        /// back byte-equal; the rows at the three heights: the xUDT binary is
+        /// xUDT's at every height (its registrations kept, filed only under
+        /// xUDT), its version counts the references that run it now (xUDT's
+        /// Type ID and data form; USDI's Type ID between), USDI Asset's family
+        /// counts its Type ID's cells whatever it runs, xUDT's its own forms.
+        #[tokio::test]
+        async fn the_real_usdi_shape_stops_neither_path_and_both_write_the_same_rows() {
+            let blocks = chain(Some(&xudt_type_id()), XUDT_CODE, USDI_CODE);
+            let at = three_ways(
+                &blocks,
+                &mirrored_registry,
+                &[101, 103, 105],
+                &[102, 104, 106],
+            )
+            .await;
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi_binary = ScriptParser::compute_data_hash(USDI_CODE);
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            assert_eq!(
+                hex::encode(&usdi_reference),
+                "cc9dc33ef234e14bc788c43a4848556a5fb16401a04662fc55db9bb201987037"
+            );
+            for (height, deployments, xudt_cells, usdi_cells, usdi_family_cells) in [
+                (102, vec![(xudt_reference.clone(), 101)], 2, 0, 0),
+                (
+                    104,
+                    vec![(xudt_reference.clone(), 101), (usdi_reference.clone(), 103)],
+                    3,
+                    0,
+                    1,
+                ),
+                (
+                    106,
+                    vec![(xudt_reference.clone(), 101), (usdi_reference.clone(), 103)],
+                    2,
+                    2,
+                    2,
+                ),
+            ] {
+                let rows = &at[&height];
+                let xudt = version(rows, &xudt_binary);
+                assert_eq!(xudt.family_id.as_deref(), Some("xudt"), "at {height}");
+                assert_eq!(xudt.name.as_deref(), Some("xUDT"), "at {height}");
+                assert!(
+                    xudt.registered_references
+                        .contains(&(xudt_reference.clone(), 1)),
+                    "the registry's registration stays at {height}"
+                );
+                assert_eq!(xudt.type_id_deployments, deployments, "at {height}");
+                assert_eq!(xudt.type_cells_count, xudt_cells, "at {height}");
+                assert!(by_family(rows, "xudt", &xudt_binary), "at {height}");
+                assert!(!by_family(rows, "usdi-asset", &xudt_binary), "at {height}");
+                let usdi = version(rows, &usdi_binary);
+                assert_eq!(usdi.family_id.as_deref(), Some("usdi-asset"));
+                assert_eq!(usdi.type_cells_count, usdi_cells, "at {height}");
+                assert_eq!(family(rows, "xudt").type_cells_count, 2, "at {height}");
+                assert_eq!(
+                    family(rows, "usdi-asset").type_cells_count,
+                    usdi_family_cells,
+                    "at {height}"
+                );
+                assert_eq!(family(rows, "usdi-asset").versions_count, 1, "at {height}");
+            }
+        }
+
+        /// The real shape against the BUNDLED testnet registry (what stopped
+        /// the bed): USDI's real Type ID deploys the real xUDT binary, then
+        /// its own; xUDT's own Type ID is not deployed (its args are not read).
+        /// Both paths write the same rows, and the xUDT binary stays the
+        /// registry's xUDT row, its registrations whole, at every height.
+        #[tokio::test]
+        async fn the_real_usdi_shape_under_the_bundled_testnet_registry_relabels_nothing() {
+            let blocks = chain(None, XUDT_CODE, USDI_CODE);
+            let at = three_ways(&blocks, &bundled_registry, &[103, 105], &[102, 104, 106]).await;
+            let xudt_binary = ScriptParser::compute_data_hash(XUDT_CODE);
+            let usdi_binary = ScriptParser::compute_data_hash(USDI_CODE);
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            let imported = {
+                let (_dir, store, _indexer) = live_store(&bundled_registry);
+                store.get_script_version(&xudt_binary).unwrap().unwrap()
+            };
+            for height in [102, 104, 106] {
+                let rows = &at[&height];
+                let xudt = version(rows, &xudt_binary);
+                assert_eq!(
+                    (
+                        xudt.family_id.as_deref(),
+                        &xudt.name,
+                        &xudt.registered_references,
+                        &xudt.canonical_reference_hash
+                    ),
+                    (
+                        Some("xudt"),
+                        &imported.name,
+                        &imported.registered_references,
+                        &imported.canonical_reference_hash
+                    ),
+                    "the registry's xUDT row at {height}"
+                );
+                assert_eq!(
+                    xudt.type_id_deployments,
+                    if height >= 104 {
+                        vec![(usdi_reference.clone(), 103)]
+                    } else {
+                        vec![]
+                    }
+                );
+                assert_eq!(
+                    version(rows, &usdi_binary).family_id.as_deref(),
+                    Some("usdi-asset")
+                );
+            }
+            assert_eq!(family(&at[&106], "usdi-asset").type_cells_count, 2);
+        }
+
+        /// A registered Type ID upgraded INTO another family's binary and
+        /// staying there: USDI's Type ID runs USDI Asset's binary from 103 and
+        /// the xUDT binary from 105 on. The reference stays USDI Asset's, the
+        /// binary xUDT's, on both paths.
+        #[tokio::test]
+        async fn a_registered_type_id_upgraded_into_another_familys_binary_stays_its_registrations()
+        {
+            let blocks = chain(Some(&xudt_type_id()), USDI_CODE, XUDT_CODE);
+            let at = three_ways(&blocks, &mirrored_registry, &[101, 103, 105], &[104, 106]).await;
+            let rows = &at[&106];
+            let xudt = version(rows, &ScriptParser::compute_data_hash(XUDT_CODE));
+            assert_eq!(xudt.family_id.as_deref(), Some("xudt"));
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            assert!(xudt.type_id_deployments.contains(&(usdi_reference, 105)));
+            assert_eq!(
+                xudt.type_cells_count, 4,
+                "xUDT's two forms and USDI's two cells"
+            );
+            assert_eq!(family(rows, "usdi-asset").type_cells_count, 2);
+            assert_eq!(family(rows, "xudt").type_cells_count, 2);
+        }
+
+        /// Two registered families' Type IDs hold one binary no registry entry
+        /// lists: the binary's family is that of the registered Type ID first
+        /// observed deploying it, in chain order (block, transaction, output),
+        /// on both paths, in two blocks and in one; each reference keeps its
+        /// registration's family.
+        #[tokio::test]
+        async fn two_registered_type_ids_holding_one_unlisted_binary_name_it_by_the_first() {
+            let unlisted = ScriptParser::compute_data_hash(UNLISTED_CODE);
+            let xudt_reference = ScriptParser::compute_script_hash(&xudt_type_id());
+            let usdi_reference = ScriptParser::compute_script_hash(&usdi_type_id());
+            // In one block, the deployment under the greater type hash first:
+            // an order by type hash would name the other family.
+            let (first, second) = if xudt_reference > usdi_reference {
+                (xudt_type_id(), usdi_type_id())
+            } else {
+                (usdi_type_id(), xudt_type_id())
+            };
+            let family_of = |script: &Script| {
+                if ScriptParser::compute_script_hash(script) == xudt_reference {
+                    "xudt"
+                } else {
+                    "usdi-asset"
+                }
+            };
+            for (same_block, first, second) in [
+                (false, xudt_type_id(), usdi_type_id()),
+                (false, usdi_type_id(), xudt_type_id()),
+                (true, first.clone(), second.clone()),
+            ] {
+                let second_block = if same_block { 101 } else { 102 };
+                let blocks = vec![
+                    funding(),
+                    at(
+                        101,
+                        0x91,
+                        std::iter::once(tx(
+                            0xb1,
+                            vec![spend(0x90, 0)],
+                            vec![
+                                (1_000, Some(first.clone()), UNLISTED_CODE),
+                                (398_900, None, NO_DATA),
+                            ],
+                        ))
+                        .chain(same_block.then(|| {
+                            tx(
+                                0xb2,
+                                vec![spend(0xb1, 1)],
+                                vec![
+                                    (1_000, Some(second.clone()), UNLISTED_CODE),
+                                    (397_800, None, NO_DATA),
+                                ],
+                            )
+                        }))
+                        .collect(),
+                    ),
+                    at(
+                        102,
+                        0x92,
+                        (!same_block)
+                            .then(|| {
+                                tx(
+                                    0xb2,
+                                    vec![spend(0xb1, 1)],
+                                    vec![
+                                        (1_000, Some(second.clone()), UNLISTED_CODE),
+                                        (397_800, None, NO_DATA),
+                                    ],
+                                )
+                            })
+                            .into_iter()
+                            .collect(),
+                    ),
+                    at(
+                        103,
+                        0x93,
+                        vec![tx(
+                            0xb3,
+                            vec![spend(0xb2, 1)],
+                            vec![
+                                (200, Some(user_type(&xudt_reference, "type", 0x31)), AMOUNT),
+                                (200, Some(user_type(&usdi_reference, "type", 0x32)), AMOUNT),
+                                (397_400, None, NO_DATA),
+                            ],
+                        )],
+                    ),
+                ];
+                let rows_at =
+                    three_ways(&blocks, &mirrored_registry, &[101, second_block], &[103]).await;
+                let rows = &rows_at[&103];
+                let row = version(rows, &unlisted);
+                let case = format!(
+                    "first {}, second {}, same block {same_block}",
+                    family_of(&first),
+                    family_of(&second)
+                );
+                assert_eq!(row.family_id.as_deref(), Some(family_of(&first)), "{case}");
+                assert!(row.registered_references.is_empty(), "{case}");
+                assert_eq!(
+                    row.type_id_deployments,
+                    vec![
+                        (ScriptParser::compute_script_hash(&first), 101),
+                        (
+                            ScriptParser::compute_script_hash(&second),
+                            second_block as i64
+                        ),
+                    ],
+                    "{case}"
+                );
+                assert_eq!(family(rows, "xudt").type_cells_count, 1, "{case}");
+                assert_eq!(family(rows, "usdi-asset").type_cells_count, 1, "{case}");
+            }
+        }
+
+        /// Today's behaviour, pinned: an unregistered Type ID holding a
+        /// registered binary is that binary's family, and the binary's row is
+        /// the registry's, on both paths.
+        #[tokio::test]
+        async fn an_unregistered_type_id_holding_a_registered_binary_is_its_binarys_family() {
+            let copy = type_id([0x77; 32]);
+            let copy_reference = ScriptParser::compute_script_hash(&copy);
+            let blocks = vec![
+                funding(),
+                at(
+                    101,
+                    0x91,
+                    vec![tx(
+                        0xc1,
+                        vec![spend(0x90, 0)],
+                        vec![(40_000, Some(copy), XUDT_CODE), (359_900, None, NO_DATA)],
+                    )],
+                ),
+                at(
+                    102,
+                    0x92,
+                    vec![tx(
+                        0xc2,
+                        vec![spend(0xc1, 1)],
+                        vec![
+                            (200, Some(user_type(&copy_reference, "type", 0x41)), AMOUNT),
+                            (359_700, None, NO_DATA),
+                        ],
+                    )],
+                ),
+            ];
+            let at = three_ways(&blocks, &mirrored_registry, &[101], &[102]).await;
+            let rows = &at[&102];
+            let xudt = version(rows, &ScriptParser::compute_data_hash(XUDT_CODE));
+            assert_eq!(xudt.family_id.as_deref(), Some("xudt"));
+            assert_eq!(xudt.type_id_deployments, vec![(copy_reference, 101)]);
+            assert_eq!(family(rows, "xudt").type_cells_count, 1);
         }
     }
 

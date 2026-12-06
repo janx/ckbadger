@@ -1079,6 +1079,7 @@ mod tests {
         let object_b = [0x22u8; 32];
 
         let make_entry = |owner: &[u8]| ObjectEntry {
+            unread: None,
             standard: ObjectStandard::MnftToken,
             collection_id: Some(vec![0x01; 32]),
             token_id: None,

@@ -6,7 +6,7 @@ import { columnPx, fontPx, foreignTextPx } from '@/lib/type-metrics';
 import { ckbAmountText } from '@/lib/amount-form';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { versionFree } from '@/lib/held-point';
-import type { ItemCellVersion, ItemCellVersionRow } from '@/lib/api';
+import type { ItemCellVersion, ItemCellVersionRow, UnreadMark } from '@/lib/api';
 import { transfersOf } from '@/lib/version-change';
 import { NoBreak } from '@/components/ui/no-break';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
@@ -204,7 +204,8 @@ export function itemLifeSentence(
   versions: readonly ItemCellVersionRow[],
   protocol: ThingProtocol,
   by?: string,
-  lede = false
+  lede = false,
+  unread: UnreadMark | null = null
 ): string {
   // its making in its protocol's own word, from the one vocabulary (polish lane L's fix round)
   const verb = eventHeadword(protocol, 'create');
@@ -219,6 +220,18 @@ export function itemLifeSentence(
   // a move is a transfer the rows say (READ-M3 M3-3): a cell remade under its lock moved nowhere
   const transfers = transfersOf(versions);
   const moves = transfers.length;
+  // an item this explorer has not read since a block (protocol drift round, lane U): its last cell
+  // read was consumed by the transaction its mark names, which made its cell one this explorer
+  // could not read; it is not gone, and the sentence never says so
+  if (unread) {
+    if (last.isLive || last.consumedByTx !== unread.txHash)
+      throw new Error(
+        `${last.txHash}:${last.outputIndex}: the item is not read since block ${unread.blockNumber}, and its last cell version is not the one transaction ${unread.txHash} consumed`
+      );
+    if (lede)
+      return `${born}${moves ? ', then moved' : ''}; then a transaction made its cell one this explorer could not read.`;
+    return `${born}${moves ? `, moved ${moves} ${countNoun(moves, 'time')}` : ''}; at block ${unread.blockNumber.toLocaleString('en-US')} a transaction made its cell one this explorer could not read.`;
+  }
   if (!last.isLive) {
     const gone = last.consumedAtBlock;
     if (lede)
@@ -271,6 +284,7 @@ export function ItemLife({
   protocol,
   by,
   lede = false,
+  unread = null,
 }: {
   versions: readonly ItemCellVersionRow[];
   /** Whose words its making takes (`lib/event-words.ts`): "Minted" for a Spore, "Issued" for an m-NFT. */
@@ -278,10 +292,12 @@ export function ItemLife({
   by?: string;
   /** The page's lede (R8): its path and its state, no figure (`itemLifeSentence`). */
   lede?: boolean;
+  /** The item's unread mark (lane U): not read since a block, so not gone. */
+  unread?: UnreadMark | null;
 }) {
   const ages = useClockText((now) => itemLifeAges(versions, now, protocol));
   // a lock the decision refuses fails the sentence in its place, said with the refusal (ruling D7)
-  const read = readPart(() => itemLifeSentence(versions, protocol, by, lede));
+  const read = readPart(() => itemLifeSentence(versions, protocol, by, lede, unread));
   if (read.error !== undefined)
     return (
       <PartReadError what="the item’s life" where="the lock it sits under" error={read.error} />
@@ -324,11 +340,17 @@ export function CellLifeSentence({
   versions,
   noun,
   loose = false,
+  unread = false,
 }: {
   versions: readonly ItemCellVersionRow[];
   noun: 'object' | 'token';
   /** The m-NFT page's looser form (`LOOSE`), beside the paragraph's own reading classes. */
   loose?: boolean;
+  /**
+   * The item is not read since a block (lane U): its last version is the last cell this explorer
+   * read, which the sentence calls so, never "its last cell" (it is not gone).
+   */
+  unread?: boolean;
 }) {
   const first = versions[0],
     last = versions.at(-1);
@@ -350,7 +372,12 @@ export function CellLifeSentence({
     <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" unit={false} />
   );
   const ckb = (shannons: bigint) => <>{amount(shannons)} CKB</>;
-  const whose = versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
+  const whose = unread
+    ? `The last cell of the ${noun} this explorer read`
+    : versions.length === 1
+      ? `The ${noun}’s cell`
+      : `The ${noun}’s last cell`;
+  const lastCell = unread ? 'the last cell this explorer read' : 'its last cell';
   // the clause is written from the figures as printed (polish lane L's fix round, READ-L L7): where
   // the held and occupied figures print alike ("held 1,000 CKB, 1,000 of it occupied" of a cell
   // with 0.5 CKB free), it says the free part instead; a cell with nothing free says neither
@@ -384,7 +411,7 @@ export function CellLifeSentence({
   const size = (v: ItemCellVersion, part: (typeof parts)[number]) =>
     formatCount(v.anatomy[`${part}Bytes`], 'byte');
   const after = parts.length
-    ? `; ${moves ? `after ${formatCount(moves, 'move')}` : 'in its last cell'} ${parts
+    ? `; ${moves ? `after ${formatCount(moves, 'move')}` : `in ${lastCell}`} ${parts
         .map(
           (part, k) =>
             `${k === 0 ? 'its' : 'and its'} ${part} ${live ? 'is' : 'was'} ${size(last, part)}`
@@ -393,10 +420,10 @@ export function CellLifeSentence({
     : moves === 0
       ? live
         ? '; it has not changed hands since.'
-        : '; it did not change hands before its last cell was consumed.'
+        : `; it did not change hands before ${lastCell} was consumed.`
       : live
         ? `; it has moved ${formatCount(moves, 'time')} since.`
-        : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
+        : `; it moved ${formatCount(moves, 'time')} before ${lastCell} was consumed.`;
   // the ";" that opens `after` stays with the figure before it, the last part's size or what
   // minting held, so no line begins with it (sixth round, closing C12: "…its lock 53 bytes / ;
   // after 1 move…" on a phone)

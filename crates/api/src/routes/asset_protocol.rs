@@ -348,7 +348,9 @@ pub(crate) struct DotCellLastRecordEdit {
 struct DotCellVersionFacts {
     tx_hash: String,
     consumed_by_tx: Option<String>,
-    manager_hash20: [u8; 20],
+    /// The version's manager at the width its data stores it (a prefix under
+    /// layout 3, the whole lock hash under layout 4).
+    manager: ckbadger_store::types::ParticipantId,
     block_number: i64,
     timestamp: String,
 }
@@ -367,7 +369,11 @@ fn dotcell_record_edits(
     versions: &[DotCellVersionFacts],
 ) -> std::result::Result<DotCellRecordEdits, crate::response::ApiRouteError> {
     use crate::response::ApiError;
-    let mut transitions: Vec<(&DotCellVersionFacts, [u8; 20], Vec<u8>)> = Vec::new();
+    let mut transitions: Vec<(
+        &DotCellVersionFacts,
+        ckbadger_store::types::ParticipantId,
+        Vec<u8>,
+    )> = Vec::new();
     for version in versions {
         let consumed: Vec<&DotCellVersionFacts> = versions
             .iter()
@@ -388,14 +394,14 @@ fn dotcell_record_edits(
         let tx_hash = hex::decode(version.tx_hash.trim_start_matches("0x")).map_err(|e| {
             ApiError::internal(format!(".cell version hash {}: {e}", version.tx_hash))
         })?;
-        transitions.push((version, previous.manager_hash20, tx_hash));
+        transitions.push((version, previous.manager, tx_hash));
     }
     let hashes: Vec<Vec<u8>> = transitions
         .iter()
         .map(|(_, _, hash)| hash.clone())
         .collect();
     let own = super::assets::dotcell_own_actions(state, id, &hashes)?;
-    let mut edits: Vec<(&DotCellVersionFacts, [u8; 20])> = Vec::new();
+    let mut edits: Vec<(&DotCellVersionFacts, ckbadger_store::types::ParticipantId)> = Vec::new();
     for (version, editor, tx_hash) in transitions {
         let actions = own.get(&tx_hash).ok_or_else(|| {
             ApiError::internal(format!(
@@ -414,11 +420,13 @@ fn dotcell_record_edits(
             let resolver =
                 super::identities::DotCellPartyResolver::new(&state.store, &state.ckb_network);
             Some(DotCellLastRecordEdit {
-                editor: resolver.resolve(editor)?,
+                // The editor at its stored width; one editor across a layout
+                // 3 → 4 rewrite is one party (`is_same_party`).
+                editor: resolver.resolve_party(editor)?,
                 editor_run: edits
                     .iter()
                     .rev()
-                    .take_while(|(_, made_by)| made_by == editor)
+                    .take_while(|(_, made_by)| made_by.is_same_party(editor))
                     .count(),
                 tx_hash: version.tx_hash.clone(),
                 block_number: version.block_number,
@@ -870,14 +878,19 @@ pub(crate) fn protocol(
                 },
                 S::DotCell=>{
                     let name=ckbadger_indexer::parser::DotCellParser::parse_name_data(&data)?;anyhow::ensure!(name.id.as_slice()==id,".cell payload identity mismatch");
-                    dotcell_versions.push(DotCellVersionFacts{tx_hash:version.response.tx_hash.clone(),consumed_by_tx:version.response.consumed_by_tx.clone(),manager_hash20:name.manager_hash20,block_number:version.response.block_number,timestamp:version.response.timestamp.clone()});
+                    dotcell_versions.push(DotCellVersionFacts{tx_hash:version.response.tx_hash.clone(),consumed_by_tx:version.response.consumed_by_tx.clone(),manager:name.manager,block_number:version.response.block_number,timestamp:version.response.timestamp.clone()});
                     let witness=tx.witnesses.get(index).ok_or_else(||anyhow::anyhow!(".cell records witness missing at output {index}"))?;
                     let records=ckbadger_indexer::parser::DotCellParser::parse_witness_records(witness,&name.records_hash)?;
                     let resolver=super::identities::DotCellPartyResolver::new(&state.store,&state.ckb_network);
-                    let owner=resolver.resolve(&name.owner_hash20).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;let manager=resolver.resolve(&name.manager_hash20).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;
-                    for (n,a,b) in [("layoutVersion",0,1),("recordsHash",1,33),("nextId",33,53),("expiredAt",53,58),("owner",58,78),("manager",78,98),("label",98,data.len())]{fields.push(field(&data,n,a,b)?)}
+                    // Each party at its stored width (store layout 15, lane
+                    // "protocol drift", V), the fields by the parser's ONE
+                    // table of the name's layout.
+                    let owner=resolver.resolve_party(&name.owner).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;let manager=resolver.resolve_party(&name.manager).map_err(|(_,e)|anyhow::anyhow!("{}",e.0.message))?;
+                    let table=ckbadger_indexer::parser::dotcell::DotCellLayout::of_first_byte(name.first_byte).ok_or_else(||anyhow::anyhow!(".cell name read with first byte 0x{:02x}, no layout the read knows",name.first_byte))?.table();
+                    let first=ckbadger_indexer::parser::dotcell::DOTCELL_FIRST_BYTE_RANGE;
+                    for (n,range) in [("firstByte",first),("recordsHash",table.records_hash.clone()),("nextId",table.next_id.clone()),("expiredAt",table.expiry.clone()),("owner",table.owner.clone()),("manager",table.manager.clone()),("label",table.header_len..data.len())]{fields.push(field(&data,n,range.start,range.end)?)}
                     let records:Vec<_>=records.iter().map(super::identities::dotcell_record_response).collect();
-                    serde_json::json!({"name":format!("{}.cell",name.label),"label":name.label,"layoutVersion":name.layout_version,"expiredAt":name.expired_at.to_string(),"recordsHash":format!("0x{}",hex::encode(name.records_hash)),"nextId":format!("0x{}",hex::encode(name.next_id)),"owner":owner,"manager":manager,"records":records})
+                    serde_json::json!({"name":format!("{}.cell",name.label),"label":name.label,"layoutVersion":name.layout(),"firstByte":format!("0x{:02x}",name.first_byte),"expiredAt":name.expired_at.to_string(),"recordsHash":format!("0x{}",hex::encode(name.records_hash)),"nextId":format!("0x{}",hex::encode(name.next_id)),"owner":owner,"manager":manager,"records":records})
                 }
             };
             Ok(ProtocolVersion{cell:version.response.clone(),data_hex:format!("0x{}",hex::encode(data)),fields,decoded})

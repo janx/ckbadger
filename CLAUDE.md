@@ -154,7 +154,7 @@ crates/
   api/            # Axum REST/WebSocket server library (port 8101)
   indexer/        # Blockchain sync daemon library (three-stage pipeline)
     src/sync/bulk_build/ # Bulk-build engine (in-memory reducers, FactsArena, LiveCellOwner)
-    src/verify/   #   Data integrity verification suite (82 checks)
+    src/verify/   #   Data integrity verification suite (84 checks)
   ckbadger-store/ # Embedded RocksDB storage engine (three store classes: 76 domain + 1 append-only + 3 network CFs)
   dob-decoder/    # CKB-VM DOB decoder (DNA extraction from Spore NFTs)
   common/         # Shared types (block, cell, tx, script, error)
@@ -206,7 +206,7 @@ hard limit; otherwise bulk sync uses the same per-network RAM share.
 
 ## Data Integrity Verification
 
-82 checks across 3 tiers: Fast (10, seconds), Sampling (46, minutes), Explorer (26, minutes). See `docs/TESTING.md` for full details.
+84 checks across 3 tiers: Fast (12, seconds), Sampling (46, minutes), Explorer (26, minutes). See `docs/TESTING.md` for full details.
 
 ```bash
 ckbadger verify --depth fast              # Quick sanity
@@ -365,7 +365,7 @@ const DAO_CODE_HASH: &str = "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d
 | Config           | `crates/config/src/lib.rs` (per-network `config.toml`); `crates/config/src/orchestrator.rs` (orchestrator `ckbadger.toml`, `[[network]]`)                                                                                                          |
 | IPC protocol     | `crates/ipc/src/` (Unix socket server/client)                                                                                                                                                                                                      |
 | Storage engine   | `crates/ckbadger-store/src/` (types, store, keys, \*\_ops.rs)                                                                                                                                                                                      |
-| API routes       | `crates/api/src/routes/*.rs` (20 mounted modules + `tx_lookup`/`proposal_window`/`address_presence`/`address_pool` helpers)                                                                                                                        |
+| API routes       | `crates/api/src/routes/*.rs` (21 mounted modules + `tx_lookup`/`proposal_window`/`address_presence`/`address_pool` helpers)                                                                                                                        |
 | Response types   | `crates/api/src/response.rs`                                                                                                                                                                                                                       |
 | WebSocket        | `crates/api/src/ws/`                                                                                                                                                                                                                               |
 | RPC client       | `crates/indexer/src/rpc/client.rs`                                                                                                                                                                                                                 |

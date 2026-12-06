@@ -43,7 +43,11 @@ pub(crate) struct ScriptOwner {
     /// script, settled with [`Self::generic_type_live_versions`] by the same
     /// loop.
     live_code_cells: Vec<(Vec<u8>, Vec<u8>)>,
-    type_id_lineage: FxHashMap<(Vec<u8>, Vec<u8>), Vec<i64>>,
+    /// Every Type ID deployment of ELF code, by (reference, binary): its
+    /// places in chain order (block, transaction index, output index), the
+    /// order the live path observes them in and finalize applies them in (a
+    /// binary's family is the first registered Type ID's to deploy it).
+    type_id_lineage: FxHashMap<(Vec<u8>, Vec<u8>), Vec<ChainPlace>>,
     daily_deltas: FxHashMap<(Vec<u8>, u8, bool, u32), ScriptDailyDelta>,
     /// The block the run's final rows stand at, where the family rule reads
     /// each declared retired Type ID reference (registry 14): the engine's
@@ -53,6 +57,10 @@ pub(crate) struct ScriptOwner {
     /// its own (fix round, S4).
     rows_block: Option<i64>,
 }
+
+/// A Type ID deployment's place in chain order: (block, transaction index,
+/// output index).
+type ChainPlace = (i64, i32, u32);
 
 enum TypeIdReferenceResolution {
     Retired,
@@ -435,24 +443,28 @@ impl ScriptOwner {
                     ..Default::default()
                 });
         }
-        let mut lineage = self
+        // Chain order (block, transaction, output): the order the live
+        // path's per-block rollup applies the same deployments in.
+        let mut placed = self
             .type_id_lineage
             .iter()
-            .flat_map(|((reference_hash, version_hash), blocks)| {
-                blocks.iter().map(|block| TypeIdCodeChange {
-                    reference_hash: reference_hash.clone(),
-                    version_hash: Some(version_hash.clone()),
-                    block_number: *block,
-                })
+            .flat_map(|((reference_hash, version_hash), places)| {
+                places
+                    .iter()
+                    .map(move |place| (*place, reference_hash, version_hash))
             })
             .collect::<Vec<_>>();
-        lineage.sort_by(|a, b| {
-            (a.block_number, &a.reference_hash, &a.version_hash).cmp(&(
-                b.block_number,
-                &b.reference_hash,
-                &b.version_hash,
-            ))
-        });
+        placed.sort_unstable();
+        let lineage = placed
+            .into_iter()
+            .map(
+                |((block, _, _), reference_hash, version_hash)| TypeIdCodeChange {
+                    reference_hash: reference_hash.clone(),
+                    version_hash: Some(version_hash.clone()),
+                    block_number: block,
+                },
+            )
+            .collect::<Vec<_>>();
         // A type reference with no Type ID binding runs what its live code
         // cells hold (the lead's ruling), counted by the one family rule.
         let mut generic = GenericTypeCodes::new();
@@ -637,7 +649,7 @@ impl BulkReducer for ScriptOwner {
                 }
             }
         }
-        for cell in tx.cells.iter() {
+        for (output_index, cell) in tx.cells.iter().enumerate() {
             apply_output_reference_deltas(cell, ctx, &mut reference_deltas, tx)?;
             let native_type_id = cell
                 .type_code_hash_id
@@ -664,10 +676,17 @@ impl BulkReducer for ScriptOwner {
                         hex::encode(tx.tx_hash)
                     )
                 })?;
+                let output_index = u32::try_from(output_index).map_err(|_| {
+                    anyhow!(
+                        "TYPE_ID ELF output index exceeds u32: block={} tx=0x{}",
+                        tx.block_number,
+                        hex::encode(tx.tx_hash)
+                    )
+                })?;
                 self.type_id_lineage
                     .entry((reference.to_vec(), data_hash.to_vec()))
                     .or_default()
-                    .push(tx.block_number);
+                    .push((tx.block_number, tx.tx_index, output_index));
                 self.apply_type_id_reference_live_version_delta(reference, &data_hash, 1, tx)?;
             }
         }
@@ -1204,6 +1223,7 @@ mod tests {
     #[test]
     fn script_daily_delta_overflow_names_kind_hash_type_and_tx() {
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0xcd; 32],
             block_number: 777,
             block_hash: [0x01; 32],
@@ -1272,6 +1292,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1330,6 +1351,7 @@ mod tests {
             .into(),
         };
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x32; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1524,6 +1546,7 @@ mod tests {
     #[test]
     fn parse_hash_type_u8_rejects_unsupported_value() {
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x31; 32],
             block_number: 100,
             block_hash: [0x02; 32],
@@ -1562,6 +1585,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x41; 32],
             block_number: 200,
             block_hash: [0x09; 32],
@@ -1726,6 +1750,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x51; 32],
             block_number: 300,
             block_hash: [0x0a; 32],
@@ -1926,11 +1951,14 @@ mod tests {
     }
 
     #[test]
-    fn script_owner_lineage_rebind_deletes_old_indexes_in_final_snapshot() {
+    fn script_owner_keeps_a_binarys_family_when_another_familys_type_id_deploys_it() {
         // Label import ran first and filed the binary under a data-hash family;
-        // bulk then observes a registered Type ID deploying it. The final
-        // snapshot must tombstone the old index keys through the production
-        // bounded sink, adopt the Type ID identity, and leave CF_CELLS alone.
+        // bulk then observes another family's registered Type ID deploying it.
+        // Re-pinned by lane X (protocol drift round): it pinned the re-label
+        // (the binary adopted the Type ID's family, its registrations cleared,
+        // its index keys tombstoned), the false row that preceded the testnet
+        // stop. The family rule: the binary keeps its family, registrations and
+        // index keys; the deployment is recorded; CF_CELLS is left alone.
         let dir = tempfile::tempdir().unwrap();
         let domain_store = CkbadgerStore::open_domain(dir.path().join("domain")).unwrap();
         let append_store = CkbadgerStore::open_append_only(dir.path().join("append-only")).unwrap();
@@ -1998,6 +2026,7 @@ mod tests {
         let frozen = interner.snapshot_for_reads();
         let ctx = ReducerContext::new(&frozen);
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x61; 32],
             block_number: 400,
             block_hash: [0x11; 32],
@@ -2039,36 +2068,31 @@ mod tests {
         let _ = materializer.finish();
 
         let version = domain_store.get_script_version(&binary).unwrap().unwrap();
-        assert_eq!(version.family_id.as_deref(), Some("template-family"));
-        assert_eq!(version.name.as_deref(), Some("Template Family"));
-        assert!(version.registered_references.is_empty());
+        assert_eq!(version.family_id.as_deref(), Some("metadata-family"));
+        assert_eq!(version.name.as_deref(), Some("From Data Hash"));
+        assert_eq!(version.registered_references, vec![(binary.clone(), 2)]);
         assert_eq!(
             (
                 version.canonical_reference_hash.as_deref(),
                 version.canonical_hash_type
             ),
-            (Some(registered.as_slice()), Some(1))
+            (Some(binary.as_slice()), Some(2))
         );
-        assert!(!version.deprecated);
-        assert!(
-            !domain_store
-                .list_script_version_hashes_by_family("metadata-family")
-                .unwrap()
-                .contains(&binary),
-            "bulk final snapshot must delete the old by-family key"
-        );
+        assert!(version.deprecated);
+        assert_eq!(version.type_id_deployments, vec![(registered.clone(), 400)]);
         assert!(domain_store
+            .list_script_version_hashes_by_family("metadata-family")
+            .unwrap()
+            .contains(&binary));
+        assert!(!domain_store
             .list_script_version_hashes_by_family("template-family")
             .unwrap()
             .contains(&binary));
-        assert!(
-            !domain_store
-                .list_script_version_hashes_by_label("From Data Hash")
-                .unwrap()
-                .contains(&binary),
-            "bulk final snapshot must delete the old by-label key"
-        );
         assert!(domain_store
+            .list_script_version_hashes_by_label("From Data Hash")
+            .unwrap()
+            .contains(&binary));
+        assert!(!domain_store
             .list_script_version_hashes_by_label("Template Family")
             .unwrap()
             .contains(&binary));
@@ -2134,6 +2158,7 @@ mod tests {
             let frozen = interner.snapshot_for_reads();
             let ctx = ReducerContext::new(&frozen);
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x61; 32],
                 block_number: 400,
                 block_hash: [0x11; 32],
@@ -2380,6 +2405,7 @@ mod tests {
         let final_version_hash = [0xb2; 32];
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x61; 32],
             block_number: 400,
             block_hash: [0x11; 32],
@@ -2439,6 +2465,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x62; 32],
             block_number: 401,
             block_hash: [0x12; 32],
@@ -2726,6 +2753,7 @@ mod tests {
         let ctx = ReducerContext::new(&frozen);
 
         let tx0 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x71; 32],
             block_number: 500,
             block_hash: [0x21; 32],
@@ -2785,6 +2813,7 @@ mod tests {
         };
 
         let tx1 = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x72; 32],
             block_number: 501,
             block_hash: [0x22; 32],
@@ -2970,6 +2999,7 @@ mod tests {
                 ..base(binaries.len() as u32)
             });
             let tx = ResolvedTxFacts {
+                unread: None,
                 tx_hash: [0x41; 32],
                 block_number: 200,
                 block_hash: [0x09; 32],
@@ -3085,6 +3115,7 @@ mod tests {
                 protocol_facts: None,
             };
         let tx = ResolvedTxFacts {
+            unread: None,
             tx_hash: [0x41; 32],
             block_number: 200,
             block_hash: [0x09; 32],

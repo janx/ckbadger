@@ -50,6 +50,38 @@ const STATE_SENTENCES: Record<IdentityStandard, Partial<Record<IdentityState, st
     ended: 'A .cell name that is no longer live: no CKB cell holds it now.',
   },
 };
+/**
+ * An identity this explorer has not read since a block (protocol drift round, lane U): a
+ * transaction made its cell one the read refuses, so it is no fact of now that it is live or that
+ * a cell holds it; the lede says what it was when last read and what happened, as the Spore's and
+ * the m-NFT token's ledes end ("…; then a transaction made its cell one this explorer could not
+ * read."). Its subject, by standard; its state as last read, by state (an ended item is never
+ * frozen: a freeze needs a live item).
+ */
+const FROZEN_SUBJECT: Record<IdentityStandard, string> = {
+  dotbit: 'A .bit name',
+  bit_cell: 'A .bit Cell',
+  did_ckb: 'A Web5 identity',
+  dotcell: 'A .cell name',
+};
+const FROZEN_STATE: Record<Exclude<IdentityState, 'ended'>, string> = {
+  live: 'live',
+  active: 'live',
+  grace: 'in its grace period',
+  expired: 'past its term',
+  free: 'past its term and its grace period',
+};
+/** The lede of an identity this explorer has not read since a block. */
+export function frozenIdentitySentence(standard: IdentityStandard, state: IdentityState): string {
+  if (state === 'ended')
+    throw new Error(
+      `A ${standard} identity not read since a block is live as last read, not ended`
+    );
+  const subject = FROZEN_SUBJECT[standard];
+  if (!subject) throw new Error(`No identity standard ${JSON.stringify(standard)}`);
+  return `${subject}, ${FROZEN_STATE[state]} when this explorer last read it; then a transaction made its cell one this explorer could not read.`;
+}
+
 /** A .bit Cell past its term whose .bit account is gone too (the review's plainest sentence). */
 const BIT_CELL_ACCOUNT_GONE =
   'A .bit Cell whose name’s term has ended; the .bit account is no longer live, but this cell remains.';
@@ -69,7 +101,8 @@ export interface LedeStates {
 export function ledeStates(
   standard: IdentityStandard,
   state: IdentityState,
-  accountGone: boolean
+  accountGone: boolean,
+  frozen = false
 ): LedeStates {
   if (accountGone && !(standard === 'bit_cell' && state === 'expired'))
     throw new Error(
@@ -77,6 +110,11 @@ export function ledeStates(
     );
   if (!STATE_SENTENCES[standard]?.[state])
     throw new Error(`No state sentence for a ${standard} identity ${JSON.stringify(state)}`);
+  // a frozen identity's lede (`frozenIdentitySentence`) says none of these: the facts say them
+  if (frozen) {
+    frozenIdentitySentence(standard, state);
+    return { noLiveCell: false, noExpiry: false, accountGone: false };
+  }
   return {
     noLiveCell: state === 'ended',
     noExpiry: standard === 'did_ckb' && state === 'live',
@@ -111,6 +149,8 @@ export function IdentityPositioning(
         state: IdentityState;
         /** A .bit Cell whose .bit account is no longer live. */
         accountGone?: boolean;
+        /** Not read since a block (lane U): the lede says its last read state and what happened. */
+        frozen?: boolean;
       }
 ) {
   const { standard } = props;
@@ -124,12 +164,16 @@ export function IdentityPositioning(
       </div>
     );
   }
-  const { state, accountGone = false } = props;
+  const { state, accountGone = false, frozen = false } = props;
   if (accountGone && !(standard === 'bit_cell' && state === 'expired'))
     throw new Error(
       `An identity account gone is a .bit Cell past its term, not ${standard} ${state}`
     );
-  const text = accountGone ? BIT_CELL_ACCOUNT_GONE : STATE_SENTENCES[standard]?.[state];
+  const text = frozen
+    ? frozenIdentitySentence(standard, state)
+    : accountGone
+      ? BIT_CELL_ACCOUNT_GONE
+      : STATE_SENTENCES[standard]?.[state];
   if (!text)
     throw new Error(`No state sentence for a ${standard} identity ${JSON.stringify(state)}`);
   return (

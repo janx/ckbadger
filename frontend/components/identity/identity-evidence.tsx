@@ -10,6 +10,7 @@ import {
   api,
   type DotbitWitnessRead,
   type DotCellItem,
+  type DotCellProtocol,
   type ItemProtocol,
   type ProtocolVersion,
 } from '@/lib/api';
@@ -32,15 +33,37 @@ function byteLength(hex: string, what: string) {
   return (hex.length - 2) / 2;
 }
 
+/**
+ * A `.cell` version's first byte and data layout as its title says them (lane V): the byte as the
+ * chain has it ("first byte 0x84"), then the layout its low seven bits are ("layout 4"). Its high
+ * bit is shown in the byte and nowhere named (the owner's ruling: kept and shown as it is, given
+ * no name). A byte that is no byte, or whose low seven bits are not the layout beside it, is the
+ * API contradicting itself.
+ */
+function dotcellFirstByteWords(version: ProtocolVersion<unknown>, at: string): string {
+  const { firstByte, layoutVersion } = version.decoded as Pick<
+    DotCellProtocol,
+    'firstByte' | 'layoutVersion'
+  >;
+  if (typeof firstByte !== 'string' || !/^0x[0-9a-f]{2}$/.test(firstByte))
+    throw new Error(`${at}: .cell version's firstByte ${JSON.stringify(firstByte)} is no byte`);
+  if ((parseInt(firstByte.slice(2), 16) & 0x7f) !== layoutVersion)
+    throw new Error(
+      `${at}: .cell version's first byte ${firstByte} is not data layout ${JSON.stringify(layoutVersion)}`
+    );
+  return `first byte ${firstByte} · layout ${layoutVersion}`;
+}
+
 /** The data map's title (ID-C9): what the cell is and its size, not the protocol slug. */
 export function identityDataTitle(standard: IdentityStandard) {
   return (version: ProtocolVersion<unknown>): string => {
-    const bytes = byteLength(version.dataHex, `${version.cell.txHash}:${version.cell.outputIndex}`);
+    const at = `${version.cell.txHash}:${version.cell.outputIndex}`;
+    const bytes = byteLength(version.dataHex, at);
     switch (standard) {
       case 'dotbit':
         return `Account cell data · ${formatCount(bytes, 'byte')}`;
       case 'dotcell':
-        return `Name cell data · layout v${(version.decoded as { layoutVersion: number }).layoutVersion} · ${formatCount(bytes, 'byte')}`;
+        return `Name cell data · ${dotcellFirstByteWords(version, at)} · ${formatCount(bytes, 'byte')}`;
       case 'bit_cell':
       case 'did_ckb':
         return `Cell data · ${formatCount(bytes, 'byte')}`;
@@ -485,6 +508,18 @@ export function DidStored({ protocol }: { protocol: Of<'did_ckb'> }) {
 const ZERO_ID = /^0x0{40}$/;
 
 /**
+ * A row of the records as stored (protocol drift round, lane U, BRIEF-5 item 4): from sm the key
+ * (at most 160 px), the ttl (70 px) and the value; below sm the key and the ttl on one line and the
+ * value on its own line across the row, so the value's short id (17 characters at the small step,
+ * 132.6 px) is never pushed past a 328 px phone line by the two columns before it (at 375 the third
+ * column was 89 px). `__tests__/pages/dotcell-item-detail.test.tsx` holds the budgets.
+ */
+export const RECORD_ROW = {
+  row: 'border-row-rule grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 border-t py-1.5 sm:grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)] sm:gap-3',
+  value: 'text-text col-span-2 min-w-0 [overflow-wrap:anywhere] sm:col-span-1',
+} as const;
+
+/**
  * `.cell` evidence (ID-DC6 / ID-DC7): the records exactly as the witness stores them, and the
  * name cell's namespace, shared lock and ring successor — all out of tier 1.
  */
@@ -511,11 +546,15 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
             {d.records.map((r, i) => (
               <div
                 key={`${r.key}:${i}`}
-                className="border-row-rule grid min-w-0 grid-cols-[minmax(0,160px)_70px_minmax(0,1fr)] gap-3 border-t py-1.5"
+                data-record-row=""
+                // below sm the value's line is the row's whole width under the key and its ttl
+                // (`RECORD_ROW`): its short id, one unbreakable token, never runs past a phone's
+                // line (it ran from 270 to 403 px at 375); from sm, the three columns as before
+                className={RECORD_ROW.row}
               >
                 <span className="[overflow-wrap:anywhere]">{r.key || '(empty key)'}</span>
                 <span className="text-text-dim">ttl {r.ttl}</span>
-                <span className="text-text min-w-0 [overflow-wrap:anywhere]">
+                <span className={RECORD_ROW.value}>
                   {/* a record's value is a hex id here, the row size (U-09; it was 18…8) */}
                   <ShortId value={r.valueHex} kind="hash" size="row" />
                 </span>

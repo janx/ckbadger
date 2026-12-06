@@ -46,6 +46,14 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
   it('writes a .cell action in the boards’ voice, a word per action of the closed set', () => {
     expect(dotcellActionWord('register')).toBe('Registered');
     expect(dotcellActionWord('ring_relink')).toBe('Ring pointer changed');
+    // a name frozen at its last readable state (lane "protocol drift", U): never "recycled"
+    expect(dotcellActionWord('unread')).toBe('Unreadable to this explorer');
+    // a name whose expiry went down while its owner stayed (lane "protocol drift", S): what changed,
+    // never an action of the contract
+    expect(dotcellActionWord('expiry_decrease')).toBe('Expiry moved earlier');
+    // a name whose cell's first byte alone was rewritten (lane "protocol drift", V): what changed,
+    // never an action of the contract, and nothing said of the byte's high bit (the owner's ruling)
+    expect(dotcellActionWord('first_byte_change')).toBe('First byte changed');
     expect(() => dotcellActionWord('fly')).toThrow(/unknown .cell action "fly"/);
     // the indexer's closed set (crates/indexer/src/db/writer/dotcell_detector.rs, action_name)
     expect(Object.keys(DOTCELL_ACTION_WORDS).sort()).toEqual(
@@ -63,6 +71,9 @@ describe('one word per protocol per event (polish lane L, 6.2)', () => {
         'takeover',
         'touch',
         'transfer',
+        'unread',
+        'expiry_decrease',
+        'first_byte_change',
       ].sort()
     );
   });
@@ -298,6 +309,11 @@ const NOT_EVENTS: readonly { at: string; text: string; why: string }[] = [
   { at: 'components/asset/inventory-table.tsx', text: 'registered', why: "a phone line's key" },
   { at: 'components/asset/inventory-table.tsx', text: 'minted', why: 'a data-role value' },
   { at: 'components/asset/inventory-table.tsx', text: 'minted', why: 'a column key' },
+  {
+    at: 'components/asset/unread-note.tsx',
+    text: 'consumed its cell and created',
+    why: 'what a transaction did to cells, its outputs (lane U): no event of the item, which was not created',
+  },
   {
     at: 'components/identity/identity-evidence.tsx',
     text: 'registered → expires',

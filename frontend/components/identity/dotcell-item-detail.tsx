@@ -18,6 +18,13 @@ import { ENTITY_PAGE_SIZE } from '@/lib/pagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { retryTransientOnly } from '@/lib/query-client';
 import { Facts, Separator, unitText } from '@/components/ui/units';
+import { UnreadNote } from '@/components/asset/unread-note';
+import {
+  DOTCELL_FAMILY_ID,
+  ITEM_PROTOCOL_FAMILY,
+  ProtocolReadNote,
+  protocolReadsQuery,
+} from '@/components/asset/protocol-read-note';
 function nameHref(id: string) {
   return `/identities/dotcell/${encodeURIComponent(id)}`;
 }
@@ -117,6 +124,12 @@ function ScopedName({ itemRef }: { itemRef: string }) {
     queryFn: () => api.getDotCellRing(),
     retry: retryTransientOnly,
   });
+  // what this explorer could not read of the `.cell` protocol's cells (protocol drift round, lane
+  // U): said on every name page, over its facts
+  const protocolReads = useQuery(protocolReadsQuery());
+  const dotcellRead = protocolReads.data?.protocols.find(
+    (read) => read.familyId === DOTCELL_FAMILY_ID
+  );
   const item = detail.data;
   if (!item && isNotFoundApiError(detail.error)) {
     return (
@@ -125,6 +138,7 @@ function ScopedName({ itemRef }: { itemRef: string }) {
           kind: 'identity',
           identifier: itemRef,
           checkedEndpoint: `/assets/identities/dotcell/items/${encodeURIComponent(itemRef)}`,
+          itemProtocols: [ITEM_PROTOCOL_FAMILY.dotcell],
         }}
       />
     );
@@ -156,6 +170,18 @@ function ScopedName({ itemRef }: { itemRef: string }) {
       createdAtBlock={item.createdAtBlock}
       error={detail.error}
       dotcell={item}
+      unread={item.unread}
+      protocolNote={
+        dotcellRead && dotcellRead.unreadableCells.total > 0 ? (
+          <ProtocolReadNote read={dotcellRead} />
+        ) : protocolReads.error ? (
+          <AssetReadState
+            label="the .cell cells this explorer could not read"
+            error={protocolReads.error}
+            read={protocolReads}
+          />
+        ) : undefined
+      }
       tier2Extra={
         <section aria-label="Name relationships" className="text-small min-w-0 space-y-3">
           <h2 className="text-text text-body font-medium">Name relationships</h2>
@@ -173,6 +199,9 @@ function ScopedName({ itemRef }: { itemRef: string }) {
           {ring.data ? (
             <>
               <AssetReadState label="name ring" error={ring.error} retained />
+              {/* a ring root this explorer has not read since a block says so over its facts,
+                  which are the last state it read (lane U) */}
+              {ring.data.unread && <UnreadNote mark={ring.data.unread} testId="ring-unread-note" />}
               <AppLink
                 look="inline"
                 href={`/cell/${ring.data.rootOutPoint.txHash}-${ring.data.rootOutPoint.index}`}
