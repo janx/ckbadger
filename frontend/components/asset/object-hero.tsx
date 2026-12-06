@@ -411,7 +411,7 @@ export function CellLifeSentence({
   const size = (v: ItemCellVersion, part: (typeof parts)[number]) =>
     formatCount(v.anatomy[`${part}Bytes`], 'byte');
   const after = parts.length
-    ? `; ${moves ? `after ${formatCount(moves, 'move')}` : 'in its last cell'} ${parts
+    ? `; ${moves ? `after ${formatCount(moves, 'move')}` : `in ${lastCell}`} ${parts
         .map(
           (part, k) =>
             `${k === 0 ? 'its' : 'and its'} ${part} ${live ? 'is' : 'was'} ${size(last, part)}`
