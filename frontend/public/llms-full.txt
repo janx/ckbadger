@@ -59,6 +59,17 @@ API:
   `/assets/identities/{dotbit|bit-cell|did|dotcell}/items/{id}`. Versions are oldest first;
   protocol responses include exact raw bytes, byte spans and lossless decoded values.
   Named identity rights do not imply ownership of the physical cell.
+- `.cell` names by data layout: a name's detail (`/assets/identities/dotcell/items/{id}`) answers
+  `firstByte`, its cell's first byte as the chain has it (`0x03`, `0x04`, `0x83`, `0x84`), beside
+  `layoutVersion`, that byte's low seven bits (3 or 4); the byte's high bit is kept as stored, and
+  nothing more is known of it. Under layout 3 a name stores its owner and manager as the first 20
+  bytes of a lock hash (`hashPrefix`; `lockHash` and `address` name the one known lock they begin,
+  else `null`); under layout 4 it stores the whole lock hash (`lockHash`, its lock's exact
+  `address`, `null` only when no cell under it is indexed; `hashPrefix` is its first 20 bytes). A
+  `/protocol` version's fields follow its own layout (`owner` [58, 78) or [58, 90)). A `.cell`
+  action's metadata names a party by 40 hex digits under layout 3 and 64 under layout 4; the
+  action `first_byte_change` records a cell whose first byte alone was rewritten, and an action's
+  `changes` may carry `layout` and `high_bit`.
 - DOB evidence: `/spore/objects/{id}/genetics` separates the current decoder byte map from
   cached VM traits. The original cached execution binary hash was not recorded.
   `/spore/clusters/{id}/insights` reports complete decoding coverage and exact trait counts;
