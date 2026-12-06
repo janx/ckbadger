@@ -158,6 +158,71 @@ mod tests {
         assert_eq!(standalone_prefixes(&actions, &io), vec![[0x33u8; 20]]);
     }
 
+    /// A party named by its whole lock hash that holds no cell here (a `.cell`
+    /// name of data layout 4, a frozen holder: store layout 15) has its
+    /// `addr_txs` row and is counted under its first 20 bytes, as a named
+    /// prefix party is; a whole-hash party that holds a cell is counted by
+    /// its balance row, not here. Red on e1f59c96: only prefix parties were
+    /// counted, so such an address listed one row more than it counted.
+    #[test]
+    fn a_whole_hash_party_holding_no_cell_is_counted_under_its_prefix() {
+        let mut whole = [0x44u8; 32];
+        whole[31] = 0x01;
+        let actions = TxActions {
+            participants: vec![
+                ParticipantDelta {
+                    id: ParticipantId::Lock([0x11; 32]),
+                    ckb_delta: -100,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: 0,
+                    roles: 0,
+                },
+                ParticipantDelta {
+                    id: ParticipantId::Lock(whole),
+                    ckb_delta: 0,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: TAG_IDENTITY,
+                    roles: participant_roles::OWNER_TO,
+                },
+                ParticipantDelta {
+                    id: ParticipantId::LockPrefix([0x33; 20]),
+                    ckb_delta: 0,
+                    used_delta: 0,
+                    item_deltas: vec![],
+                    tags: TAG_IDENTITY,
+                    roles: participant_roles::OWNER_FROM,
+                },
+            ],
+            ..test_tx_actions(7, 1)
+        };
+        let io = vec![
+            ParticipantIo {
+                has_inputs: true,
+                has_outputs: true,
+            },
+            ParticipantIo {
+                has_inputs: false,
+                has_outputs: false,
+            },
+            ParticipantIo {
+                has_inputs: false,
+                has_outputs: false,
+            },
+        ];
+        let rows = addr_tx_rows(&actions, &io).unwrap();
+        assert_eq!(rows[1].0, ParticipantId::Lock(whole));
+        assert_eq!(rows[1].1.tx_type_str(), "named");
+        let mut prefix = [0u8; 20];
+        prefix.copy_from_slice(&whole[..20]);
+        assert_eq!(
+            standalone_prefixes(&actions, &io),
+            vec![prefix, [0x33u8; 20]],
+            "every party holding no cell, by its first 20 bytes"
+        );
+    }
+
     #[test]
     fn rows_reject_io_length_mismatch_and_i64_overflow() {
         let actions = TxActions {

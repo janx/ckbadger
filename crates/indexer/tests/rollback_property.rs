@@ -17748,3 +17748,68 @@ async fn a_chain_mixing_dotcell_layouts_3_and_4_is_read_alike_by_every_path_and_
     assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &forks).await;
     assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1, tip / 2, tip - 1]).await;
 }
+
+// ---------------------------------------------------------------------------
+// An address's transaction count is its rows, for every party a transaction
+// names (store layout 15, lane "protocol drift", V)
+// ---------------------------------------------------------------------------
+
+/// Every address of `owners` counts exactly the rows its transaction list
+/// pages through (`addr_txs` and its prefix's `addr_txs_by_prefix`), on the
+/// store of `path`.
+fn assert_counts_equal_rows(what: &str, path: &str, store: &CkbadgerStore, owners: &[u8]) {
+    for owner in owners {
+        let lock_hash = lock_hash_of(*owner);
+        let rows = store
+            .list_addr_txs_recent(&lock_hash, 10_000, None)
+            .unwrap()
+            .len() as i64;
+        assert!(rows > 0, "{what}, {path}: 0x{owner:02x} has rows");
+        assert_eq!(
+            store.address_tx_count(&lock_hash).unwrap(),
+            rows,
+            "{what}, {path}: 0x{owner:02x}'s count against the rows its list pages through"
+        );
+    }
+}
+
+/// An address's count equals its rows for every party a transaction names,
+/// by the one counting path (`participant_rows::standalone_prefixes`), on the
+/// three ways: a `.cell` recipient of layout 4 who holds no cell (C, 0x63,
+/// in [`mixed_layout_chain`]: a transfer and a takeover name it whole), a
+/// holder of layout 3 and 4 names named both ways (A, 0x61), a layout 3
+/// prefix party (E, 0x65; F, 0x66), and lane T's frozen holder named by its
+/// whole lock hash in the transaction that reads its Spore back while
+/// holding no cell there (0x61 of [`item_successor_readable_chain`] whose
+/// unreadable successor is 0x6a's). Red on a131c848: a party named by a whole
+/// lock hash that held no cell got its `addr_txs` row and was counted by
+/// neither `addr_balance.txs_count` nor `addr_prefix_stats`.
+#[tokio::test]
+async fn every_named_party_counts_the_rows_its_list_pages_through_on_every_path() {
+    let (mixed, _) = mixed_layout_chain();
+    let frozen = item_successor_readable_chain(
+        UnreadItem::Spore,
+        unreadable_successor(UnreadItem::Spore, 0x6a),
+        0x63,
+    );
+    for (what, chain, owners) in [
+        ("mixed .cell layouts", mixed, vec![0x61u8, 0x63, 0x65, 0x66]),
+        (
+            "a frozen holder read back",
+            frozen,
+            vec![0x61u8, 0x63, 0x6a],
+        ),
+    ] {
+        let tip = chain.len() - 1;
+        let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, tip)
+            .await
+            .unwrap_or_else(|stops| panic!("{what}: {stops}"));
+        for (path, store) in [
+            ("bulk", &bulk.domain),
+            ("live", &per_block.domain),
+            ("live, one batch", &one_batch.domain),
+        ] {
+            assert_counts_equal_rows(what, path, store, &owners);
+        }
+    }
+}
