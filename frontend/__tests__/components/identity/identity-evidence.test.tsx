@@ -1,4 +1,4 @@
-import { render, screen, within } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { ItemEvidence } from '@/components/asset/item-evidence';
 import { DetailTier2 } from '@/components/ui/detail-layout';
 import {
@@ -81,6 +81,53 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(() => title(without as never)).toThrow(
       `${at}: .cell version's firstByte undefined is no byte`
     );
+  });
+
+  // Lane V (protocol drift round): the name page's "Name cell data" draws each version's bytes to
+  // scale by that version's own fields: a layout 4 version's 122-byte header with its two 32-byte
+  // parties, a layout 3 version's 98 bytes with two 20-byte prefixes (up1127consent.cell's real
+  // versions on a test store: 0x03, then 0x04 twice).
+  it('draws each .cell version’s bytes to scale by its own layout', () => {
+    const real = layout4NameProtocol as unknown as ItemProtocol;
+    render(
+      <DetailTier2>
+        <ItemEvidence protocol={real} title={identityDataTitle('dotcell')} />
+      </DetailTier2>
+    );
+    // a name read with its white space collapsed (the title's count holds a no-break space)
+    const named = (wanted: string) => (name: string) => name.replace(/\s+/g, ' ') === wanted;
+    const parts = (title: string) =>
+      within(screen.getByRole('group', { name: named(`${title} byte map`) }))
+        .getAllByRole('button')
+        .map((part) => part.getAttribute('aria-label'));
+    const current = 'Name cell data · first byte 0x04 · layout 4 · 135 bytes';
+    expect(screen.getByRole('heading', { name: named(current) })).toBeInTheDocument();
+    expect(parts(current)).toEqual([
+      'firstByte · [0..1) · 1 B',
+      'recordsHash · [1..33) · 32 B',
+      'nextId · [33..53) · 20 B',
+      'expiredAt · [53..58) · 5 B',
+      'owner · [58..90) · 32 B',
+      'manager · [90..122) · 32 B',
+      'label · [122..135) · 13 B',
+    ]);
+    // the first byte's reading: the byte, its layout, its high bit kept and nothing more
+    expect(screen.getByRole('region', { name: named(current) })).toHaveTextContent(
+      'The first byte: its low seven bits are the data layout, 3 or 4; its high bit is kept as the chain has it, and nothing more is known of it.'
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: 'version' }), {
+      target: { value: `${(real.versions[0].cell as { txHash: string }).txHash}:0` },
+    });
+    const first = 'Name cell data · first byte 0x03 · layout 3 · 111 bytes';
+    expect(parts(first)).toEqual([
+      'firstByte · [0..1) · 1 B',
+      'recordsHash · [1..33) · 32 B',
+      'nextId · [33..53) · 20 B',
+      'expiredAt · [53..58) · 5 B',
+      'owner · [58..78) · 20 B',
+      'manager · [78..98) · 20 B',
+      'label · [98..111) · 13 B',
+    ]);
   });
 
   // Re-pinned (round 3 of lane "rvom harvest, no re-sync", item 6; the reader's words): the section

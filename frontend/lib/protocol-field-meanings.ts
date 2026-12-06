@@ -51,13 +51,20 @@ export const PROTOCOL_FIELD_MEANINGS: Record<
     documentTrailing:
       'Bytes after the document’s CBOR value; the contract reads one value and ignores them.',
   },
+  // A name's versions can mix data layouts 3 and 4 (lane V, protocol drift round): each version's
+  // fields are the API's for its own layout (`owner` [58, 78) or [58, 90)), so each sentence is
+  // true of both. The first byte's high bit is kept and shown as the chain has it and given no
+  // name (the owner's ruling).
   dotcell: {
-    layoutVersion: 'Layout version of the name data.',
+    firstByte:
+      'The first byte: its low seven bits are the data layout, 3 or 4; its high bit is kept as the chain has it, and nothing more is known of it.',
     recordsHash: 'Blake2b of the records, which the transaction’s witness carries.',
     nextId: 'The next name’s id in the ordered ring; zero ends the ring.',
     expiredAt: 'When the name expires, in Unix seconds, five bytes little-endian.',
-    owner: 'The first 20 bytes of the owner’s lock hash.',
-    manager: 'The first 20 bytes of the manager’s lock hash.',
+    owner:
+      'The owner’s lock hash as the name stores it: its first 20 bytes in data layout 3, the whole hash in layout 4.',
+    manager:
+      'The manager’s lock hash as the name stores it: its first 20 bytes in data layout 3, the whole hash in layout 4.',
     label: 'The name without “.cell”.',
   },
 };
