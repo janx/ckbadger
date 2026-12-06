@@ -36,10 +36,10 @@ const AR_BASE: u64 = 10_000_000_000_000_000;
 const EPOCH_LENGTH: u64 = 1800;
 const SECP_CODE_HASH: &str = "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
 /// 2026-11-28 10:00 UTC+8, before every fixture name's expiry.
-const T0: u64 = 1_795_831_200_000;
-const MINUTE: u64 = 60_000;
+pub(super) const T0: u64 = 1_795_831_200_000;
+pub(super) const MINUTE: u64 = 60_000;
 /// One CKB in shannons.
-const CKB: u64 = 100_000_000;
+pub(super) const CKB: u64 = 100_000_000;
 
 fn hex32(bytes: [u8; 32]) -> String {
     format!("0x{}", hex::encode(bytes))
@@ -51,7 +51,7 @@ fn block_hash(number: u64) -> [u8; 32] {
     hash
 }
 
-fn header(number: u64, timestamp_ms: u64) -> HeaderView {
+pub(super) fn header(number: u64, timestamp_ms: u64) -> HeaderView {
     let mut dao = [0u8; 32];
     dao[0..8].copy_from_slice(&GENESIS_C.to_le_bytes());
     dao[8..16].copy_from_slice(&(AR_BASE + number * 1_000_000_000).to_le_bytes());
@@ -78,7 +78,7 @@ fn header(number: u64, timestamp_ms: u64) -> HeaderView {
     }
 }
 
-fn plain_output(capacity: u64, owner: u8) -> CellOutput {
+pub(super) fn plain_output(capacity: u64, owner: u8) -> CellOutput {
     CellOutput {
         capacity: format!("0x{capacity:x}"),
         lock: Script {
@@ -90,7 +90,7 @@ fn plain_output(capacity: u64, owner: u8) -> CellOutput {
     }
 }
 
-fn cellbase(number: u64, outputs: Vec<CellOutput>) -> TransactionView {
+pub(super) fn cellbase(number: u64, outputs: Vec<CellOutput>) -> TransactionView {
     let mut hash = [0xc0u8; 32];
     hash[0..8].copy_from_slice(&number.to_le_bytes());
     let outputs_data = vec!["0x".to_string(); outputs.len()];
@@ -112,7 +112,7 @@ fn cellbase(number: u64, outputs: Vec<CellOutput>) -> TransactionView {
     }
 }
 
-fn input(tx_hash: &str, index: u32) -> CellInput {
+pub(super) fn input(tx_hash: &str, index: u32) -> CellInput {
     CellInput {
         since: "0x0".to_string(),
         previous_output: OutPoint {
@@ -215,8 +215,8 @@ fn real_case_chain(third: TransactionView) -> Vec<BlockResponseWithCycles> {
     ]
 }
 
-struct Stores {
-    domain: Arc<CkbadgerStore>,
+pub(super) struct Stores {
+    pub(super) domain: Arc<CkbadgerStore>,
     _append: Arc<CkbadgerStore>,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
@@ -244,7 +244,7 @@ fn open_stores() -> Stores {
 }
 
 /// The chain as the bulk sync builds it on testnet.
-fn bulk_store(chain: &[BlockResponseWithCycles]) -> Stores {
+pub(super) fn bulk_store(chain: &[BlockResponseWithCycles]) -> Stores {
     let stores = open_stores();
     crate::sync::bulk_build_into_stores_on_network_for_test(
         &stores.domain,
@@ -257,7 +257,7 @@ fn bulk_store(chain: &[BlockResponseWithCycles]) -> Stores {
 }
 
 /// The chain as the live path writes it on testnet, a block a batch.
-async fn live_store(chain: &[BlockResponseWithCycles]) -> Stores {
+pub(super) async fn live_store(chain: &[BlockResponseWithCycles]) -> Stores {
     let stores = open_stores();
     stores.domain.enforce_journal_discipline();
     let indexer = crate::sync::live_test_support::indexer_with_stores(

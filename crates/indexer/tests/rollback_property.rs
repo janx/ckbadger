@@ -14948,12 +14948,17 @@ fn unread_class_id() -> Vec<u8> {
 }
 
 /// The `.cell` name `unread` under mainnet's namespace, in layout 3, and the
-/// same cell with its layout byte 4 (a layout the read does not know).
-fn unread_dotcell(layout: u8) -> (CellOutput, String) {
+/// same cell with its first byte changed: 0x05 is a first byte the read does
+/// not know. Re-pointed (lane "protocol drift", V): the unreadable successor
+/// was the first byte 4 while the read knew layout 3 alone; it knows layouts
+/// 3 and 4 now (a first byte 4 over layout 3's bytes is a layout 4 cell too
+/// short for its header, unreadable for another reason), so the successor
+/// these tests need is 0x05's, and every assertion stands.
+fn unread_dotcell(first_byte: u8) -> (CellOutput, String) {
     let (output, data_hex) =
         dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 1_000, "unread", [0x61; 20]);
     let mut bytes = hex::decode(data_hex.trim_start_matches("0x")).unwrap();
-    bytes[0] = layout;
+    bytes[0] = first_byte;
     (output, data(&bytes))
 }
 
@@ -15095,7 +15100,7 @@ fn unread_shape(item: UnreadItem) -> UnreadShape {
             created: vec![unread_dotcell(3)],
             item_index: 0,
             id: DotCellParser::derive_id("unread").to_vec(),
-            unreadable: unread_dotcell(4),
+            unreadable: unread_dotcell(0x05),
             creation_witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
             successor_witnesses: vec![witness_with_records(&[0, 0]), "0x".to_string()],
         },
@@ -15785,19 +15790,23 @@ async fn a_reread_takes_the_frozen_holder_from_the_row_not_the_unreadable_cell()
     assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
 }
 
-/// A `.cell` name of mainnet's namespace in `layout`.
-fn dotcell_in_layout(label: &str, owner: u8, layout: u8) -> (CellOutput, String) {
+/// A `.cell` name of mainnet's namespace in layout 3, with its first byte
+/// `first_byte`: 3 reads, 0x05 is a first byte the read does not know.
+/// Re-pointed (lane "protocol drift", V): the tests passed 4, a layout the
+/// read did not know; they pass 0x05 now, and every assertion stands.
+fn dotcell_in_layout(label: &str, owner: u8, first_byte: u8) -> (CellOutput, String) {
     let (cell, data_hex) = dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 1_000, label, [owner; 20]);
     let mut bytes = hex::decode(data_hex.trim_start_matches("0x")).unwrap();
-    bytes[0] = layout;
+    bytes[0] = first_byte;
     (cell, data(&bytes))
 }
 
 /// T, step 5, case 1: one transaction reads one frozen `.cell` name again
 /// and freezes another (`.cell`'s id is in its data: both cells are under
 /// the one namespace type script). Block 1 creates `unread` and `second`,
-/// block 2 rewrites `unread` into layout 4, block 3 consumes both cells and
-/// creates `unread` in layout 3 and `second` in layout 4.
+/// block 2 rewrites `unread` into a first byte the read does not know
+/// (0x05), block 3 consumes both cells and creates `unread` in layout 3 and
+/// `second` with that first byte.
 #[tokio::test]
 async fn a_reread_and_a_freeze_in_one_transaction() {
     use ckbadger_store::types::{IdentityStandard, DOTCELL_SENTINEL_COLLECTION};
@@ -15824,7 +15833,7 @@ async fn a_reread_and_a_freeze_in_one_transaction() {
             0x7201,
             vec![input(tx_hash(0x7101), 0), funding(1)],
             vec![
-                dotcell_in_layout("unread", 0x61, 4),
+                dotcell_in_layout("unread", 0x61, 0x05),
                 plain(FUND - 1_001, 0x21),
             ],
             vec![records(), "0x".to_string()],
@@ -15841,7 +15850,7 @@ async fn a_reread_and_a_freeze_in_one_transaction() {
             ],
             vec![
                 dotcell_in_layout("unread", 0x61, 3),
-                dotcell_in_layout("second", 0x61, 4),
+                dotcell_in_layout("second", 0x61, 0x05),
                 plain(FUND - 1_001, 0x22),
             ],
             vec![records(), records(), "0x".to_string()],
@@ -16209,7 +16218,8 @@ async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_in
     let records = || witness_with_records(&[0, 0]);
     let mut chain = ChainBuilder::new();
     chain.genesis(t(0), (0..8).map(|i| plain(FUND, 0x20 + i as u8)).collect());
-    // `unread` in layout 3 and `other` in layout 4 (unreadable from birth).
+    // `unread` in layout 3 and `other` with a first byte the read does not
+    // know (unreadable from birth).
     chain.push(
         t(1),
         vec![tx(
@@ -16217,20 +16227,20 @@ async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_in
             vec![funding(0)],
             vec![
                 dotcell_in_layout("unread", 0x61, 3),
-                dotcell_in_layout("other", 0x61, 4),
+                dotcell_in_layout("other", 0x61, 0x05),
                 plain(FUND - 2_001, 0x20),
             ],
             vec![records(), records(), "0x".to_string()],
         )],
     );
-    // Frozen: its cell rewritten into layout 4.
+    // Frozen: its cell rewritten with a first byte the read does not know.
     chain.push(
         t(2),
         vec![tx(
             0x7201,
             vec![input(tx_hash(0x7101), 0), funding(1)],
             vec![
-                dotcell_in_layout("unread", 0x61, 4),
+                dotcell_in_layout("unread", 0x61, 0x05),
                 plain(FUND - 1_001, 0x21),
             ],
             vec![records(), "0x".to_string()],
@@ -16279,7 +16289,7 @@ async fn a_freeze_record_ends_where_its_item_is_read_again_with_no_unreadable_in
             vec![input(tx_hash(0x7101), 1), funding(5)],
             vec![
                 dotcell_in_layout("unread", 0x63, 3),
-                dotcell_in_layout("other", 0x61, 4),
+                dotcell_in_layout("other", 0x61, 0x05),
                 plain(FUND - 2_001, 0x25),
             ],
             vec![records(), records(), "0x".to_string()],
@@ -17240,4 +17250,501 @@ async fn an_item_frozen_again_while_frozen_is_one_unread_item_on_both_sync_paths
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+// ---------------------------------------------------------------------------
+// `.cell` data layouts 3 and 4, mixed (store layout 15, lane "protocol
+// drift", V)
+// ---------------------------------------------------------------------------
+
+/// A records payload with no record (`00 00`) and one with one record
+/// (`k` = `v`, ttl 300): two records hashes a name can move between.
+const NO_RECORDS: &[u8] = &[0, 0];
+const ONE_RECORD: &[u8] = &[
+    0x01, 0x00, 0x01, b'k', 0x00, 0x01, 0x00, b'v', 0x2c, 0x01, 0x00, 0x00,
+];
+
+/// A `.cell` name cell under the mainnet namespace whose data is laid out by
+/// `first_byte`: the records hash of `records`, `next`, the expiry, `owner`
+/// and `manager` at the width the caller gives (20 bytes for layout 3, 32 for
+/// layout 4) and the label. The read decides by the first byte alone.
+#[allow(clippy::too_many_arguments)]
+fn dotcell_name_cell(
+    first_byte: u8,
+    label: &str,
+    owner: &[u8],
+    manager: &[u8],
+    expiry: u64,
+    next: [u8; 20],
+    records: &[u8],
+) -> (CellOutput, String) {
+    let mut bytes = vec![first_byte];
+    bytes.extend_from_slice(&DotCellParser::records_hash(records));
+    bytes.extend_from_slice(&next);
+    bytes.extend_from_slice(&expiry.to_le_bytes()[..5]);
+    bytes.extend_from_slice(owner);
+    bytes.extend_from_slice(manager);
+    bytes.extend_from_slice(label.as_bytes());
+    let (cell, _) = dotcell_name_under(DOTCELL_NAMESPACE_MAINNET, 500, label, [0; 20]);
+    (cell, data(&bytes))
+}
+
+/// A Sale Lock (mainnet) cell offering a name: args `seller ‖ price u64 LE`;
+/// its script hash is what the listed name's owner field holds.
+fn dotcell_sale_cell(seller: [u8; 32], price: u64) -> ((CellOutput, String), [u8; 32]) {
+    let mut args = seller.to_vec();
+    args.extend_from_slice(&price.to_le_bytes());
+    let lock = Script {
+        code_hash: DOTCELL_SALE_LOCK_MAINNET.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(&args)),
+    };
+    let hash = ckbadger_common::script_hash(
+        &hex::decode(DOTCELL_SALE_LOCK_MAINNET.trim_start_matches("0x")).unwrap(),
+        1,
+        &args,
+    );
+    ((output(200, lock, None), "0x".to_string()), hash)
+}
+
+/// The witnesses of a transaction whose outputs at `named` are name cells
+/// carrying `records` (each at its own index), "0x" elsewhere.
+fn name_witnesses(outputs: usize, named: &[(usize, &[u8])]) -> Vec<String> {
+    (0..outputs)
+        .map(|index| {
+            named
+                .iter()
+                .find(|(at, _)| *at == index)
+                .map(|(_, records)| witness_with_records(records))
+                .unwrap_or_else(|| "0x".to_string())
+        })
+        .collect()
+}
+
+/// What each transaction of [`mixed_layout_chain`] is, as the classifier
+/// must read it: its `dotcell` actions with their changes, in order.
+type ExpectedDotcell = (u16, Vec<(&'static str, Vec<&'static str>)>);
+
+/// Every first byte the read knows (0x03, 0x04, 0x83, 0x84) on each side of
+/// every action the testnet chain showed under them (`V4-FACTS.md` section
+/// 3: register, a relinked predecessor keeping or losing the first byte's
+/// high bit, renew, edit_records by the owner and by the manager alone,
+/// edit_manager, transfer, list, cancel, buy, a layout 3 → 4 rewrite by the
+/// owner), plus what it did not show and the read decides by its structure
+/// (a rewrite of the first byte alone, a recycle and a takeover under layout
+/// 4). Owners: A (0x61), B (0x62), C (0x63, never a cell holder), D (0x64),
+/// E (0x65), F (0x66); a name names each by its first 20 bytes under layout
+/// 3 and whole under layout 4.
+fn mixed_layout_chain() -> (Vec<BlockResponseWithCycles>, Vec<ExpectedDotcell>) {
+    let t = |n: u64| T0 + n * 10 * MINUTE;
+    let [a, b, c, d, e, f] = [0x61u8, 0x62, 0x63, 0x64, 0x65, 0x66].map(lock_hash_of);
+    let zero = [0u8; 20];
+    let id = |label: &str| DotCellParser::derive_id(label);
+    const YEAR: u64 = 31_536_000;
+    let expiry = 4_102_444_800u64;
+    // Lapsed (its expiry plus the 30-day grace before the chain's time).
+    let lapsed_expiry = T0 / 1000 - 40 * 86_400;
+    let mut chain = ChainBuilder::new();
+    chain.genesis(t(0), (0..24).map(|i| plain(FUND, 0x20 + i as u8)).collect());
+    let mut expected: Vec<ExpectedDotcell> = Vec::new();
+    let change = |n: u32| plain(FUND - 1_000, 0x20 + n as u8);
+
+    // 1: `alpha` registered in layout 3 (A's prefix); `lapsed` registered in
+    // layout 4 (A whole), its expiry long past.
+    let alpha3 = dotcell_name_cell(0x03, "alpha", &a[..20], &a[..20], expiry, zero, NO_RECORDS);
+    let lapsed = dotcell_name_cell(0x04, "lapsed", &a, &a, lapsed_expiry, zero, NO_RECORDS);
+    chain.push(
+        t(1),
+        vec![
+            tx(
+                0x8101,
+                vec![funding(0)],
+                vec![alpha3, change(0)],
+                name_witnesses(2, &[(0, NO_RECORDS)]),
+            ),
+            tx(
+                0x8102,
+                vec![funding(1)],
+                vec![lapsed, change(1)],
+                name_witnesses(2, &[(0, NO_RECORDS)]),
+            ),
+        ],
+    );
+    expected.push((0x8101, vec![("register", vec!["created"])]));
+    expected.push((0x8102, vec![("register", vec!["created"])]));
+
+    // 2: `beta` registered in layout 4 (B whole), relinking `alpha` (layout 3
+    // both sides): a register naming its ring link.
+    let alpha3_next = dotcell_name_cell(
+        0x03,
+        "alpha",
+        &a[..20],
+        &a[..20],
+        expiry,
+        id("beta"),
+        NO_RECORDS,
+    );
+    let beta4 = dotcell_name_cell(0x04, "beta", &b, &b, expiry, zero, NO_RECORDS);
+    chain.push(
+        t(2),
+        vec![tx(
+            0x8201,
+            vec![input(tx_hash(0x8101), 0), funding(2)],
+            vec![alpha3_next, beta4, change(2)],
+            name_witnesses(3, &[(0, NO_RECORDS), (1, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8201, vec![("register", vec!["created"])]));
+
+    // 3: `alpha` rewritten from layout 3 into layout 4 by its owner, the
+    // records changed (the incident's shape): an edit, the owner unchanged.
+    let alpha4 = dotcell_name_cell(0x04, "alpha", &a, &a, expiry, id("beta"), ONE_RECORD);
+    chain.push(
+        t(3),
+        vec![tx(
+            0x8301,
+            vec![input(tx_hash(0x8201), 0), funding(3)],
+            vec![alpha4, plain(FUND - 1_000, 0x61)],
+            name_witnesses(2, &[(0, ONE_RECORD)]),
+        )],
+    );
+    expected.push((0x8301, vec![("edit_records", vec!["records", "layout"])]));
+
+    // 4: `alpha` 0x04 → 0x84, the records changed again.
+    let alpha84 = dotcell_name_cell(0x84, "alpha", &a, &a, expiry, id("beta"), NO_RECORDS);
+    chain.push(
+        t(4),
+        vec![tx(
+            0x8401,
+            vec![input(tx_hash(0x8301), 0), funding(4)],
+            vec![alpha84, change(4)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8401, vec![("edit_records", vec!["records", "high_bit"])]));
+
+    // 5: `alpha` renewed 0x84 → 0x04; `beta` renewed 0x04 → 0x04.
+    let alpha4_renewed =
+        dotcell_name_cell(0x04, "alpha", &a, &a, expiry + YEAR, id("beta"), NO_RECORDS);
+    let beta4_renewed = dotcell_name_cell(0x04, "beta", &b, &b, expiry + YEAR, zero, NO_RECORDS);
+    chain.push(
+        t(5),
+        vec![
+            tx(
+                0x8501,
+                vec![input(tx_hash(0x8401), 0), funding(5)],
+                vec![alpha4_renewed, change(5)],
+                name_witnesses(2, &[(0, NO_RECORDS)]),
+            ),
+            tx(
+                0x8502,
+                vec![input(tx_hash(0x8201), 1), funding(6)],
+                vec![beta4_renewed, change(6)],
+                name_witnesses(2, &[(0, NO_RECORDS)]),
+            ),
+        ],
+    );
+    expected.push((0x8501, vec![("renew", vec!["expiry", "high_bit"])]));
+    expected.push((0x8502, vec![("renew", vec!["expiry"])]));
+
+    // 6: `beta` transferred 0x04 → 0x84 to C, who holds no cell here (a
+    // layout 4 recipient named only by the name's data).
+    let beta84_c = dotcell_name_cell(0x84, "beta", &c, &c, expiry + YEAR, zero, NO_RECORDS);
+    chain.push(
+        t(6),
+        vec![tx(
+            0x8601,
+            vec![input(tx_hash(0x8502), 0), funding(7)],
+            vec![beta84_c, change(7)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((
+        0x8601,
+        vec![("transfer", vec!["owner", "manager", "high_bit"])],
+    ));
+
+    // 7: `gamma` registered (D whole), relinking `beta` 0x84 → 0x04 (the
+    // relinked predecessor that loses the high bit, `0x72333c5f…c7a8`).
+    let beta4_next =
+        dotcell_name_cell(0x04, "beta", &c, &c, expiry + YEAR, id("gamma"), NO_RECORDS);
+    let gamma4 = dotcell_name_cell(0x04, "gamma", &d, &d, expiry, zero, NO_RECORDS);
+    chain.push(
+        t(7),
+        vec![tx(
+            0x8701,
+            vec![input(tx_hash(0x8601), 0), funding(8)],
+            vec![beta4_next, gamma4, change(8)],
+            name_witnesses(3, &[(0, NO_RECORDS), (1, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8701, vec![("register", vec!["created"])]));
+
+    // 8: `delta` registered in layout 3, owner E, manager F (prefixes).
+    let delta3 = dotcell_name_cell(0x03, "delta", &e[..20], &f[..20], expiry, zero, NO_RECORDS);
+    chain.push(
+        t(8),
+        vec![tx(
+            0x8801,
+            vec![funding(9)],
+            vec![delta3, change(9)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8801, vec![("register", vec!["created"])]));
+
+    // 9: `delta`'s records edited by its manager alone, 0x03 → 0x83.
+    let delta83 = dotcell_name_cell(0x83, "delta", &e[..20], &f[..20], expiry, zero, ONE_RECORD);
+    chain.push(
+        t(9),
+        vec![tx(
+            0x8901,
+            vec![input(tx_hash(0x8801), 0), funding(10)],
+            vec![delta83, plain(FUND - 1_000, 0x66)],
+            name_witnesses(2, &[(0, ONE_RECORD)]),
+        )],
+    );
+    expected.push((0x8901, vec![("edit_records", vec!["records", "high_bit"])]));
+
+    // 10: `delta` renewed 0x83 → 0x03 (`v3-first-name`'s way back,
+    // `0x6128f9db…9e4e`).
+    let delta3_renewed = dotcell_name_cell(
+        0x03,
+        "delta",
+        &e[..20],
+        &f[..20],
+        expiry + YEAR,
+        zero,
+        ONE_RECORD,
+    );
+    chain.push(
+        t(10),
+        vec![tx(
+            0x8a01,
+            vec![input(tx_hash(0x8901), 0), funding(11)],
+            vec![delta3_renewed, change(11)],
+            name_witnesses(2, &[(0, ONE_RECORD)]),
+        )],
+    );
+    expected.push((0x8a01, vec![("renew", vec!["expiry", "high_bit"])]));
+
+    // 11: `gamma` listed 0x04 → 0x84 by D: its owner and manager the Sale
+    // Lock cell's whole script hash.
+    let (sale1, sale1_hash) = dotcell_sale_cell(d, 70_000_000_000);
+    let gamma_listed = dotcell_name_cell(
+        0x84,
+        "gamma",
+        &sale1_hash,
+        &sale1_hash,
+        expiry,
+        zero,
+        NO_RECORDS,
+    );
+    chain.push(
+        t(11),
+        vec![tx(
+            0x8b01,
+            vec![input(tx_hash(0x8701), 1), funding(12)],
+            vec![gamma_listed, sale1, plain(FUND - 1_200, 0x64)],
+            name_witnesses(3, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8b01, vec![("list", vec!["owner", "manager", "high_bit"])]));
+
+    // 12: cancelled: back to D, 0x84 → 0x84.
+    let gamma_d = dotcell_name_cell(0x84, "gamma", &d, &d, expiry, zero, NO_RECORDS);
+    chain.push(
+        t(12),
+        vec![tx(
+            0x8c01,
+            vec![
+                input(tx_hash(0x8b01), 0),
+                input(tx_hash(0x8b01), 1),
+                funding(13),
+            ],
+            vec![gamma_d, plain(FUND - 800, 0x64)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8c01, vec![("cancel_sale", vec!["owner", "manager"])]));
+
+    // 13: listed again; 14: bought by A.
+    let (sale2, sale2_hash) = dotcell_sale_cell(d, 10_000_000_000);
+    let gamma_relisted = dotcell_name_cell(
+        0x84,
+        "gamma",
+        &sale2_hash,
+        &sale2_hash,
+        expiry,
+        zero,
+        NO_RECORDS,
+    );
+    chain.push(
+        t(13),
+        vec![tx(
+            0x8d01,
+            vec![input(tx_hash(0x8c01), 0), funding(14)],
+            vec![gamma_relisted, sale2, change(14)],
+            name_witnesses(3, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8d01, vec![("list", vec!["owner", "manager"])]));
+    let gamma_a = dotcell_name_cell(0x84, "gamma", &a, &a, expiry, zero, NO_RECORDS);
+    chain.push(
+        t(14),
+        vec![tx(
+            0x8e01,
+            vec![
+                input(tx_hash(0x8d01), 0),
+                input(tx_hash(0x8d01), 1),
+                funding(15),
+            ],
+            vec![gamma_a, plain(300, 0x64), plain(FUND - 1_000, 0x61)],
+            name_witnesses(3, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8e01, vec![("buy", vec!["owner", "manager"])]));
+
+    // 15: `alpha` rewritten with only its first byte changed, 0x04 → 0x84
+    // (not observed: the read records what changed and nothing else).
+    let alpha84_only =
+        dotcell_name_cell(0x84, "alpha", &a, &a, expiry + YEAR, id("beta"), NO_RECORDS);
+    chain.push(
+        t(15),
+        vec![tx(
+            0x8f01,
+            vec![input(tx_hash(0x8501), 0), funding(16)],
+            vec![alpha84_only, change(16)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x8f01, vec![("first_byte_change", vec!["high_bit"])]));
+
+    // 16: `delta` listed out of layout 3 into layout 4 (0x03 → 0x84, the
+    // listing `0xf184f31c…1fec`): from E's prefix to the sale's whole hash.
+    let (sale3, sale3_hash) = dotcell_sale_cell(e, 10_000_000_000);
+    let delta_listed = dotcell_name_cell(
+        0x84,
+        "delta",
+        &sale3_hash,
+        &sale3_hash,
+        expiry + YEAR,
+        zero,
+        ONE_RECORD,
+    );
+    chain.push(
+        t(16),
+        vec![tx(
+            0x9001,
+            vec![input(tx_hash(0x8a01), 0), funding(17)],
+            vec![delta_listed, sale3, plain(FUND - 1_200, 0x65)],
+            name_witnesses(3, &[(0, ONE_RECORD)]),
+        )],
+    );
+    expected.push((
+        0x9001,
+        vec![("list", vec!["owner", "manager", "layout", "high_bit"])],
+    ));
+
+    // 17: `gamma` recycled (layout 4; not observed): `beta`, its ring
+    // predecessor, relinked past it.
+    let beta4_past = dotcell_name_cell(0x04, "beta", &c, &c, expiry + YEAR, zero, NO_RECORDS);
+    chain.push(
+        t(17),
+        vec![tx(
+            0x9101,
+            vec![
+                input(tx_hash(0x8701), 0),
+                input(tx_hash(0x8e01), 0),
+                funding(18),
+            ],
+            vec![beta4_past, change(18)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((0x9101, vec![("recycle", vec!["removed"])]));
+
+    // 18: `lapsed` taken over by C (layout 4; not observed).
+    let lapsed_c = dotcell_name_cell(0x04, "lapsed", &c, &c, expiry, zero, NO_RECORDS);
+    chain.push(
+        t(18),
+        vec![tx(
+            0x9201,
+            vec![input(tx_hash(0x8102), 0), funding(19)],
+            vec![lapsed_c, change(19)],
+            name_witnesses(2, &[(0, NO_RECORDS)]),
+        )],
+    );
+    expected.push((
+        0x9201,
+        vec![("takeover", vec!["owner", "manager", "expiry"])],
+    ));
+    (chain.blocks, expected)
+}
+
+/// The `dotcell` actions of transaction `tag` and their changes.
+fn dotcell_actions_of(store: &CkbadgerStore, tag: u16) -> Vec<(String, Vec<String>)> {
+    let hash = tx_hash(tag);
+    let (block, tx_index) = store
+        .get_tx_location(&hash)
+        .unwrap()
+        .unwrap_or_else(|| panic!("tx 0x{tag:04x} is indexed"));
+    store
+        .get_tx_actions(block, tx_index, &hash)
+        .unwrap()
+        .expect("the activity row")
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dotcell")
+        .map(|action| {
+            let changes = action.metadata_value().unwrap()["changes"]
+                .as_array()
+                .expect("changes")
+                .iter()
+                .map(|change| change.as_str().unwrap().to_string())
+                .collect();
+            (action.action.clone(), changes)
+        })
+        .collect()
+}
+
+/// Section 4 of lane V: a chain that mixes every first byte the read knows
+/// and every action the testnet chain showed (and three it did not, decided
+/// by the read's structure) is read alike by the bulk sync, the live path a
+/// block per batch and the live path in one batch (the whole store, and each
+/// transaction's actions and changes as listed), and a rollback of every
+/// block is byte-equal to a store that never saw it.
+#[tokio::test]
+async fn a_chain_mixing_dotcell_layouts_3_and_4_is_read_alike_by_every_path_and_rolls_back() {
+    let (chain, expected) = mixed_layout_chain();
+    let tip = chain.len() - 1;
+    let (bulk, per_block, one_batch) = three_ways_on(NETWORK, &chain, tip)
+        .await
+        .unwrap_or_else(|stops| panic!("{stops}"));
+    for (path, store) in [
+        ("bulk", &bulk.domain),
+        ("live", &per_block.domain),
+        ("live, one batch", &one_batch.domain),
+    ] {
+        for (tag, actions) in &expected {
+            let expected: Vec<(String, Vec<String>)> = actions
+                .iter()
+                .map(|(action, changes)| {
+                    (
+                        action.to_string(),
+                        changes.iter().map(|c| c.to_string()).collect(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                dotcell_actions_of(store, *tag),
+                expected,
+                "{path}: tx 0x{tag:04x}"
+            );
+        }
+    }
+    assert_three_ways_write_one_store_at("", &bulk, &per_block, &one_batch);
+    let forks: Vec<usize> = (1..tip).collect();
+    assert_rollback_properties(&chain, &single_block_plan(chain.len()), tip, &forks).await;
+    assert_rollback_properties(&chain, &[0..=0, 1..=tip], tip, &[1, tip / 2, tip - 1]).await;
 }
