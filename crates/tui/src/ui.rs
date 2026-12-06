@@ -6591,6 +6591,74 @@ mod tests {
         assert!(error.contains("missing reachablePeers point: ts=2"));
     }
 
+    /// A Type ID that runs another family's binary (lane U, fourth dispatch:
+    /// `registered` is "listed for the protocol's family" since lane X) is
+    /// named by its own line, the binary's family said, beside the line of a
+    /// binary the registry lists nowhere, whose words are unchanged; never
+    /// "the registry does not list" of a binary of another family.
+    #[test]
+    fn diagnostics_name_another_familys_binary_as_that_familys() {
+        use super::draw_protocol_read_lines;
+        use crate::db::{protocol_read_lines, ProtocolReadsSummary};
+        let type_reference = |code: &str, binary: &str, family: &str, block: i64| {
+            serde_json::json!({
+                "codeHash": code,
+                "hashType": "type",
+                "binary": {
+                    "versionHash": binary,
+                    "registered": false,
+                    "familyId": family,
+                    "codeCell": {"txHash": "0xb1", "outputIndex": 0, "blockNumber": block},
+                },
+            })
+        };
+        let quiet_cells = serde_json::json!({"total": 0, "live": 0, "first": null});
+        let answer: ProtocolReadsSummary = serde_json::from_value(serde_json::json!({
+            "protocols": [
+                {
+                    "familyId": "dotcell-account",
+                    "references": [type_reference("0xe070", "0x4e4e", "dotcell-account", 23206642)],
+                    "unreadableCells": quiet_cells,
+                },
+                {
+                    "familyId": "m-nft",
+                    "references": [type_reference("0x2a2a", "0x50bd", "xudt", 15069956)],
+                    "unreadableCells": quiet_cells,
+                },
+            ],
+        }))
+        .unwrap();
+        let lines = protocol_read_lines(&answer);
+        assert_eq!(
+            lines,
+            vec![
+                "Binaries the registry does not list: dotcell-account Type ID 0xe070 runs 0x4e4e \
+                 (code cell created at block 23206642)"
+                    .to_string(),
+                "Binaries of another family: m-nft Type ID 0x2a2a runs xudt's binary 0x50bd \
+                 (code cell created at block 15069956)"
+                    .to_string(),
+            ]
+        );
+        let mut terminal = Terminal::new(TestBackend::new(140, 4)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_protocol_read_lines(frame, &lines, frame.area());
+            })
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(
+            rendered.contains("Binaries of another family: m-nft Type ID 0x2a2a"),
+            "{rendered}"
+        );
+    }
+
     /// Lane "protocol drift", U, step 6: the diagnostics name the cells the
     /// read refused by protocol and each Type ID running a binary the
     /// registry does not list, one row each, from `/protocol-reads`; nothing

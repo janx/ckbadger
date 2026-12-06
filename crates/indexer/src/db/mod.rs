@@ -9,6 +9,7 @@ pub use writer::activities::{
     InputCellView, NamedParticipant, OutputCellView, OwnerAccum, ParticipantIo, ProtocolDetector,
     TxView,
 };
+pub use writer::dotcell::dotcell_name_from_extra;
 pub use writer::entity_stats::{
     apply_daily_pair, apply_hourly_increment, apply_token_daily, EntityStatsOverlay,
 };

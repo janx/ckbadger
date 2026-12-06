@@ -2091,9 +2091,11 @@ impl Check for StoreLayoutMatchesBuild {
 /// Type ID lineage) and goes on reading the protocol's cells by the layout and
 /// the rules its reading was written for. `GET /protocol-reads` states, for
 /// each protocol the indexer reads as items, the binary each registered
-/// reference runs and whether the registry lists it. A Type ID reference
-/// running a binary the registry does not list leaves the check
-/// `inconclusive`, naming each (protocol, reference, binary, block): the
+/// reference runs and whether the registry lists it for the protocol's
+/// family (lane X). A Type ID reference running a binary the registry does
+/// not list, or another family's binary (the binary's own family is not the
+/// protocol's), leaves the check `inconclusive`, naming each (protocol,
+/// reference, binary, block) and, for the second, the binary's family: the
 /// reading was not checked against that binary, which proves no row wrong.
 /// Not `fail`: on testnet it is the standing state (the registry lists one
 /// `.cell` binary there), and a check that is always red is not read. With no
@@ -2157,7 +2159,11 @@ struct ProtocolReferenceAnswer {
 #[serde(rename_all = "camelCase")]
 struct ProtocolBinaryAnswer {
     version_hash: String,
+    /// Registered for the protocol's family (lane X).
     registered: bool,
+    /// The binary's own family: the protocol's (or none) for a binary the
+    /// registry lists nowhere, another family's for that family's binary.
+    family_id: Option<String>,
     code_cell: Option<ProtocolCodeCellAnswer>,
 }
 
@@ -2173,6 +2179,11 @@ struct ProtocolCodeCellAnswer {
 fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<CheckResult> {
     let mut running = 0u64;
     let mut findings = Vec::new();
+    // Not registered for the protocol's family is one of two things, told
+    // apart by the binary's own family (lane X): a binary the registry lists
+    // nowhere, or another family's binary. Either way the reading was not
+    // checked against it.
+    let (mut unlisted, mut other_family) = (0usize, 0usize);
     for protocol in &answer.protocols {
         for reference in &protocol.references {
             if reference.hash_type != "type" {
@@ -2190,10 +2201,17 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
                 )
             })?;
             running += 1;
-            if !binary.registered {
-                findings.push(Finding {
-                    entity: format!("{} · Type ID {}", protocol.family_id, reference.code_hash),
-                    details: vec![format!(
+            if binary.registered {
+                continue;
+            }
+            let detail = match binary
+                .family_id
+                .as_deref()
+                .filter(|family| *family != protocol.family_id)
+            {
+                None => {
+                    unlisted += 1;
+                    format!(
                         "runs the binary {} (code cell {}:{}, created at block {}), which the \
                          registry does not list: this explorer's reading of {} cells was not \
                          checked against it",
@@ -2202,9 +2220,25 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
                         cell.output_index,
                         cell.block_number,
                         protocol.family_id
-                    )],
-                });
-            }
+                    )
+                }
+                Some(family) => {
+                    other_family += 1;
+                    format!(
+                        "runs {family}'s binary {} (code cell {}:{}, created at block {}): this \
+                         explorer's reading of {} cells was not checked against it",
+                        binary.version_hash,
+                        cell.tx_hash,
+                        cell.output_index,
+                        cell.block_number,
+                        protocol.family_id
+                    )
+                }
+            };
+            findings.push(Finding {
+                entity: format!("{} · Type ID {}", protocol.family_id, reference.code_hash),
+                details: vec![detail],
+            });
         }
     }
     if running == 0 {
@@ -2226,11 +2260,22 @@ fn protocol_binaries_verdict(answer: &ProtocolReadsAnswer) -> anyhow::Result<Che
         items_checked: running,
         // a binary the registry does not list proves no row wrong: no item failed
         items_failed: 0,
-        detail: Some(format!(
-            "{} of {running} item-protocol Type ID references run a binary the registry does not \
-             list; this explorer's reading of their cells was not checked against it",
-            findings.len()
-        )),
+        detail: Some(match (unlisted, other_family) {
+            (unlisted, 0) => format!(
+                "{unlisted} of {running} item-protocol Type ID references run a binary the \
+                 registry does not list; this explorer's reading of their cells was not checked \
+                 against it"
+            ),
+            (0, other) => format!(
+                "{other} of {running} item-protocol Type ID references run another family's \
+                 binary; this explorer's reading of their cells was not checked against it"
+            ),
+            (unlisted, other) => format!(
+                "{unlisted} of {running} item-protocol Type ID references run a binary the \
+                 registry does not list and {other} another family's binary; this explorer's \
+                 reading of their cells was not checked against it"
+            ),
+        }),
         findings,
     })
 }
@@ -15084,6 +15129,71 @@ mod tests {
                 .unwrap_or_default();
             assert!(said.contains(words), "{name}: {said}");
         }
+    }
+
+    /// F11 (lane U, fourth dispatch): `registered: false` is a binary the
+    /// registry lists nowhere (the binary's own family is the protocol's) or
+    /// another family's binary; each is said by a sentence true of it, and
+    /// the detail counts the two apart. Both leave the check inconclusive.
+    #[test]
+    fn f11_counts_an_unlisted_binary_and_another_familys_binary_apart() {
+        let reference = |code: &str, binary: &str, family: &str| {
+            json!({
+                "codeHash": code,
+                "hashType": "type",
+                "binary": {
+                    "versionHash": binary,
+                    "registered": false,
+                    "familyId": family,
+                    "codeCell": {"txHash": "0xb1", "outputIndex": 0, "blockNumber": 7},
+                },
+            })
+        };
+        let quiet = json!({"total": 0, "live": 0, "byReason": []});
+        let answer: ProtocolReadsAnswer = serde_json::from_value(json!({
+            "network": "testnet",
+            "protocols": [
+                {
+                    "familyId": "dotcell-account",
+                    "references": [reference("0xe070", "0x4e4e", "dotcell-account")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+                {
+                    "familyId": "m-nft",
+                    "references": [reference("0x2a2a", "0x50bd", "xudt")],
+                    "unreadableCells": quiet,
+                    "unreadItems": 0,
+                },
+            ],
+        }))
+        .unwrap();
+        let verdict = protocol_binaries_verdict(&answer).unwrap();
+        assert_eq!(verdict.status, CheckStatus::Inconclusive, "{verdict:?}");
+        assert_eq!((verdict.items_checked, verdict.items_failed), (2, 0));
+        assert_eq!(
+            verdict.detail.as_deref(),
+            Some(
+                "1 of 2 item-protocol Type ID references run a binary the registry does not \
+                 list and 1 another family's binary; this explorer's reading of their cells \
+                 was not checked against it"
+            )
+        );
+        let details: Vec<&str> = verdict
+            .findings
+            .iter()
+            .map(|finding| finding.details[0].as_str())
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                "runs the binary 0x4e4e (code cell 0xb1:0, created at block 7), which the \
+                 registry does not list: this explorer's reading of dotcell-account cells was \
+                 not checked against it",
+                "runs xudt's binary 0x50bd (code cell 0xb1:0, created at block 7): this \
+                 explorer's reading of m-nft cells was not checked against it",
+            ]
+        );
     }
 
     /// F12: no live cell the read refuses passes; a live one fails, one

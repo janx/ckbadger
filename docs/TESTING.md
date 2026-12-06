@@ -115,7 +115,10 @@ version) and goes on reading the protocol's cells by the layout its reading was 
 Type ID reference running a binary the registry lists passes. One running a binary the registry
 does not list leaves the check `inconclusive`, a finding naming the protocol, the Type ID, the
 binary, its code cell and the block that created it: the reading was not checked against that
-binary, which proves no row wrong. It is not `fail` because on testnet it is the standing state
+binary, which proves no row wrong. So does one running another family's binary (the route's
+`registered` is "listed for the protocol's family", lane X, and the binary's own family is another
+family's): its finding says "runs {family}'s binary …" instead of "which the registry does not
+list", and the check's detail counts the two apart. It is not `fail` because on testnet it is the standing state
 (the registry lists one `.cell` binary there), and a check that is always red is not read. No item
 protocol's Type ID reference running a binary on the network (none deployed there, or every one
 retired) is `notApplicable`. A data-hash reference is its own binary and listed by definition.
