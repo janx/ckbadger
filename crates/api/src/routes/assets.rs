@@ -2434,11 +2434,11 @@ pub(super) enum ReadPassage {
     /// it, and created under that cell's type script a cell the read refused
     /// (`protocol_cell::freezes`): the indexer froze the item there.
     Freeze,
-    /// After a freeze, the transaction created a readable cell of the item,
-    /// consumed none, and consumed a cell the read refused under the same
-    /// type script, the freeze's unreadable cell or a successor of it
-    /// (`protocol_cell::reads_back_with_consumed_side`): the indexer recorded
-    /// the consume of the frozen state there, as if that cell were readable.
+    /// While the item is frozen, the transaction created a readable cell of
+    /// it, consumed none, and consumed a cell the read refused under the
+    /// created cell's type script (`protocol_cell::reads_back_with_consumed_
+    /// side`): the indexer recorded the consume of the frozen state there, as
+    /// if that cell were readable.
     RereadWithConsumedSide,
 }
 
@@ -2838,19 +2838,32 @@ pub(super) fn dotcell_own_actions(
 /// The [`ReadPassage`] of each of an item's lifecycle transactions that has
 /// one, by transaction hash (lane "protocol drift", U): the indexer's two
 /// rules, `protocol_cell::freezes` and `protocol_cell::reads_back_with_
-/// consumed_side`, over the store's rows, in chain order.
+/// consumed_side`, each asked with the arguments both sync paths give it,
+/// from the store's rows, in chain order.
+///
+/// The item's row is frozen from a freeze to its next readable creation, as
+/// both sync paths keep it: a freeze sets the mark (a second freeze of a
+/// frozen item keeps it: `UnreadMark::after_freeze`), every readable creation
+/// of the item ends it, and an ordinary consume of another readable cell of
+/// the item (a second live cell) leaves it.
+///
+/// - A transaction that consumed readable cells of the item and created none
+///   freezes it when `freezes` holds for one of them, over the type scripts
+///   of the transaction's outputs that carry the unreadable-protocol marker
+///   (no readable output is the item: the transaction created none of it).
+/// - A transaction that created a readable cell of the item while it is
+///   frozen reads it back with its consumed side when
+///   `reads_back_with_consumed_side` holds over the type scripts of the cells
+///   carrying the marker that it consumed (any of them: not only the ones a
+///   freeze made), the created cell's type script, the item, and the item's
+///   readable cells it consumed.
 ///
 /// `.cell` has none here: its feed reads the indexer's recorded `dotcell`
-/// actions alone (a freeze is its `dotcell:unread`). For the others, each
-/// transaction that consumed a readable cell of the item and created none is
-/// asked whether it created, under that cell's type script, a cell carrying
-/// the unreadable-protocol marker (read from its outputs and their stored
-/// cells); a freeze remembers those cells. The next transaction that creates
-/// a readable cell of the item and consumes none reads it back with its
-/// consumed side when it is the consumer of one of them, or of an unreadable
-/// successor of one under the same type script (followed by their spends).
-/// Only such transactions read anything; an item no read ever refused costs
-/// one marker read per output of its last consuming transaction.
+/// actions alone (a freeze is its `dotcell:unread`). Cost: an item no read
+/// ever refused, one marker read per output of each transaction that
+/// consumed and created none of it; a frozen item's readable creations, one
+/// walk of the markers for all of them
+/// ([`crate::utils::unread::unreadable_inputs_at`]).
 fn read_passages(
     state: &AppState,
     item_id: &[u8],
@@ -2870,6 +2883,7 @@ fn read_passages(
         NftLifecycleStandard::BitCell => ItemStandard::BitCell,
         NftLifecycleStandard::DidCkb => ItemStandard::DidCkb,
     };
+    let item = (item_standard, item_id);
     let error = item_read_error(item_id);
     // A stored cell's type script hash (any cell the chain created).
     let type_script = |tx_hash: &[u8], index: i16| -> Result<[u8; 32], ApiRouteError> {
@@ -2886,117 +2900,81 @@ fn read_passages(
                 ))
             })
     };
-    // The outputs of a transaction that carry the unreadable-protocol marker
-    // under `script`.
-    let unreadable_outputs = |tx_hash: &[u8],
-                              outputs_count: i16,
-                              script: &[u8; 32]|
-     -> Result<Vec<(Vec<u8>, i16)>, ApiRouteError> {
-        let mut cells = Vec::new();
-        for index in 0..outputs_count {
-            if state
-                .store
-                .get_unreadable_protocol_outpoint(tx_hash, index)
-                .map_err(error)?
-                .is_some()
-                && type_script(tx_hash, index)? == *script
-            {
-                cells.push((tx_hash.to_vec(), index));
-            }
-        }
-        Ok(cells)
-    };
     let mut order: Vec<&LocatedItemTx> = located.iter().collect();
     order.sort_by_key(|(_, block, index, _)| (*block, *index));
     let mut passages = HashMap::new();
-    // The cells the read refused that the last freeze left (none: the item
-    // is not frozen).
-    let mut frozen: Vec<(Vec<u8>, i16)> = Vec::new();
-    for (tx_hash, block, index, entry) in order {
-        let created = created_outputs.get(tx_hash).copied();
-        let consumed = consumed_by.get(tx_hash);
-        match (created, consumed) {
-            (None, Some(cells)) => {
-                let mut refused = Vec::new();
+    // The freezes, and the readable creations made while the item is frozen
+    // (each with its created output): the way-back rule's candidates.
+    let mut frozen = false;
+    let mut candidates: Vec<(&LocatedItemTx, i16)> = Vec::new();
+    for located_tx in order {
+        let (tx_hash, _, _, entry) = located_tx;
+        match created_outputs.get(tx_hash).copied() {
+            None => {
+                let Some(cells) = consumed_by.get(tx_hash) else {
+                    continue;
+                };
+                // The type scripts of its outputs the read refused.
+                let mut unread_outputs = Vec::new();
+                for index in 0..entry.outputs_count {
+                    if state
+                        .store
+                        .get_unreadable_protocol_outpoint(tx_hash, index)
+                        .map_err(error)?
+                        .is_some()
+                    {
+                        unread_outputs.push(type_script(tx_hash, index)?);
+                    }
+                }
+                let mut freeze = false;
                 for (cell_tx, cell_index) in cells {
-                    let script = type_script(cell_tx, *cell_index)?;
-                    let unread = unreadable_outputs(tx_hash, entry.outputs_count, &script)?;
-                    let unread_scripts = vec![script; unread.len().min(1)];
-                    if freezes(
-                        &unread_scripts,
-                        &script,
-                        (item_standard, item_id),
-                        std::iter::empty(),
-                    ) {
-                        refused.extend(unread);
-                    }
+                    let consumed_script = type_script(cell_tx, *cell_index)?;
+                    freeze |= freezes(&unread_outputs, &consumed_script, item, std::iter::empty());
                 }
-                if refused.is_empty() {
-                    frozen.clear();
-                } else {
+                if freeze {
                     passages.insert(tx_hash.clone(), ReadPassage::Freeze);
-                    frozen = refused;
+                    frozen = true;
                 }
             }
-            (Some(output), None) if !frozen.is_empty() => {
-                let output_script = type_script(tx_hash, output)?;
-                // The unreadable cells the freeze left, followed by their
-                // spends while each spend leaves an unreadable successor.
-                let mut queue = std::mem::take(&mut frozen);
-                let mut spent_here = Vec::new();
-                while let Some((cell_tx, cell_index)) = queue.pop() {
-                    let script = type_script(&cell_tx, cell_index)?;
-                    let Some(meta) = state
-                        .store
-                        .get_consumed_cell_meta_batch(
-                            &[(cell_tx.as_slice(), cell_index)],
-                            &state.append_only_store,
-                        )
-                        .map_err(error)?
-                        .remove(&(cell_tx.clone(), cell_index))
-                    else {
-                        continue;
-                    };
-                    let (spent_block, spent_index) = meta.consumer_position();
-                    if (spent_block, spent_index) == (*block, *index) {
-                        spent_here.push(script);
-                        continue;
-                    }
-                    if (spent_block, spent_index) > (*block, *index) {
-                        continue;
-                    }
-                    let spender = state
-                        .store
-                        .get_tx_index(spent_block, spent_index)
-                        .map_err(error)?
-                        .ok_or_else(|| {
-                            ApiError::internal(format!(
-                                "item 0x{}: cell 0x{}:{cell_index} is spent at block \
-                                 {spent_block} transaction {spent_index}, which the store does \
-                                 not hold",
-                                hex::encode(item_id),
-                                hex::encode(&cell_tx)
-                            ))
-                        })?;
-                    queue.extend(unreadable_outputs(
-                        &spender.tx_hash,
-                        spender.outputs_count,
-                        &script,
-                    )?);
+            Some(output) => {
+                if frozen {
+                    candidates.push((located_tx, output));
                 }
-                // This branch is a transaction that consumed no readable
-                // cell of the item: its consumed readable items name none.
-                if reads_back_with_consumed_side(
-                    &spent_here,
-                    &output_script,
-                    (item_standard, item_id),
-                    std::iter::empty(),
-                ) {
-                    passages.insert(tx_hash.clone(), ReadPassage::RereadWithConsumedSide);
-                }
+                frozen = false;
             }
-            (Some(_), _) => frozen.clear(),
-            (None, None) => {}
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(passages);
+    }
+    let positions: HashSet<(i64, i32)> = candidates
+        .iter()
+        .map(|((_, block, index, _), _)| (*block, *index))
+        .collect();
+    let mut unread_inputs = crate::utils::unread::unreadable_inputs_at(
+        &state.store,
+        &state.append_only_store,
+        &positions,
+    )
+    .map_err(error)?;
+    for ((tx_hash, block, index, _), output) in candidates {
+        let unread = unread_inputs.remove(&(*block, *index)).ok_or_else(|| {
+            ApiError::internal(format!(
+                "item 0x{}: the unreadable inputs of block {block} transaction {index} were not \
+                 read",
+                hex::encode(item_id)
+            ))
+        })?;
+        // Every readable cell of the item the transaction consumed is the
+        // item.
+        let consumed_items = consumed_by.get(tx_hash).into_iter().flatten().map(|_| item);
+        if reads_back_with_consumed_side(
+            &unread,
+            &type_script(tx_hash, output)?,
+            item,
+            consumed_items,
+        ) {
+            passages.insert(tx_hash.clone(), ReadPassage::RereadWithConsumedSide);
         }
     }
     Ok(passages)

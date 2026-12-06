@@ -13,6 +13,7 @@ use ckbadger_indexer::parser::protocol_cell::{protocol_code, UnreadableProtocolC
 use ckbadger_store::unread::{protocol_name, reason_words};
 use ckbadger_store::{CkbadgerStore, NeverAnItem, UnreadMark, UnreadableProtocolMarker};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 /// Why the read refused a cell: the stored codes and their words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -235,6 +236,75 @@ pub fn detail_mark(
     mark: Option<&UnreadMark>,
 ) -> Result<Option<UnreadMarkResponse>> {
     mark.map(|mark| mark_response(store, mark)).transpose()
+}
+
+/// How many unreadable-protocol markers one step of a walk of them reads.
+pub const MARKER_PAGE: usize = 1_000;
+
+/// The type script hashes of the marked cells each transaction consumed, by
+/// its canonical position ([`unreadable_inputs_at`]).
+pub type UnreadableInputs = HashMap<(i64, i32), Vec<[u8; 32]>>;
+
+/// The type script hashes of the cells carrying the unreadable-protocol
+/// marker that each transaction at `positions` consumed: what both sync paths
+/// give the way-back rule as a transaction's unreadable inputs
+/// (`protocol_cell::reads_back_with_consumed_side`), from the store's rows.
+/// Every position has its entry, empty where it consumed none. The store
+/// keeps no transaction's inputs, so this is one walk of the markers in pages
+/// of [`MARKER_PAGE`] (each page's spends in one `consumed_cells` read), and
+/// the type script of each marked cell a position consumed: linear in the
+/// markers. `cells` is the append-only store (`CF_CELLS`).
+pub fn unreadable_inputs_at(
+    store: &CkbadgerStore,
+    cells: &CkbadgerStore,
+    positions: &HashSet<(i64, i32)>,
+) -> Result<UnreadableInputs> {
+    let mut inputs: UnreadableInputs = positions
+        .iter()
+        .map(|position| (*position, Vec::new()))
+        .collect();
+    if positions.is_empty() {
+        return Ok(inputs);
+    }
+    let mut after: Option<(Vec<u8>, i16)> = None;
+    loop {
+        let page = store.list_unreadable_protocol_outpoints(
+            after.as_ref().map(|(tx, index)| (tx.as_slice(), *index)),
+            MARKER_PAGE,
+        )?;
+        let Some(((last_tx, last_index), _)) = page.last() else {
+            break;
+        };
+        after = Some((last_tx.clone(), *last_index));
+        let outpoints: Vec<(&[u8], i16)> = page
+            .iter()
+            .map(|((tx, index), _)| (tx.as_slice(), *index))
+            .collect();
+        let spent = store.get_consumed_cell_meta_batch(&outpoints, cells)?;
+        for ((tx, index), _) in &page {
+            let Some(meta) = spent.get(&(tx.clone(), *index)) else {
+                continue;
+            };
+            let Some(consumed) = inputs.get_mut(&meta.consumer_position()) else {
+                continue;
+            };
+            let script = cells
+                .get_cell_by_outpoint_key(&ckbadger_store::keys::encode_outpoint(tx, *index))?
+                .and_then(|cell| cell.type_script_hash())
+                .with_context(|| {
+                    format!(
+                        "unreadable-protocol marker 0x{}:{index} names no stored cell with a \
+                         type script",
+                        hex::encode(tx)
+                    )
+                })?;
+            consumed.push(script);
+        }
+        if page.len() < MARKER_PAGE {
+            break;
+        }
+    }
+    Ok(inputs)
 }
 
 #[cfg(test)]
