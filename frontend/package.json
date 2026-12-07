@@ -1,6 +1,6 @@
 {
   "name": "ckbadger-frontend",
-  "version": "0.8.2",
+  "version": "1.0.0",
   "private": true,
   "volta": {
     "extends": "../package.json"
