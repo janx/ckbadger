@@ -68,6 +68,8 @@ import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
+import { useTightBelowSm } from '@/hooks/useTightBelowSm';
+import type { ShortSize } from '@/lib/shorten';
 import { ACTIVITY_HEADLINE_SAYS, headlineSaysLine, type HeadlineSays } from '@/lib/feed-headlines';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
@@ -156,8 +158,9 @@ const ACTIVITY_PHONE_HEAD_PX = phoneHead(
 
 /**
  * A row's default evidence: the block (or the pool's state), the transaction where the row's title
- * does not link it (`linksHash`: its shortened hash, the link), and the time. One drawing for a
- * row's head and a run's member (the owner's ruling of 2026-12-08), whose title it does not draw.
+ * does not link it (its shortened hash at `hashSize`, the link; null where the title links it), and
+ * the time. One drawing for a row's head and a run's member (the owner's ruling of 2026-12-08),
+ * whose title it does not draw.
  */
 function RowEvidence({
   hash,
@@ -166,7 +169,7 @@ function RowEvidence({
   poolStatus,
   timeAddedToPool,
   age,
-  linksHash,
+  hashSize,
 }: {
   hash: string;
   blockNumber: number | null;
@@ -174,7 +177,7 @@ function RowEvidence({
   poolStatus?: PoolStatus;
   timeAddedToPool?: string;
   age: boolean;
-  linksHash: boolean;
+  hashSize: ShortSize | null;
 }) {
   return (
     <Dotted
@@ -189,9 +192,9 @@ function RowEvidence({
         ) : (
           <span>Unconfirmed</span>
         ),
-        linksHash && (
+        hashSize !== null && (
           <Link href={`/tx/${hash}`} look="inline">
-            <ShortId value={hash} kind="hash" size="row" />
+            <ShortId value={hash} kind="hash" size={hashSize} />
           </Link>
         ),
         timestamp !== null ? (
@@ -207,6 +210,49 @@ function RowEvidence({
 }
 
 /**
+ * A run's member's first line (the owner's ruling of 2026-12-08; fix round 1, the lead's look at the
+ * page at 1440, 640 and 390 px: a transfer member's first party line could not hold the evidence
+ * beside it, and the evidence wrapped under it, between the transfer's two parties): its evidence
+ * and what it first says (`children`). The evidence is never between the member's lines. From sm
+ * the two share the line where both fit, what it says at the left and the evidence at the right;
+ * where they do not, the evidence stands on a line of its own above, at the right edge, and what it
+ * says starts on the next line. Below sm the evidence is the first line, what it says under it (a
+ * phone row's order, head, evidence, parties, less the head). The evidence is first in the document
+ * too: a wrapping row laid from its right (`flex-row-reverse flex-wrap`), what it says growing into
+ * the room the evidence leaves. No measuring. `evidenceClassName` places the evidence where the
+ * line's box is not the member's (the parties' box, which takes back 18 px at its left).
+ */
+function EvidenceFirst({
+  role,
+  evidence,
+  evidenceClassName,
+  children,
+}: {
+  role: string;
+  evidence: ReactNode;
+  evidenceClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      data-role={role}
+      className="leading-row flex flex-row-reverse flex-wrap items-baseline gap-x-4 gap-y-0"
+    >
+      {/* links and values (the block, the hash, the age): the row's reading ink at 13 px */}
+      <span
+        data-role="evidence"
+        className={cn('text-small leading-row basis-full sm:basis-auto', evidenceClassName)}
+      >
+        {evidence}
+      </span>
+      <div data-role="first-content" className="min-w-0 grow">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
  * Line 1 of a row: the primary fact on the left (the Layer-3 narrative for an activity), the raw
  * evidence quiet on the right — block, tx hash, date — always there to verify it against.
  *
@@ -217,11 +263,6 @@ function RowEvidence({
  * hash is the row's hover (`title`), not text. The default `layout="wrap"` keeps the hash link
  * (TxRow). Both end with the block's time: on a live list its age, the full date-time its hover
  * (PA-22); on a list historical by nature the UTC+8 date, the age its hover (consistency C3).
- *
- * A `title` of null is a member of a run looked into (the owner's ruling of 2026-12-08: its run's
- * head says what its rows share): its line is its `details` alone, what the head says of this
- * transaction, and the default evidence with the hash, the link to the transaction; below sm the
- * evidence is the line under them, as a row's is under its headline.
  */
 export function ActivityRowHead({
   title,
@@ -247,8 +288,7 @@ export function ActivityRowHead({
   figure?: RowFigure;
   /** F2 blocks: replaces the default "#block · hash · age" (a block page names the tx index). */
   evidence?: ReactNode;
-  /** The title; null on a run's member, which draws none (its run's head says it). */
-  title: ReactNode | null;
+  title: ReactNode;
   hash: string;
   blockNumber: number | null;
   timestamp: string | null;
@@ -268,12 +308,6 @@ export function ActivityRowHead({
 }) {
   const line = layout === 'line';
   const linked = line && href !== undefined;
-  const titled = title !== null;
-  // a member's head: its details alone, its hash the link (the title that linked it is its run's)
-  if (!titled && (!line || href !== undefined || details === undefined || details.length === 0))
-    throw new Error(
-      `transaction ${hash}: a head with no title is a run's member's line: what it says of the transaction, the hash its link`
-    );
   const titleClass = cn('text-text-bright text-body font-medium', line && 'leading-row');
   // Below sm (the phone-rows board, PA-10; polish lane O, 7.3): the headline takes line 1 alone and
   // wraps between its words only where it is wider than the line; the evidence, the block and the
@@ -310,7 +344,7 @@ export function ActivityRowHead({
       poolStatus={poolStatus}
       timeAddedToPool={timeAddedToPool}
       age={age}
-      linksHash={!linked}
+      hashSize={linked ? null : 'row'}
     />
   );
   const head = (
@@ -324,17 +358,12 @@ export function ActivityRowHead({
       )}
     >
       {phone ? (
-        // a member's line 1 is its details: it has no headline to give the line to
-        <span
-          id={titled ? undefined : detailsId}
-          data-role="head-main"
-          className="min-w-0 flex-1 basis-0"
-        >
-          {titled ? headline : <Dotted parts={details ?? []} />}
+        <span data-role="head-main" className="min-w-0 flex-1 basis-0">
+          {headline}
         </span>
       ) : line ? (
         <span id={detailsId} data-role="head-main" className="min-w-0">
-          <Dotted parts={titled ? [headline, ...(details ?? [])] : (details ?? [])} />
+          <Dotted parts={[headline, ...(details ?? [])]} />
         </span>
       ) : (
         <span data-role="headline" className={titleClass}>
@@ -418,7 +447,7 @@ export function ActivityRowHead({
           {evidence ?? defaultEvidence}
         </div>
       )}
-      {titled && details && details.length > 0 && (
+      {details && details.length > 0 && (
         <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
           <Dotted parts={details} />
         </div>
@@ -680,7 +709,8 @@ function headIsOneLine(article: HTMLElement, txHash: string): boolean {
   const m = main.getBoundingClientRect();
   if (m.height > ROW_LINE_PX * 1.5) return false;
   const evidence = article.querySelector('[data-role="evidence"]');
-  return !evidence || evidence.getBoundingClientRect().top - m.top < ROW_LINE_PX / 2;
+  // beside it, not under it (a row's) nor over it (a run's member's, fix round 1)
+  return !evidence || Math.abs(evidence.getBoundingClientRect().top - m.top) < ROW_LINE_PX / 2;
 }
 
 /**
@@ -1293,15 +1323,8 @@ function ParticipantLine({
   sharedTier,
   itemTone,
   notes,
-  evidence,
 }: {
   p: ActivityParticipant & { key: string };
-  /**
-   * The row's evidence, on the row's first line where its head draws none (a run's member whose
-   * head says nothing at its left: the owner's ruling of 2026-12-08, "who, how much, where, when"
-   * on one line): at the line's right from sm, the line under it below sm, as a row's head draws it.
-   */
-  evidence?: ReactNode;
   /** The line's transaction, named where its figures are refused. */
   txHash: string;
   focus: boolean;
@@ -1513,12 +1536,6 @@ function ParticipantLine({
           </div>
         )}
         {openObjects}
-        {evidence !== undefined && (
-          // where and when, the line under who and how much (a row's evidence under its headline)
-          <div data-role="evidence" className="text-small leading-row min-w-0">
-            {evidence}
-          </div>
-        )}
       </div>
     );
   }
@@ -1537,13 +1554,6 @@ function ParticipantLine({
       {ckb}
       {items}
       {occupied}
-      {evidence !== undefined && (
-        // an item of the line's wrapping row, as on a row's head: at its right while it fits,
-        // at the right of a line of its own when not
-        <span data-role="evidence" className="text-small leading-row ml-auto">
-          {evidence}
-        </span>
-      )}
       {openObjects}
     </div>
   );
@@ -1719,8 +1729,9 @@ function Participants({
   participants: ActivityParticipant[];
   /**
    * The row's evidence where its head draws no line (a run's member whose head says nothing at its
-   * left, the owner's ruling of 2026-12-08): on the first party's line, and the lines are the row's
-   * first, at its left edge, not 18 px in under a head line it does not draw.
+   * left, the owner's ruling of 2026-12-08): with the first party's line, the member's first line
+   * (`EvidenceFirst`: beside it where both fit, above it where they do not; fix round 1), and the
+   * lines are the row's first, at its left edge, not 18 px in under a head line it does not draw.
    */
   evidence?: ReactNode;
   /**
@@ -1793,22 +1804,37 @@ function Participants({
         evidence !== undefined && evidenceLine === false && '-ml-[18px]'
       )}
     >
-      {shown.map((p, i) => (
-        <ParticipantLine
-          key={p.key}
-          p={p}
-          evidence={i === 0 ? evidence : undefined}
-          txHash={txHash}
-          focus={p === focus}
-          fee={feePayer !== null && p.key === partyKey(participants[feePayer], feePayer)}
-          foldObjects={foldObjects}
-          entity={entity}
-          entityItemName={entityItemName}
-          sharedTier={sharedTier}
-          itemTone={itemTone}
-          notes={notes}
-        />
-      ))}
+      {shown.map((p, i) => {
+        const line = (
+          <ParticipantLine
+            key={p.key}
+            p={p}
+            txHash={txHash}
+            focus={p === focus}
+            fee={feePayer !== null && p.key === partyKey(participants[feePayer], feePayer)}
+            foldObjects={foldObjects}
+            entity={entity}
+            entityItemName={entityItemName}
+            sharedTier={sharedTier}
+            itemTone={itemTone}
+            notes={notes}
+          />
+        );
+        return i === 0 && evidence !== undefined ? (
+          <EvidenceFirst
+            key={p.key}
+            role="first-line"
+            evidence={evidence}
+            // the parties' box takes back 18 px at its left: below sm, where the evidence is a line
+            // of its own from the box's left, it stands at the member's left edge, as its lines do
+            evidenceClassName="pl-[18px] sm:pl-0"
+          >
+            {line}
+          </EvidenceFirst>
+        ) : (
+          line
+        );
+      })}
       {/* the parties that changed nothing, said once (polish lane O, 7.3), their lines opened in
           place above the fold's words */}
       {unchanged.length > 0 && (
@@ -2015,6 +2041,10 @@ export function ActivityRow({
     mode === 'participant' && participant ? { ...activity, participants: [participant] } : activity;
   const [namesOpen, setNamesOpen] = useState(false);
   const namesId = useId();
+  // a member's hash: a phone row's tight form below sm, so its evidence is one line at 360 and 390
+  // px (fix round 1, FAULT 2: inside the run's 30 px indent the row size broke the age off); the
+  // row size from sm
+  const memberHash = useTightBelowSm();
   const { actions, calls, errors } = activityDetails(activity, showScriptDetails, {
     open: namesOpen,
     onToggle: setNamesOpen,
@@ -2061,20 +2091,27 @@ export function ActivityRow({
       : [dottedGroup([`×${count}`], { role: 'headline-count', className: DETAIL })]),
     ...actionRuns,
   ];
+  // a member's evidence, #block · hash · age, the hash its link to the transaction (the title was)
+  const memberEvidence = member && (
+    <RowEvidence
+      hash={activity.txHash}
+      blockNumber={activity.blockNumber}
+      timestamp={activity.timestamp}
+      poolStatus={activity.poolStatus}
+      timeAddedToPool={activity.timeAddedToPool}
+      age={age}
+      hashSize={memberHash}
+    />
+  );
   const head = member ? (
+    // its first line: the evidence, and what it says of the transaction alone where it says any
     memberLine.length > 0 && (
-      <ActivityRowHead
-        layout="line"
-        title={null}
-        details={memberLine}
-        detailsId={namesId}
-        hash={activity.txHash}
-        blockNumber={activity.blockNumber}
-        timestamp={activity.timestamp}
-        poolStatus={activity.poolStatus}
-        timeAddedToPool={activity.timeAddedToPool}
-        age={age}
-      />
+      <EvidenceFirst role="row-head" evidence={memberEvidence}>
+        {/* a block, as a row's head-main is (a flex item there): its box is what is measured */}
+        <span id={namesId} data-role="head-main" className="block min-w-0">
+          <Dotted parts={memberLine} />
+        </span>
+      </EvidenceFirst>
     )
   ) : (
     <ActivityRowHead
@@ -2124,20 +2161,8 @@ export function ActivityRow({
       {showParticipants && (
         <Participants
           participants={shown.participants}
-          // a member whose head says nothing of it: its evidence on its first party's line
-          evidence={
-            member && head === false ? (
-              <RowEvidence
-                hash={activity.txHash}
-                blockNumber={activity.blockNumber}
-                timestamp={activity.timestamp}
-                poolStatus={activity.poolStatus}
-                timeAddedToPool={activity.timeAddedToPool}
-                age={age}
-                linksHash
-              />
-            ) : undefined
-          }
+          // a member whose head says nothing of it: its evidence with its first party's line
+          evidence={member && head === false ? memberEvidence : undefined}
           txHash={activity.txHash}
           focusLockHash={focusLockHash}
           foldObjects={foldObjects}

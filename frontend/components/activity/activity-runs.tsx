@@ -185,8 +185,13 @@ function standsAlone(r: FeedRow): boolean {
  * fold's toggle, whose first press opens the run in place to its newest members, as its children
  * (`FoldedActivityRow`); the rest of it is one way onward to the whole list. A kind said once stays
  * open by its key (`runKey`) whichever of its rows a poll reads; a run of consecutive rows by the
- * rows the reader opened, as above (a row arriving beside it joins it open). An open run is not cut
- * by `maxRuns`: it stays drawn, in its order, until the reader folds it or none of its rows is read.
+ * rows the reader opened, as above (a row arriving beside it joins it open). While open, a kind
+ * said once stands where it was opened, at the member it had newest then, not where its newest
+ * stands now (`foldRuns`'s `held`; fix round 1 of the ruling, 2026-12-08: under the poll a new
+ * member took an open run of 385 px 400 px up the page and the block the reader had before them
+ * 318 px down, at 1440 px; the approved proposal said "不行就改成展开期间保持原位"); that member gone
+ * from the read, it stands last; folded, it stands at its newest again. An open run is not cut by
+ * `maxRuns`: it stays drawn, in its order, until the reader folds it or none of its rows is read.
  */
 export function ActivityRuns({
   rows,
@@ -229,7 +234,8 @@ export function ActivityRuns({
    * Whether a row's kind is said once among the rows given (`foldRuns`'s `saidOnce`), asked of the
    * row's subject: the home feed alone, which says a routine kind once (the owner's ruling on ask 3
    * of the polish review, 2026-11-27); every other row folds with its neighbours. A kind said once
-   * is one run, which holds every row of its key given and stands where its newest stands. Its
+   * is one run, which holds every row of its key given and stands where its newest stands (while
+   * the reader has it open on a feed that looks into its runs, where it was opened). Its
    * rows do not stand together in time, so it is never opened to rows of the feed: such a feed
    * looks into its runs (`lookInto`). And
    * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
@@ -268,8 +274,10 @@ export function ActivityRuns({
   const listId = useId();
   // the rows of the runs the reader opened, by their keys
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
-  // the kinds said once the reader opened, by their runs' key (a run looked into)
-  const [openedKinds, setOpenedKinds] = useState<ReadonlySet<string>>(() => new Set());
+  // the kinds said once the reader has open (a run looked into), by their runs' key, each with the
+  // member it had newest when the reader opened it: the row its run is held at while open (fix
+  // round 1 of the owner's ruling of 2026-12-08)
+  const [openedKinds, setOpenedKinds] = useState<ReadonlyMap<string, string>>(() => new Map());
   // the rows drawn alone, whole, as the last render committed them
   const drawn = useRef(new Set<string>());
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
@@ -279,7 +287,14 @@ export function ActivityRuns({
   const at = new Map(rows.map((r, i) => [r.key, i]));
   // a row's kind is said once (asked of a row compared, never of one that stands alone)
   const once = (r: FeedRow) => saidOnce !== undefined && saidOnce(subjectOf(r));
-  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, { saidOnce: once });
+  // a kind the reader has open stands where it was opened, not where its newest stands now: under
+  // the poll a new member took an open run of 385 px 400 px up the page and the block the reader had
+  // before them 318 px down (the lead's watch, 1440 px, 105 s); its members, its counts and its
+  // head's time still follow the read
+  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, {
+    saidOnce: once,
+    held: lookInto === undefined ? undefined : { at: openedKinds, id: (r) => r.key },
+  });
   // whether a run of two rows or more is open: looked into, a kind said once by its key, whatever
   // rows it holds now, and a run of consecutive rows by the rows the reader opened; opened to rows
   // of the feed, by those and by the rows the reader had before them whole (B4 fix round)
@@ -314,20 +329,21 @@ export function ActivityRuns({
       !standsAlone(lead) && once(lead) ? [runKey(subjectOf(lead))] : []
     )
   );
-  const forgotten = [...openedKinds].some((k) => !kindsGiven.has(k));
+  const forgotten = [...openedKinds.keys()].some((k) => !kindsGiven.has(k));
   useEffect(() => {
     const memory = runMemory(runs, drawn.current);
     drawn.current = memory.drawn;
     heads.current = memory.heads;
-    if (forgotten) setOpenedKinds((was) => new Set([...was].filter((k) => kindsGiven.has(k))));
+    if (forgotten) setOpenedKinds((was) => new Map([...was].filter(([k]) => kindsGiven.has(k))));
   });
   const toggle = (run: readonly FeedRow[], isOpen: boolean) => {
     if (lookInto !== undefined && once(run[0])) {
       const kind = runKey(subjectOf(run[0]));
       setOpenedKinds((was) => {
-        const next = new Set(was);
+        const next = new Map(was);
+        // opened, it is held at its newest member now; opened again after a fold, at the newest then
         if (isOpen) next.delete(kind);
-        else next.add(kind);
+        else next.set(kind, run[0].key);
         return next;
       });
       return;
