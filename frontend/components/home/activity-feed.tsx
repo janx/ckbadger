@@ -47,8 +47,11 @@ export const FEED_ROWS = 8;
 export const FEED_READ = 256;
 
 /**
- * Where a run's count goes on to: the whole stream, where the same transactions stand in their
- * places, their consecutive runs folded there and opened.
+ * Where a run looked into goes on to past its newest members (its "N more" line, its one way
+ * onward): the whole stream, unfiltered, where the same transactions stand in their places, their
+ * consecutive runs folded there and opened (the owner's ruling of 2026-12-08). No filter of a kind
+ * is derived here: the row does not state its kind (the route's bucket), and a second
+ * classification in the page would be a second calculation path.
  */
 const RUNS_ONWARD = '/activities';
 
@@ -80,10 +83,18 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  * counts those and says the whole blocks' window ("247 transactions in 56m 7s"); with every member
  * in the read's cut block it counts them "so far". A row that only moved CKB (`movesOnlyCkb`) is no
  * routine kind and is as it is: it folds with its neighbours only, in its place, and a lone one is
- * drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
- * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
- * figures, a poll that slides the read could take an opened run out of them, and a routine kind's
- * rows do not stand together in time.
+ * drawn whole, who moved how much. It draws the first FEED_ROWS.
+ *
+ * A run's count is its fold's toggle, and its first press opens the run in place (the owner's
+ * ruling of 2026-12-08: "为什么点击 folded "186 transactions ... " 不是展开而是跳转到 activities 页面？
+ * 很迷惑", "往原地展开的方向思考", and "ok" to the proposal, which overturned ruling 2's "首页不原地
+ * 展开" and "点击不改变行数" here and left the rest standing: a routine kind said once, a transfer
+ * folded with its neighbours only, FEED_ROWS runs of one read of FEED_READ, the counts and their
+ * words). A routine kind's rows do not stand together in time, so the feed does not restore them to
+ * rows of the stream: it looks into the run (`ActivityRuns`'s `lookInto`), its newest members drawn
+ * as the run's children, each saying what differs (who, how much, where, when; the run's head says
+ * what they share), and the rest of it one line onward to /activities. An open run keeps its open
+ * state across the poll and is not cut by FEED_ROWS while it is open.
  */
 export function ActivityFeed() {
   const [tab, setTab] = useState<FeedTab>('activity');
@@ -157,10 +168,12 @@ export function ActivityFeed() {
 /**
  * The activity tab's rows: the read folded into runs by the one rule (`ActivityRuns`), a routine
  * kind's runs one run, transfers folded with their neighbours only, its first FEED_ROWS runs drawn,
- * a run one row whose count goes on to /activities. A row that just arrived is fresh; a run is
- * fresh when one of its rows is (a new row of a routine kind drawn joins its run, lights it and
- * takes it to the top, where its newest now stands; a new transfer joins a run of transfers at the
- * top or comes in at the top; the last run drawn leaves when the read holds more than FEED_ROWS).
+ * a run one row whose count opens it in place, looked into (and a run the reader has open after
+ * them). A row that just arrived is fresh; a run is fresh when one of its rows is (a new row of a
+ * routine kind drawn joins its run, lights it and takes it to the top, where its newest now stands;
+ * opened, it comes in at the top of the run's members, lit, and the oldest drawn leaves into the
+ * "more" line; a new transfer joins a run of transfers at the top or comes in at the top; the last
+ * run drawn leaves when the read holds more than FEED_ROWS).
  */
 function ActivityRunList({
   read,
@@ -209,7 +222,8 @@ function ReadRuns({
       <ActivityRuns
         age
         maxRuns={FEED_ROWS}
-        onward={RUNS_ONWARD}
+        // a run opens in place to its newest members, its children; the rest goes on to the stream
+        lookInto={{ onward: RUNS_ONWARD }}
         // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
@@ -227,6 +241,7 @@ function ReadRuns({
           title: <ActivityTitle activity={activity} />,
           fresh: fresh.has(activity.txHash),
           row: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age />,
+          member: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age member />,
         }))}
       />
     </>
