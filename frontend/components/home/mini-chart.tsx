@@ -26,12 +26,16 @@ import { SVG_TEXT, centreShift } from '@/lib/chart-type';
 import { unitNode, unitText } from '@/components/ui/units';
 
 /**
- * The homepage small multiples: one figure frame (caption + headline + chart) and three SVG chart
- * kinds — a line, bars from zero, and signed bars around zero. They share one geometry, one
+ * The homepage small multiples: one figure frame (a caption of two lines, then the chart) and three
+ * SVG chart kinds — a line, bars from zero, and signed bars around zero. The caption's first line is
+ * the title and the head figure on one baseline, its second the sub-label and the head figure's
+ * window, each line the tile's width (it was two columns, so the sub-label had the room the head
+ * figure left, and a wide head figure folded it and moved the chart). They share one geometry, one
  * colour set (one data hue), draw 1:1 so their axis text (the tick role, 12 px) never scales, and share one hover:
  * the pointer (or ←/→ on the focused chart) picks the nearest bucket, a thin guide marks it, the
- * other marks step back, and the caption's headline and sub-label read it out, as does the readout
- * line under the chart. A tap pins the nearest bucket there until a second tap on it or Escape (R6).
+ * other marks step back, and the caption's head figure and window note read it out, as does the
+ * readout line under the chart. A tap pins the nearest bucket there until a second tap on it or
+ * Escape (R6).
  */
 
 /*
@@ -77,14 +81,18 @@ const C = {
 // Readout: what the hovered bucket shows in the caption
 // ---------------------------------------------------------------------------
 
-/** A bucket's value for the caption (`value`, may carry dim decimals) and its plain text. */
+/**
+ * A bucket's reading: `value`, what the caption's head figure writes, in the head figure's own form
+ * (R5: a chart's head figure is a summary; a read day's exact change at the hero step was as wide
+ * as the tile), and `text`, what the readout line under the chart and the live region write.
+ */
 export interface ReadoutValue {
   value: ReactNode;
   text: string;
 }
 
 interface Readout extends ReadoutValue {
-  /** The bucket's date or hour, shown in place of the sub-label. */
+  /** The bucket's date or hour, shown in the window note in place of the headline's window. */
   label: string;
 }
 
@@ -161,38 +169,49 @@ export function ChartFigure({
   const tid = (part: string) => (testId ? `${testId}-${part}` : undefined);
   return (
     <figure data-testid={testId} className={cn('m-0 flex min-w-0 flex-col gap-1.5', className)}>
-      <figcaption className="flex items-end justify-between gap-2">
-        <span className="flex min-w-0 flex-col">
-          {href ? (
-            <Link href={href} look="key" className="text-body block w-fit max-w-full truncate">
-              {title}
-            </Link>
-          ) : (
-            <span className="text-text-bright text-body block max-w-full truncate">{title}</span>
-          )}
-          <span data-testid={tid('subtitle')} className="text-text-dim text-small">
-            {unitNode(subtitle)}
+      {/* two lines, no gap between them, each the tile's width: the title and the head figure on
+          one baseline, then the sub-label and the head figure's window. It was two columns, the
+          title over the sub-label beside the head figure over its window, so the sub-label had the
+          room the head figure left: a wide head figure folded it, the caption grew, the tiles of a
+          row stopped lining up and the chart moved under the pointer */}
+      <figcaption className="flex flex-col">
+        <span className="flex items-baseline justify-between gap-2">
+          {/* the title gives way, one line, cut; the head figure never does */}
+          <span className="min-w-0">
+            {href ? (
+              <Link href={href} look="key" className="text-body block w-fit max-w-full truncate">
+                {title}
+              </Link>
+            ) : (
+              <span className="text-text-bright text-body block max-w-full truncate">{title}</span>
+            )}
+          </span>
+          <span
+            data-testid={tid('headline')}
+            aria-hidden={readout || headline !== undefined ? undefined : 'true'}
+            className={cn(
+              'text-text-bright text-hero shrink-0 font-medium tabular-nums leading-tight',
+              !readout && flare
+            )}
+          >
+            {readout ? readout.value : (headline ?? '\u00a0')}
+            {unit && (readout || headline !== undefined) && (
+              <span className="text-text-dim text-small font-normal"> {unit}</span>
+            )}
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2.5">
-          {/* the headline and, under it, its window: a readout's bucket names its own (its day
-              or hour); while the series loads both keep their lines, so nothing moves */}
-          <span className="flex flex-col items-end">
-            <span
-              data-testid={tid('headline')}
-              aria-hidden={readout || headline !== undefined ? undefined : 'true'}
-              className={cn(
-                'text-text-bright text-hero font-medium tabular-nums leading-tight',
-                !readout && flare
-              )}
-            >
-              {readout ? readout.value : (headline ?? '\u00a0')}
-              {unit && (readout || headline !== undefined) && (
-                <span className="text-text-dim text-small font-normal"> {unit}</span>
-              )}
-            </span>
-            <WindowNote window={window} words={readout ? readout.label : undefined} />
+        {/* what the figure counts, and under the head figure its window: a readout's bucket names
+            its own (its day or hour); while the series loads both keep their lines, so nothing
+            moves */}
+        <span className="flex items-baseline justify-between gap-2">
+          <span data-testid={tid('subtitle')} className="text-text-dim text-small min-w-0">
+            {unitNode(subtitle)}
           </span>
+          <WindowNote
+            className="shrink-0"
+            window={window}
+            words={readout ? readout.label : undefined}
+          />
         </span>
       </figcaption>
       <span data-testid={tid('readout')} aria-live="polite" className="sr-only">
