@@ -15,14 +15,19 @@ import { http, HttpResponse } from 'msw';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
 import { server } from '@/__tests__/msw/server';
-import { ckbytesAllocation, daoStatistics } from '@/__tests__/msw/fixtures/home';
+import {
+  ckbytesAllocation,
+  daoStatistics,
+  knowledgeSizeChart,
+  totalDepositChart,
+} from '@/__tests__/msw/fixtures/home';
 import { CkbytesSection, changeView } from '@/components/home/ckbytes-section';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import type { TypeStep } from '@/lib/type-scale';
 import { containerContentPx } from '@/__tests__/utils/tailwind-box';
 import { sectionsWithManyHints } from '@/__tests__/utils/hints';
 import { MINUS } from '@/lib/chart-ticks';
-import type { CkbytesAllocation } from '@/lib/api';
+import type { ChartResponse, CkbytesAllocation } from '@/lib/api';
 import { PAGE_COLUMNS, PAGE_COLUMNS_XL, SMALL_MULTIPLES_CLASS } from '@/components/home/section';
 
 const API = '/api/:network/v1';
@@ -624,13 +629,22 @@ describe('CkbytesSection', () => {
       expect(screen.getByTestId('home-dao-change-headline')).toHaveTextContent('+168,366')
     );
     const svg = within(fig).getByRole('img');
-    // Hovering the last bar (centre at x ≈ 268) reads its exact change. Re-pinned on purpose
-    // (BRIEF-ink-size-roles items 1 and 2, with R5): its decimals in its ink at its size (they were
-    // dim at 12 px)
+    // Hovering the last bar (centre at x ≈ 268) reads its day. Re-pinned on purpose (R5,
+    // lib/amount-form.ts: a chart's head figure is a summary, its readout exact): the head figure
+    // keeps the resting headline's form, whole CKB, whichever day it reads, and the day's exact
+    // change is on the readout line under the chart. It wrote "+168,366.47983386" at the hero step,
+    // where a nine-digit day's exact change was as wide as the tile.
     fireEvent.pointerMove(svg, { clientX: 268 });
     const headline = screen.getByTestId('home-dao-change-headline');
-    expect(headline).toHaveTextContent('+168,366.47983386');
+    expect(headline).toHaveTextContent(/^\+168,366$/);
     expect(headline.innerHTML).not.toMatch(/text-meta|text-text-dim/);
+    const readout = screen.getByRole('status', { name: 'DAO deposits readout' });
+    expect(readout).toHaveTextContent('10-23 · +168,366.47983386 CKB');
+    // another day, whose whole CKB is not the resting one's: the head figure follows the pointer
+    fireEvent.pointerMove(svg, { clientX: 0 }); // the first bar, 09-24
+    expect(headline).toHaveTextContent(new RegExp(`^${MINUS}1,000,000$`));
+    expect(readout).toHaveTextContent(`09-24 · ${MINUS}1,000,000.00000000 CKB`);
+    fireEvent.pointerMove(svg, { clientX: 268 });
     // re-pinned (polish 2026-11-26, 2.1): the hovered day names its window under the headline,
     // where the headline's own day stands at rest; the sub-label says what the figure counts
     const windowNote = fig.querySelector('[data-window]') as HTMLElement;
@@ -811,20 +825,108 @@ describe('CkbytesSection allocation highlight', () => {
   });
 });
 
-// BRIEF-ink-size-roles items 1 and 2 (with R5: an amount is one ink): a day's exact change in the
-// change chart's readout is a value, its decimals in its ink at its size (they were quiet at 12 px)
+/** A cumulative CKB series of `values` on consecutive days from 2026-10-01, as a chart serves it. */
+function series(values: string[]): ChartResponse {
+  return {
+    title: 'CKBytes',
+    yAxisLabel: 'CKB',
+    data: values.map((value, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, value })),
+  };
+}
+
+/** Two days, one change of +12.34567891 CKB. */
+const TWO_DAYS = series(['100.00000000', '112.34567891']);
+
+/** The widest day the owner's screens met: +268,200,513.51778196 CKB, then its way back. */
+const NINE_DIGITS = series(['8000000000.00000000', '8268200513.51778196', '8000000000.00000000']);
+
+// A day's change as a change tile reads it (R5, lib/amount-form.ts): whole CKB in the caption's head
+// figure, the exact change on the readout line; one ink for each (BRIEF-ink-size-roles items 1 and 2)
 describe('the CKBytes change readout', () => {
-  it('writes a day’s exact change in one ink and one size, its decimals with its whole', () => {
-    const view = changeView({
-      name: 'CKBytes',
-      unit: 'CKB',
-      data: [
-        { date: '2026-10-01', value: '100.00000000' },
-        { date: '2026-10-02', value: '112.34567891' },
-      ],
-    } as never)!;
+  beforeEach(() => {
+    stubChartWidth(280);
+    stubPointerEvents();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // Re-pinned on purpose (R5, lib/amount-form.ts: a chart's head figure is a summary, a chart's
+  // readout exact): a day's `value`, the caption's head figure, is the resting headline's whole CKB;
+  // its `text`, the readout line's and the live region's, the exact change and its unit. The value
+  // was the exact change, "+12.34567891", at the hero step.
+  it('writes a day’s change whole for the head figure and exact, with its unit, for the readout', () => {
+    const view = changeView(TWO_DAYS)!;
+    expect(view.points[0].readout.value).toBe('+12');
+    expect(view.points[0].readout.text).toBe('+12.34567891 CKB');
     const { container } = render(<>{view.points[0].readout.value}</>);
-    expect(container).toHaveTextContent('+12.34567891');
     expect(container.innerHTML).not.toMatch(/text-meta|text-text-dim/);
+  });
+
+  /**
+   * Reads every day of a change tile with the keyboard, the last first (a keyboard focus reads the
+   * last bucket, ← the one before): each day's window note, head figure and readout line.
+   */
+  function readEveryDay(testId: string, days: number) {
+    const fig = screen.getByTestId(testId);
+    const svg = within(fig).getByRole('img');
+    fireEvent.focus(svg);
+    const read: { day: string; head: string; line: string }[] = [];
+    for (let i = 0; i < days; i++) {
+      if (i > 0) fireEvent.keyDown(svg, { key: 'ArrowLeft' });
+      read.push({
+        day: fig.querySelector('[data-window]')!.textContent!,
+        head: screen.getByTestId(`${testId}-headline`).textContent!,
+        line: within(fig).getByRole('status').textContent!,
+      });
+    }
+    fireEvent.blur(svg);
+    return read.reverse();
+  }
+
+  // Measured on the running build (ecb0a4c8): a read day's head figure was its exact change at the
+  // hero step, "−1,135,923.00000000" 250.8 px and "+268,200,513.51778196" 277.2 px, wider than every
+  // tile from 220 to 277 px. No day's head figure carries decimals: they are the readout line's.
+  it('writes no day’s head figure with decimals, the nine-digit day included', async () => {
+    const whole = new RegExp(`^[+${MINUS}]?[\\d,]+$`);
+    const tiles = (knowledge: ChartResponse, dao: ChartResponse) => [
+      { testId: 'home-knowledge-change', chart: knowledge },
+      { testId: 'home-dao-change', chart: dao },
+    ];
+    const rounds = [
+      // the fixtures' series, as the section's other tests serve them
+      tiles(knowledgeSizeChart, totalDepositChart),
+      tiles(NINE_DIGITS, TWO_DAYS),
+    ];
+    for (const [i, round] of rounds.entries()) {
+      if (i > 0) {
+        server.use(
+          http.get(`${API}/charts/knowledge-size`, () => HttpResponse.json(round[0].chart)),
+          http.get(`${API}/dao/charts/total-deposit`, () => HttpResponse.json(round[1].chart))
+        );
+      }
+      const { unmount } = render(<CkbytesSection />);
+      for (const { testId, chart } of round) {
+        const points = changeView(chart)!.points;
+        await waitFor(() =>
+          expect(within(screen.getByTestId(testId)).getByRole('img')).toBeInTheDocument()
+        );
+        const read = readEveryDay(testId, points.length);
+        expect(read.map((r) => r.day)).toEqual(points.map((p) => p.label));
+        for (const [d, r] of read.entries()) {
+          expect(r.head, `${testId} ${r.day}`).toMatch(whole);
+          // the exact change is the readout line's
+          expect(r.line, `${testId} ${r.day}`).toContain(
+            points[d].readout.text.replace(/ CKB$/, '')
+          );
+        }
+      }
+      if (i > 0) {
+        const nine = readEveryDay('home-knowledge-change', 2);
+        expect(nine.map((r) => r.head)).toEqual(['+268,200,513', `${MINUS}268,200,513`]);
+      }
+      unmount();
+    }
   });
 });

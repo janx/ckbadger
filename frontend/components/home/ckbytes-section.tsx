@@ -595,21 +595,15 @@ interface ChangeView {
 }
 
 /**
- * An exact signed change for the caption, one value in one ink and one size: its 8 decimals with
- * its whole (BRIEF-ink-size-roles items 1 and 2, with R5: they were quiet at 12 px).
+ * A day's change as its tile reads it, each part in the form R5 gives its place (lib/amount-form.ts:
+ * a chart's head figure is a summary, a chart's readout exact): `value`, the caption's head figure,
+ * whole CKB by the resting headline's own function, so the head figure keeps its form whichever day
+ * it reads; `text`, the readout line's under the chart and the live region's, the exact change, all
+ * 8 decimals, and its unit. The head figure wrote the exact change at the hero step, as wide as the
+ * tile ("+268,200,513.51778196", 277 px in a tile of 220 to 278).
  */
-function exactSignedReadout(delta: bigint): ReadoutValue {
-  const text = formatSignedCkbExact(delta);
-  const dot = text.indexOf('.');
-  return {
-    value: (
-      <>
-        {text.slice(0, dot)}
-        {text.slice(dot)}
-      </>
-    ),
-    text: `${text} CKB`,
-  };
+function changeReadout(delta: bigint): ReadoutValue {
+  return { value: formatSignedCkbInteger(delta), text: `${formatSignedCkbExact(delta)} CKB` };
 }
 
 /** The last 30 days' changes of a cumulative CKB chart, exact; geometry in float CKB. */
@@ -619,7 +613,7 @@ export function changeView(chart: ChartResponse): ChangeView | null {
   const points = deltas.map((d) => ({
     label: dayLabel(d.date),
     value: shannonsToCkbNumber(d.delta),
-    readout: exactSignedReadout(d.delta),
+    readout: changeReadout(d.delta),
     compact: formatCompactSigned(d.delta),
   }));
   const last = deltas[deltas.length - 1];
