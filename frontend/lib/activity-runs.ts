@@ -55,7 +55,9 @@
  * rows of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the
  * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
- * standing where its newest stands; the key is the same five points. While older rows stand past
+ * standing where its newest stands, or, while the reader has it open, where it was opened (`held`,
+ * fix round 1 of the owner's ruling of 2026-12-08); the key is the same five points. While older
+ * rows stand past
  * the read, such a run counts by one rule a kind (`kindCount`, lane A6): its members in whole
  * blocks (`wholeBlockRows`), in the whole blocks' window, which its row says (`readWindow`); or,
  * where every member lies in the read's cut block, all of them "so far". Every other row is as it is
@@ -306,30 +308,60 @@ export interface FoldOptions<T> {
    * alternate on chain, so its few rows said one sentence three or four times. Absent: no row's.
    */
   saidOnce?: (row: T) => boolean;
+  /**
+   * Where a kind said once is held (`at`: its key, and the id, by `id`, of the row its run stands
+   * at): the run of a held key stands where that row stands, not where its first row stands, and
+   * holds every row of its key as before. Where that row is not among the rows given, every row
+   * given is newer than it: the run stands last, after every row (two such in the order `at` gives
+   * them). The home feed holds a kind the reader has open at the member it had newest when they
+   * opened it (fix round 1 of the owner's ruling of 2026-12-08: under the poll a new member took
+   * an open run of 385 px 400 px up the page, and the block the reader had before them 318 px
+   * down; the approved proposal: "不行就改成展开期间保持原位"). A held row that is no row of its key's
+   * run (a row of another kind, a row folded with its neighbours, a row that stands alone) is
+   * refused, named. Absent: no kind is held.
+   */
+  held?: { at: ReadonlyMap<string, string>; id: (row: T) => string };
 }
 
 /**
  * The feed's rows in runs, in order: consecutive rows with one key are one run (a run of one is an
  * ordinary row), and with `saidOnce`, every row of a kind said once is in its key's one run,
  * consecutive or not. Every row is in exactly one run, in its order within it, and a run stands
- * where its first row stands. A row `alone` says stands alone is a run of its own and is never
- * compared (its key is not asked): the rows before and after it are not consecutive, so they never
- * fold across it; a row of a kind said once stands between the others too.
+ * where its first row stands, but a kind `held`, which stands where the row it is held at stands
+ * (last where that row is not given). A row `alone` says stands alone is a run of its own and is
+ * never compared (its key is not asked): the rows before and after it are not consecutive, so they
+ * never fold across it; a row of a kind said once stands between the others too.
  */
 export function foldRuns<T>(
   rows: readonly T[],
   keyOf: (row: T) => string,
   alone: (row: T) => boolean = () => false,
-  { saidOnce = () => false }: FoldOptions<T> = {}
+  { saidOnce = () => false, held }: FoldOptions<T> = {}
 ): T[][] {
   const runs: T[][] = [];
   // each kind said once: its one run, by its key
   const once = new Map<string, T[]>();
+  // the held kinds by the row each is held at, and those of them standing among the runs
+  const heldAt = new Map([...(held?.at ?? [])].map(([key, at]) => [at, key]));
+  const standing = new Set<string>();
+  // the row a held kind is held at must be a row of that kind's run
+  const holds = (row: T, key: string | null) => {
+    if (held === undefined) return false;
+    const id = held.id(row);
+    const of = heldAt.get(id);
+    if (of === undefined) return false;
+    if (of !== key)
+      throw new Error(
+        `transaction ${id}: the run of a kind said once is held at it, and it is no row of that run`
+      );
+    return true;
+  };
   // the run of consecutive rows the next row may continue, and its key; none after a row that
   // stands alone or a row of a kind said once, which stand between
   let last: { key: string; run: T[] } | null = null;
   for (const row of rows) {
     if (alone(row)) {
+      holds(row, null);
       runs.push([row]);
       last = null;
       continue;
@@ -337,20 +369,29 @@ export function foldRuns<T>(
     const key = keyOf(row);
     if (saidOnce(row)) {
       last = null;
-      const run = once.get(key);
-      if (run !== undefined) run.push(row);
-      else {
-        const started = [row];
-        once.set(key, started);
-        runs.push(started);
+      const run = once.get(key) ?? [];
+      run.push(row);
+      if (run.length === 1) once.set(key, run);
+      // a kind not held stands at its first row; a held one at the row it is held at
+      const at = holds(row, key);
+      if (held?.at.has(key) ? at : run.length === 1) {
+        runs.push(run);
+        standing.add(key);
       }
       continue;
     }
+    holds(row, null);
     if (last !== null && last.key === key) last.run.push(row);
     else {
       last = { key, run: [row] };
       runs.push(last.run);
     }
   }
+  // a held kind whose row is not given: every row given is newer, so it stands after them all
+  for (const key of held?.at.keys() ?? [])
+    if (!standing.has(key)) {
+      const run = once.get(key);
+      if (run !== undefined) runs.push(run);
+    }
   return runs;
 }

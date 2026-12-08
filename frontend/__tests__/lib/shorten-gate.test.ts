@@ -368,7 +368,7 @@ const HEAD_ALLOWLIST: AnchoredAllowlist = {
 const PHONE_ROW =
   'a phone row: the narrow form of its list, drawn where its table does not fit; the row writes its ids at the tight size and the table form is not drawn beside it';
 const BELOW_SM =
-  'the rule itself: tight below sm, the row form from sm, for a phone row also drawn in a desktop column and a tile under 200 px only on a phone';
+  'the rule itself: tight below sm, the row form from sm, for a phone row also drawn in a desktop column, a tile under 200 px only on a phone, and the evidence of a run’s member on the home feed (components/activity/activity-row.tsx, `memberHash`: it stands inside the run’s 30 px indent, which the transactions tab’s row does not have, so at the row size its age broke onto a line of its own at 360 and 390 px; fix round 1 of the owner’s ruling of 2026-12-08). The gate reads a literal size only, so a size this hook makes is held here';
 const SVG_LABEL =
   'a label in an SVG drawing, or the fitted text of one, measured in characters against the drawing';
 const TILE_LABEL = 'a label in a tile under 200 px';

@@ -698,7 +698,8 @@ describe('ActivityFeed', () => {
 // Polish 2026-11-26, the owner's ruling 2 (finding 2.2): the home feed's eight rows were one
 // sentence, the .bit time oracles' heartbeat, unfolded. It folds runs by the one rule, as
 // /activities does: it reads FEED_READ rows at once and draws the first FEED_ROWS runs, a run one
-// row whose count goes on to /activities.
+// row. Its count went on to /activities; the owner's ruling of 2026-12-08 made it the fold's toggle,
+// which opens the run in place, looked into (its own describe, below).
 describe('the feed folds runs of the same activity (ruling 2)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
   afterEach(() => vi.useRealTimers());
@@ -733,7 +734,9 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
   // the first 20 rows one of them", the oracle calls after the run of twenty drawn in turn with the
   // transfers): the oracle calls are one row, the plain transfers each a row in its place.
   // Re-pinned on purpose and renamed again (polish lane V, V1: the read is 256 rows, it was "reads
-  // 64 rows at once …").
+  // 64 rows at once …"). Re-pinned on purpose again (the owner's ruling of 2026-12-08: the count is
+  // the fold's toggle, which opens the run in place; it was a link to /activities, and no toggle was
+  // drawn).
   it('reads 256 rows at once and draws 8 rows: the oracle calls once, each transfer in its place', async () => {
     const asked: string[] = [];
     serve(read, asked);
@@ -742,37 +745,37 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
     expect(FEED_READ).toBe(256);
     expect(asked).toEqual([String(FEED_READ)]);
     const parts = [...drawn()];
-    // the oracle calls, rows 0 to 19 and every odd row after, folded, their count a way onward to
-    // the whole stream; whole, for the route answered 40 rows of the 256 asked
+    // the oracle calls, rows 0 to 19 and every odd row after, folded, their count the fold's toggle
+    // (no "all": it opens their newest six); whole, for the route answered 40 rows of the 256 asked
     expect(parts[0]).toHaveAttribute('data-role', 'activity-run');
     expect(parts[0]).toHaveAttribute('data-run-count', '30');
-    const onward = within(parts[0] as HTMLElement).getByRole('link', {
-      name: /^30\stransactions$/,
+    const toggle = within(parts[0] as HTMLElement).getByRole('button', {
+      name: /^30\stransactions ↓$/,
     });
-    expect(onward).toHaveAttribute('href', '/mainnet/activities');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // the next seven are the transfers at rows 20, 22, … 32, each a row in its place
     expect(parts.slice(1).map((p) => p.getAttribute('data-feed-row'))).toEqual(
       [20, 22, 24, 26, 28, 30, 32].map((n) => read[n].txHash)
     );
-    // the oracle sentence is said once, and nothing is opened in place
+    // the oracle sentence is said once, and nothing is open until the reader opens it
     expect(parts.filter((p) => sentence(p) === sentence(parts[0]))).toHaveLength(1);
-    expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
+    expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded="true"]')).toBeNull();
   });
 
   // Re-pinned on purpose and renamed (lane A6: a routine kind cut off by the read says the read's
   // window, 255 gaps of 8 s, in place of "so far"; it was "…, the last counted so far"). Re-pinned
   // on purpose again (lane A6's fix round): the full read's oldest block, its last row, is not
-  // counted: 255 calls over 254 gaps (it said 256 in 34m).
+  // counted: 255 calls over 254 gaps (it said 256 in 34m). Re-pinned on purpose again (the owner's
+  // ruling of 2026-12-08: the count is the fold's toggle; it was a link to /activities).
   it('shows what there is when the read holds fewer runs, the last counted over the read’s window', async () => {
     // a whole read of oracle calls: one run, and older rows stand behind the read (re-pinned on
     // purpose, polish lane V: the read is 256 rows, it was 64)
     serve(Array.from({ length: FEED_READ }, (_, n) => at(oracleCall, n)));
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(1));
-    expect(screen.getByRole('link', { name: /^255\stransactions in 33m 52s$/ })).toHaveAttribute(
-      'href',
-      '/mainnet/activities'
-    );
+    expect(
+      screen.getByRole('button', { name: /^255\stransactions in 33m 52s ↓$/ })
+    ).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('counts the last run whole when the route answered fewer rows than asked: there are no more', async () => {
@@ -780,8 +783,10 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
     await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
     // re-pinned on purpose (ruling on ask 3): the oracle's seven calls are one row (it was its last
     // six, "6 transactions"), counted whole: the route answered nine rows of the 64 asked; the DAO
-    // deposit and the transfer between them are rows in their places
-    expect(screen.getByRole('link', { name: /^7\stransactions$/ })).toBeInTheDocument();
+    // deposit and the transfer between them are rows in their places. Re-pinned on purpose (the
+    // owner's ruling of 2026-12-08: the fold's toggle, no "all" where it opens six of seven; it was
+    // a link, "7 transactions")
+    expect(screen.getByRole('button', { name: /^7\stransactions ↓$/ })).toBeInTheDocument();
   });
 
   // The home feed's own new-rows flash (useFreshKeys) stays: a row that just arrived is lit for
@@ -852,7 +857,9 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
   // read of 64; no drawn row counts one of them. Re-pinned on purpose (lane A6): the routine kinds'
   // rows say the read's window, 255 gaps of 8 s, in place of "so far"; and again (lane A6's fix
   // round): the window of the whole blocks, the full read's oldest (its last transfer) left out,
-  // 254 gaps.
+  // 254 gaps. Re-pinned on purpose again (the owner's ruling of 2026-12-08: each count is the fold's
+  // toggle, "↓", and nothing is open until the reader opens it; they were links, "→", to
+  // /activities, and nothing opened here).
   it('draws each routine kind once and each transfer whole, in its place, from a read whose first 64 rows alternate', async () => {
     const read = [
       ...alternatingKinds(Date.now()),
@@ -865,11 +872,11 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     const parts = [...drawn()];
     expect(parts.map(said)).toEqual([
       // the oracles' 40 rows (rows 0, 1, 3, 4, 5 of every block of eight), by three oracles
-      'run of 40: 40 transactions in 33m 52s → · 3 senders',
+      'run of 40: 40 transactions in 33m 52s ↓ · 3 senders',
       // the transfers, rows 2 and 7 of every block, each a row in its place
       `row ${read[2].txHash}`,
       // script 1's calls at rows 6 and 62, 56 rows apart
-      'run of 2: 2 transactions in 33m 52s → · 1 sender',
+      'run of 2: 2 transactions in 33m 52s ↓ · 1 sender',
       `row ${read[7].txHash}`,
       `row ${read[10].txHash}`,
       // script 2, once
@@ -891,13 +898,12 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
         .filter((p) => p.getAttribute('data-role') === 'activity-run')
         .map((p) => p.querySelector('[data-role="evidence"]')!.textContent)
     ).toEqual([0, 6].map((n) => `newest ${formatTimeAgo(read[n].timestamp, Date.now())}`));
-    // a routine kind's sentence is said once; every count goes on to the whole stream; nothing
-    // opens here
+    // a routine kind's sentence is said once; every count is the fold's toggle; nothing is open
     const routine = parts.filter((p) => !moved(p).length);
     expect(new Set(routine.map(sentence)).size).toBe(routine.length);
-    for (const link of screen.getAllByRole('link', { name: /transactions in 33m 52s$/ }))
-      expect(link).toHaveAttribute('href', '/mainnet/activities');
-    expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
+    for (const toggle of screen.getAllByRole('button', { name: /transactions in 33m 52s ↓$/ }))
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded="true"]')).toBeNull();
   });
 
   // Re-pinned on purpose (polish lane V: the feed reads 256 rows, it read 64): the oracle calls
@@ -905,6 +911,8 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
   // one row counts 247 (it counted 55), so far. Re-pinned on purpose (lane A6): over the read's
   // window, 255 gaps of 8 s, which it says in place of "so far"; and again (lane A6's fix round):
   // over the whole blocks, the full read's oldest (its last call) left out: 246 over 254 gaps.
+  // Re-pinned on purpose again (the owner's ruling of 2026-12-08: the fold's toggle, "↓", "all"
+  // where it opens every member and the count is final with no window; it was "→").
   it('folds transfers that stand together, as /activities does, each run of them in its place', async () => {
     // three transfers, two oracle calls, script 1, a transfer, two oracle calls, two transfers, an
     // oracle call, script 2, two oracle calls, a transfer; then oracle calls to the read's end
@@ -916,16 +924,16 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     expect(parts.map(said)).toEqual([
       // three transfers one after another: one run with its count, where it stands; whole, for
       // the oracle call after it ended it
-      'run of 3: 3 transactions → · 3 senders',
+      'run of 3: all 3 transactions ↓ · 3 senders',
       // the oracle calls, once: main's run of all 247 read (re-pinned on purpose, lane A6's third
       // fix round: the fold is main's, over every row read; it was a run of 246); counted, the 246
       // of the whole blocks, the cut block's one held in the row, uncounted
-      'run of 247: 246 transactions in 33m 52s → · 3 senders',
+      'run of 247: 246 transactions in 33m 52s ↓ · 3 senders',
       `row ${read[5].txHash}`,
       // a lone transfer, whole
       `row ${read[6].txHash}`,
       // two transfers, apart from the one before by two oracle calls: a run of their own
-      'run of 2: 2 transactions → · 2 senders',
+      'run of 2: all 2 transactions ↓ · 2 senders',
       `row ${read[12].txHash}`,
       `row ${read[15].txHash}`,
     ]);
@@ -983,6 +991,9 @@ describe('a routine kind’s row says the window its count is taken over (lane A
   // Re-pinned on purpose and renamed (lane A6's fix round, the lead's reading: the oldest block of a
   // full read may be cut, so its rows are not counted; it was "says the read’s window, oldest row
   // to newest, …", which counted the cut block's rows and was 1 to 5 short in 42 % of live reads).
+  // Re-pinned on purpose again (the owner's ruling of 2026-12-08: the count is the fold's toggle,
+  // its window in its words, and a unit of the count's fact once open; it was a link to
+  // /activities, the window a unit inside it).
   it('says the window of the whole blocks of a full read: its oldest block, which may be cut, is not counted', async () => {
     // three transfers, two oracle calls, script 1, a transfer, …, then oracle calls to the read's
     // end; the last three rows are one block (the cut one), the whole block before it 56 min 7.4 s
@@ -996,19 +1007,22 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     await waitFor(() => expect(drawn()).toHaveLength(7));
     expect(runs().map(countLine)).toEqual([
       // the transfers' runs: ended by the row after them, whole, as they were
-      '3 transactions → · 3 senders',
+      'all 3 transactions ↓ · 3 senders',
       // the oracle calls of the whole blocks: 247 read less the cut block's three, in the window
       // from the oldest whole block to the newest, 56 min 7 s, cut to the second
-      '244 transactions in 56m 7s → · 3 senders',
-      '2 transactions → · 2 senders',
+      '244 transactions in 56m 7s ↓ · 3 senders',
+      'all 2 transactions ↓ · 2 senders',
     ]);
     const oracles = runs()[1];
-    // the count with its window is the way onward to the whole stream
-    expect(
-      within(oracles as HTMLElement).getByRole('link', { name: /^244\stransactions in 56m 7s$/ })
-    ).toHaveAttribute('href', '/mainnet/activities');
-    // the window is held whole, "in" with its span: a line breaks before it or after it
-    const window = oracles.querySelector('[data-role="run-window"]')!;
+    // the count with its window is the fold's toggle, one unit that never breaks
+    const toggle = within(oracles as HTMLElement).getByRole('button', {
+      name: /^244\stransactions in 56m 7s ↓$/,
+    });
+    expect(toggle).toHaveClass('whitespace-nowrap');
+    // opened, the count is a fact, its window held whole, "in" with its span: a line breaks before
+    // it or after it
+    fireEvent.click(toggle);
+    const window = oracles.querySelector('[data-role="run-count"] [data-role="run-window"]')!;
     expect(window).toHaveTextContent(/^in 56m 7s$/);
     expect(window).toHaveClass('whitespace-nowrap');
     // the right side says the newest call's age, which the window does not repeat
@@ -1020,6 +1034,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
   });
 
   // Lane A6's fix round: the senders are counted over the same whole blocks as the transactions.
+  // Re-pinned on purpose (the owner's ruling of 2026-12-08: the fold's toggle, "↓"; it was "→").
   it('counts the senders over the same whole blocks: one who sent only in the cut block is not counted', async () => {
     // a transfer, then the three oracles' calls; the read's last two rows one block (the cut one),
     // its older row a fourth oracle's call, whose sender sent nowhere else in the read
@@ -1052,7 +1067,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     // rows 1 to 253 counted, the cut block's two not: 253 calls by the three oracles, over the 253
     // gaps of 8 s from row 253 to row 0
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['253 transactions in 33m 44s → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['253 transactions in 33m 44s ↓ · 3 senders'])
     );
   });
 
@@ -1061,13 +1076,15 @@ describe('a routine kind’s row says the window its count is taken over (lane A
   // "says in its place that a full read of one block holds no whole block to count", a refusal
   // drawn at 62 % of the moments of that day. A full read that lies inside its cut block is drawn as
   // main draws it: every row read, a routine kind's counts "so far", and no window, as none exists.
+  // Re-pinned on purpose again (the owner's ruling of 2026-12-08: the fold's toggle, "↓"; it was
+  // "→").
   it('draws a full read that lies inside its cut block as main does: so far, and no window', async () => {
     const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
     oneBlock(read, 0, read[0].timestamp);
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['256 transactions so far → · 3 senders so far'])
+      expect(runs().map(countLine)).toEqual(['256 transactions so far ↓ · 3 senders so far'])
     );
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.querySelector('[data-role="run-window"]')).toBeNull();
@@ -1075,7 +1092,8 @@ describe('a routine kind’s row says the window its count is taken over (lane A
 
   // Lane A6's second fix round: a window of no length is said in blocks. The page printed "in 0ms"
   // (the duration form's under-a-second words) where the rows counted are one block, a false
-  // precision: they fell in one block's interval, not in no time.
+  // precision: they fell in one block's interval, not in no time. Re-pinned on purpose (the owner's
+  // ruling of 2026-12-08: the fold's toggle, "↓"; it was "→"), with the two tests after it.
   it('says the window of one whole block as "in 1 block", never "in 0ms"', async () => {
     // ten oracle calls in one block, then the cut block, older, to the read's end
     const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
@@ -1084,7 +1102,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['10 transactions in 1 block → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['10 transactions in 1 block ↓ · 3 senders'])
     );
   });
 
@@ -1097,7 +1115,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['10 transactions in 2 blocks → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['10 transactions in 2 blocks ↓ · 3 senders'])
     );
   });
 
@@ -1110,14 +1128,16 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['10 transactions in 8s → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['10 transactions in 8s ↓ · 3 senders'])
     );
   });
 
   // Lane A6's third fix round (the lead's decision): a row that states one fact is drawn wherever
   // it was read; only a count that names a window is held to the window. The fold is main's, over
   // every row read; one rule a kind: members in whole blocks → their count and window; every member
-  // in the cut block → "so far" over the members read. Both in one feed, each exact.
+  // in the cut block → "so far" over the members read. Both in one feed, each exact. Re-pinned on
+  // purpose (the owner's ruling of 2026-12-08: each count is the fold's toggle, "↓", "all" where it
+  // opens every member and the count is final; it was "→"), in every test of this describe.
   describe('one rule a kind, over every row read (third fix round)', () => {
     /**
      * Ten oracle calls in one whole block; then the cut block, older, to the read's end: oracle
@@ -1148,9 +1168,9 @@ describe('a routine kind’s row says the window its count is taken over (lane A
       expect([...drawn()].map(said)).toEqual([
         // the oracles: 10 in the whole block, counted, in its window; their 243 members in the cut
         // block held in the row, uncounted (main's run of 253)
-        'run of 253: 10 transactions in 1 block → · 3 senders',
+        'run of 253: 10 transactions in 1 block ↓ · 3 senders',
         // the script call, read only in the cut block: main's words over its members read
-        'run of 2: 2 transactions so far → · 1 sender so far',
+        'run of 2: 2 transactions so far ↓ · 1 sender so far',
         // the transfer of the cut block, a row that states one fact, drawn where it was read
         `row ${read[30].txHash}`,
       ]);
@@ -1170,7 +1190,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
       server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
       render(<ActivityFeed />);
       await waitFor(() =>
-        expect([...drawn()].map(said)).toEqual(['run of 256: 9 transactions in 25s → · 3 senders'])
+        expect([...drawn()].map(said)).toEqual(['run of 256: 9 transactions in 25s ↓ · 3 senders'])
       );
       expect(screen.queryByRole('alert')).toBeNull();
     });
@@ -1184,7 +1204,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
       server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
       render(<ActivityFeed />);
       await waitFor(() =>
-        expect([...drawn()].map(said)).toEqual(['run of 256: 10 transactions in 5s → · 3 senders'])
+        expect([...drawn()].map(said)).toEqual(['run of 256: 10 transactions in 5s ↓ · 3 senders'])
       );
       expect(screen.queryByRole('alert')).toBeNull();
     });
@@ -1195,22 +1215,25 @@ describe('a routine kind’s row says the window its count is taken over (lane A
       render(<ActivityFeed />);
       await waitFor(() => expect(drawn()).toHaveLength(3));
       expect([...drawn()].map(said)).toEqual([
-        'run of 197: 197 transactions → · 3 senders',
-        'run of 2: 2 transactions → · 1 sender',
+        'run of 197: 197 transactions ↓ · 3 senders',
+        'run of 2: all 2 transactions ↓ · 1 sender',
         `row ${read[30].txHash}`,
       ]);
     });
   });
 
+  // Re-pinned on purpose (the owner's ruling of 2026-12-08: the count is the fold's toggle; it was a
+  // link, "7 transactions")
   it('says no window on a routine row the read does not cut off', async () => {
     // the home fixture: nine rows, of the 256 asked; the oracle's seven calls are all there are
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
-    expect(screen.getByRole('link', { name: /^7\stransactions$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^7\stransactions ↓$/ })).toBeInTheDocument();
     expect(document.querySelector('[data-role="run-window"]')).toBeNull();
     expect(screen.getByTestId('feed-rows')).not.toHaveTextContent(/so far| in \d/);
   });
 
+  // Re-pinned on purpose (the owner's ruling of 2026-12-08: the fold's toggle, "↓"; it was "→")
   it('moves the window with the read: a poll that reads newer rows says their window', async () => {
     let read = kindsRead(Date.now(), `T${'O'.repeat(FEED_READ - 1)}`);
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
@@ -1223,7 +1246,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     // rows 8 s apart; the full read's oldest row, its own block, not counted: 254 calls over 254
     // gaps, 33 min 52 s (re-pinned on purpose, lane A6's fix round: it counted 255 over 34 min)
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['254 transactions in 33m 52s → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['254 transactions in 33m 52s ↓ · 3 senders'])
     );
     // ten oracle calls in the next blocks, 50 ms apart: the read's oldest ten fall out of it
     read = [
@@ -1240,7 +1263,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     // before, not counted; the oldest counted, row 244 of before, (244 + 1) × 8 s ago: 32 min 40 s
     // (re-pinned on purpose, lane A6's fix round: it said 255 in 32m 48s)
     await waitFor(() =>
-      expect(runs().map(countLine)).toEqual(['254 transactions in 32m 40s → · 3 senders'])
+      expect(runs().map(countLine)).toEqual(['254 transactions in 32m 40s ↓ · 3 senders'])
     );
   });
 });
@@ -1348,5 +1371,464 @@ describe('formatOccupiedDelta', () => {
     expect(() => formatOccupiedDelta('150000001', 'tx 0xab')).toThrow(
       'not a whole number of bytes'
     );
+  });
+});
+
+// The owner's ruling of 2026-12-08: "为什么点击 folded "186 transactions ... " 不是展开而是跳转到
+// activities 页面？很迷惑", then "往原地展开的方向思考", and "ok" to the proposal. On the home feed a run's
+// count is the fold's toggle, and its first press opens the run in place, looked into: its newest
+// members (at most six, of the members it counts), as children of its row, each drawing what
+// differs (no title); a last "N more" line is its one way onward, to /activities. The open state
+// survives the 10 s poll. Ruling 2's "首页不原地展开" and "点击不改变行数" are overturned here; the
+// rest of it, the kind said once, the counts and their words, and /activities stand.
+describe('the home feed opens a run in place, looked into (the owner’s ruling of 2026-12-08)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  const serve = (read: () => GlobalActivity[]) =>
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read())));
+  const runOf = (toggle: HTMLElement) =>
+    toggle.closest('[data-role="activity-run"]') as HTMLElement;
+  const countLine = (run: Element) =>
+    run.querySelector('[data-role="run-count"]')!.textContent!.replace(/\s+/g, ' ');
+  const memberRows = (run: Element) => [...run.querySelectorAll('article[data-run-member]')];
+  const members = (run: Element) => memberRows(run).map((m) => m.getAttribute('data-run-member'));
+  /** The run's links that go on, by their arrow. */
+  const onward = (run: Element) =>
+    [...run.querySelectorAll('a')].filter((a) => /→$/.test(a.textContent!));
+  /**
+   * `letters` (as `kindsRead` spells them, its seeds from row `from`) newer than every row of a
+   * `kindsRead` (row 0 is block 21,000,000): blocks above it, 50 ms apart, hashes of their own.
+   */
+  const newer = (letters: string, from: number) =>
+    kindsRead(Date.now(), 'O'.repeat(from) + letters)
+      .slice(from)
+      .map((a, n) => ({
+        ...a,
+        txHash: `0x${(0xd00000 + from * 100 + n).toString(16).padStart(64, '0')}`,
+        blockNumber: 21_000_000 + letters.length - n,
+        timestamp: String(Date.now() - (n + 1) * 50),
+      }));
+  /** The home feed under a client the test polls with. */
+  const feed = () => {
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityFeed />
+      </QueryClientProvider>
+    );
+    return () => act(() => client.refetchQueries({ queryKey: ['latest-activities'] }));
+  };
+
+  it('makes the count the fold’s toggle, in its words for each kind of count', async () => {
+    const full = (letters: string) => kindsRead(Date.now(), letters);
+    const inOneBlock = full('O'.repeat(FEED_READ)).map((a, n, all) => ({
+      ...a,
+      blockNumber: all[0].blockNumber,
+      txIndex: FEED_READ - n,
+      timestamp: all[0].timestamp,
+    }));
+    const cases: [string, GlobalActivity[], RegExp][] = [
+      // opens whole, counts final, no window: "all"
+      ['whole, final', full('TTTO'), /^all 3\stransactions ↓$/],
+      // opens whole, counts so far: a run of transfers at a full read's end
+      ['whole, so far', full(`${'O'.repeat(FEED_READ - 2)}TT`), /^2\stransactions so far ↓$/],
+      // a kind said once, older rows unread: its window
+      ['window', full('O'.repeat(FEED_READ)), /^255\stransactions in 33m 52s ↓$/],
+      // opens a part (seven, six drawn), counts final
+      ['part, final', latestActivities, /^7\stransactions ↓$/],
+      // opens a part, counts so far: a full read inside one block
+      ['part, so far', inOneBlock, /^256\stransactions so far ↓$/],
+    ];
+    for (const [what, read, words] of cases) {
+      serve(() => read);
+      const { unmount } = render(<ActivityFeed />);
+      const toggle = await screen.findByRole('button', { name: words });
+      expect(toggle, what).toHaveAttribute('aria-expanded', 'false');
+      // no count is a link
+      expect(within(runOf(toggle)).queryByRole('link', { name: /transactions/ }), what).toBeNull();
+      unmount();
+    }
+  });
+
+  it('opens the run in place at the first press, navigating nowhere, and folds it again', async () => {
+    const user = userEvent.setup();
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
+    const toggle = screen.getByRole('button', { name: /^7\stransactions ↓$/ });
+    expect(toggle).toHaveAttribute('type', 'button');
+    expect(toggle).not.toHaveAttribute('href');
+    const run = runOf(toggle);
+    // it names the members' list, in the run's own row, hidden while folded
+    const list = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(run).toContainElement(list);
+    expect(list).not.toBeVisible();
+    const where = window.location.href;
+    await user.click(toggle);
+    expect(window.location.href).toBe(where);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveTextContent(/^fewer ↑$/);
+    expect(document.activeElement).toBe(toggle);
+    // the count line keeps its count after the toggle
+    expect(countLine(run)).toMatch(/^fewer ↑ · 7 transactions · \d+ senders?$/);
+    // the members are a list in the run's row, named for what it is: the feed's parts are the same
+    expect(list).toBeVisible();
+    expect(within(list).getByRole('list')).toHaveAccessibleName(
+      /^the newest 6 of 7\stransactions$/
+    );
+    expect(drawn()).toHaveLength(FIXTURE_PARTS);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(memberRows(run)).toHaveLength(0);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('draws the newest six of the members it counts, newest first, and the rest as its one way onward', async () => {
+    const user = userEvent.setup();
+    // the fixture: the oracle's seven calls are rows 0 and 3 to 8
+    const { unmount } = render(<ActivityFeed />);
+    let toggle = await screen.findByRole('button', { name: /^7\stransactions ↓$/ });
+    await user.click(toggle);
+    let run = runOf(toggle);
+    expect(members(run)).toEqual([0, 3, 4, 5, 6, 7].map((n) => latestActivities[n].txHash));
+    expect(onward(run)).toEqual([within(run).getByRole('link', { name: /^1 more$/ })]);
+    expect(onward(run)[0]).toHaveAttribute('href', '/mainnet/activities');
+    unmount();
+    // a kind said once over a full read: of the 255 its window counts (the cut block's last row
+    // is no member drawn), the newest six; the rest of the count, "249 more"
+    const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+    serve(() => read);
+    const second = render(<ActivityFeed />);
+    toggle = await screen.findByRole('button', { name: /^255\stransactions in 33m 52s ↓$/ });
+    await user.click(toggle);
+    run = runOf(toggle);
+    expect(countLine(run)).toBe('fewer ↑ · 255 transactions in 33m 52s · 3 senders');
+    expect(members(run)).toEqual(read.slice(0, 6).map((a) => a.txHash));
+    expect(onward(run).map((a) => a.textContent!.replace(/\s+/g, ' '))).toEqual(['249 more →']);
+    expect(within(run).getByRole('list')).toHaveAccessibleName(
+      /^the newest 6 of 255\stransactions in 33m 52s$/
+    );
+    second.unmount();
+    // counted so far (a full read inside one block): its more says so too
+    const oneBlock = read.map((a, n) => ({
+      ...a,
+      blockNumber: read[0].blockNumber,
+      txIndex: FEED_READ - n,
+      timestamp: read[0].timestamp,
+    }));
+    serve(() => oneBlock);
+    render(<ActivityFeed />);
+    toggle = await screen.findByRole('button', { name: /^256\stransactions so far ↓$/ });
+    await user.click(toggle);
+    run = runOf(toggle);
+    expect(members(run)).toHaveLength(6);
+    expect(onward(run).map((a) => a.textContent!.replace(/\s+/g, ' '))).toEqual([
+      '250 more so far →',
+    ]);
+  });
+
+  it('draws no more line where it draws every member it counts', async () => {
+    const user = userEvent.setup();
+    const read = kindsRead(Date.now(), 'TTTO');
+    serve(() => read);
+    render(<ActivityFeed />);
+    const toggle = await screen.findByRole('button', { name: /^all 3\stransactions ↓$/ });
+    await user.click(toggle);
+    const run = runOf(toggle);
+    expect(members(run)).toEqual(read.slice(0, 3).map((a) => a.txHash));
+    expect(run.querySelector('[data-role="run-more"]')).toBeNull();
+    expect(onward(run)).toEqual([]);
+    expect(within(run).getByRole('list')).toHaveAccessibleName(/^the 3\stransactions$/);
+  });
+
+  it('draws each member with no title: its hash links its transaction, its parties’ lines kept', async () => {
+    const user = userEvent.setup();
+    const read = kindsRead(Date.now(), 'TTTO');
+    serve(() => read);
+    render(<ActivityFeed />);
+    await user.click(await screen.findByRole('button', { name: /^all 3\stransactions ↓$/ }));
+    const run = document.querySelector('[data-role="activity-run"]') as HTMLElement;
+    for (const [n, m] of memberRows(run).entries()) {
+      const a = read[n];
+      expect(m.querySelector('[data-role="headline"]')).toBeNull();
+      expect(m).not.toHaveTextContent('CKB Transfer');
+      const evidence = m.querySelector('[data-role="evidence"]') as HTMLElement;
+      expect(
+        within(evidence)
+          .getAllByRole('link')
+          .map((l) => l.getAttribute('href'))
+      ).toEqual([`/mainnet/blocks/${a.blockNumber}`, `/mainnet/tx/${a.txHash}`]);
+      expect(
+        [...m.querySelectorAll('[data-role="participant"]')].map((line) => [
+          line.querySelector('[data-party]')!.textContent,
+          line.querySelector('[data-ckb-amount]')!.textContent,
+        ])
+      ).toEqual([
+        [`ckb1…${seededAddress(`sendr${n}`).slice(-8)}`, `${MINUS}1,000 CKB`],
+        [`ckb1…${seededAddress(`payee${n}`).slice(-8)}`, '+999.99 CKB'],
+      ]);
+    }
+  });
+
+  it('keeps an open run open across the poll by its key: a new member at the top, lit, the list as long, the kept ones not remounted, the focus kept', async () => {
+    const user = userEvent.setup();
+    const base = kindsRead(Date.now(), `${'O'.repeat(20)}T`);
+    let read = base;
+    serve(() => read);
+    const poll = feed();
+    const toggle = await screen.findByRole('button', { name: /^20\stransactions ↓$/ });
+    await user.click(toggle);
+    const run = runOf(toggle);
+    const kept = memberRows(run);
+    expect(members(run)).toEqual(base.slice(0, 6).map((a) => a.txHash));
+    // a new oracle call, in the next block
+    const [call] = newer('O', 30);
+    read = [call, ...base];
+    await poll();
+    await waitFor(() => expect(members(run)[0]).toBe(call.txHash));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.activeElement).toBe(toggle);
+    const now = memberRows(run);
+    expect(now).toHaveLength(6);
+    expect(now[0]).toHaveClass('bg-jade/5');
+    // the five that stay are the same elements; the oldest drawn went into the more line
+    expect(now.slice(1)).toEqual(kept.slice(0, 5));
+    for (const [i, m] of now.slice(1).entries()) expect(m).toBe(kept[i]);
+    expect(within(run).getByRole('link', { name: /^15 more$/ })).toBeInTheDocument();
+    // a poll whose read holds none of the rows that were open: the kind stays open, by its key
+    const others = newer('O'.repeat(10), 40);
+    read = [...others, base[20]];
+    await poll();
+    await waitFor(() =>
+      expect(members(document.querySelector('[data-role="activity-run"]')!)).toEqual(
+        others.slice(0, 6).map((a) => a.txHash)
+      )
+    );
+    expect(screen.getByRole('button', { name: /^fewer ↑$/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+  });
+
+  it('opens a run of transfers by its rows: a transfer arriving beside it joins it open', async () => {
+    const user = userEvent.setup();
+    const base = kindsRead(Date.now(), 'TTOOO');
+    let read = base;
+    serve(() => read);
+    const poll = feed();
+    const toggle = await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ });
+    await user.click(toggle);
+    const [transfer] = newer('T', 50);
+    read = [transfer, ...base];
+    await poll();
+    const run = runOf(toggle);
+    await waitFor(() =>
+      expect(members(run)).toEqual([transfer, ...base.slice(0, 2)].map((a) => a.txHash))
+    );
+    expect(countLine(run)).toBe('fewer ↑ · 3 transactions · 3 senders');
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('draws an open run past the eighth, in its order, until the reader folds it', async () => {
+    const user = userEvent.setup();
+    const base = kindsRead(Date.now(), 'TTOOO');
+    let read = base;
+    serve(() => read);
+    const poll = feed();
+    await user.click(await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ }));
+    // the oracles' run after it, drawn while the feed holds fewer than eight
+    const oracles = /^all 3\stransactions ↓$/;
+    expect(screen.getByRole('button', { name: oracles })).toBeInTheDocument();
+    // eight new runs above it: four transfers apart, and four scripts' calls between them
+    read = [...newer('TCTCTCTC', 60), ...base];
+    await poll();
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS + 1));
+    const ninth = drawn()[FEED_ROWS] as HTMLElement;
+    expect(members(ninth)).toEqual(base.slice(0, 2).map((a) => a.txHash));
+    // the oracles' run after it is not drawn: the feed draws more than eight only for the open one
+    expect(screen.queryByRole('button', { name: oracles })).toBeNull();
+    await user.click(within(ninth).getByRole('button', { name: /^fewer ↑$/ }));
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    expect(screen.getByTestId('feed-rows')).not.toContainElement(ninth);
+  });
+
+  it('opens more than one run at once: opening one folds no other', async () => {
+    const user = userEvent.setup();
+    serve(() => kindsRead(Date.now(), 'TTOTO'));
+    render(<ActivityFeed />);
+    // the two transfers, rows 0 and 1, and the oracles' two calls, rows 2 and 4
+    const [transfers, oracles] = await screen.findAllByRole('button', {
+      name: /^all 2\stransactions ↓$/,
+    });
+    await user.click(transfers);
+    await user.click(oracles);
+    expect(transfers).toHaveAttribute('aria-expanded', 'true');
+    expect(oracles).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelectorAll('article[data-run-member]')).toHaveLength(4);
+  });
+});
+
+// Fix round 1 of the owner's ruling of 2026-12-08 (the lead's watch of the page under the poll,
+// 1440 px, 105 s, two runs open). One poll brought each open kind a new member: the 385 px block
+// leapt 400 px to the top, the block the reader had before them dropped 318 px, a folded row 650
+// px. The proposal the owner approved said of this case "不行就改成展开期间保持原位", and it was 不行:
+// while the reader has a kind said once open, its run stands where the member it had newest when
+// they opened it stands, not where its newest member stands now. Its members, counts and head
+// follow the read; folded, it stands at its newest again; its anchor gone from the read, it stands
+// last. A consecutive run stands where its rows stand, as before.
+describe('an open run of a kind said once holds its place (2026-12-08, fix round 1)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * A row of the kind `letter`, as `kindsRead` spells it (every `C` the one script 1's call, so two
+   * are one kind), its seeds from `seed`, in block `block`, `ago` ms old, a hash of its own.
+   */
+  const row = (letter: string, seed: number, block: number, ago: number): GlobalActivity => ({
+    ...kindsRead(Date.now(), 'T'.repeat(seed) + letter)[seed],
+    txHash: `0x${(0xe00000 + seed).toString(16).padStart(64, '0')}`,
+    blockNumber: block,
+    timestamp: String(Date.now() - ago),
+  });
+  /** A read spelled newest first from block 21,000,000 down, 8 s apart from 20 s old. */
+  const spelled = (letters: string, seed: number) =>
+    [...letters].map((l, i) => row(l, seed + i, 21_000_000 - i, 20_000 + i * 8000));
+  /** The parts drawn: a run by its first member, a row by its transaction. */
+  const order = () =>
+    [...drawn()].map((p) =>
+      p.getAttribute('data-role') === 'activity-run'
+        ? `run ${p.querySelector('article[data-run-member]')?.getAttribute('data-run-member') ?? `folded ${p.getAttribute('data-run-count')}`}`
+        : `row ${p.getAttribute('data-feed-row')}`
+    );
+  const membersOf = (run: Element) =>
+    [...run.querySelectorAll('article[data-run-member]')].map((m) =>
+      m.getAttribute('data-run-member')
+    );
+  const feed = (read: () => GlobalActivity[]) => {
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read())));
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityFeed />
+      </QueryClientProvider>
+    );
+    return () => act(() => client.refetchQueries({ queryKey: ['latest-activities'] }));
+  };
+  const runOf = (toggle: HTMLElement) =>
+    toggle.closest('[data-role="activity-run"]') as HTMLElement;
+
+  it('holds an open kind where its newest stood when opened: a transfer over it stays over it, a new member enters its list', async () => {
+    const user = userEvent.setup();
+    const base = spelled('OOT', 0);
+    let read = base;
+    const poll = feed(() => read);
+    const toggle = await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ });
+    await user.click(toggle);
+    const run = runOf(toggle);
+    // a transfer comes in over it
+    const transfer = row('T', 10, 21_000_005, 9000);
+    read = [transfer, ...base];
+    await poll();
+    await waitFor(() => expect(order()[0]).toBe(`row ${transfer.txHash}`));
+    // then a new member of its kind, newer than the transfer
+    const call = row('O', 11, 21_000_006, 3000);
+    read = [call, transfer, ...base];
+    await poll();
+    await waitFor(() => expect(membersOf(run)[0]).toBe(call.txHash));
+    // it stays under the transfer, where it was
+    expect(order()).toEqual([
+      `row ${transfer.txHash}`,
+      `run ${call.txHash}`,
+      `row ${base[2].txHash}`,
+    ]);
+    expect(membersOf(run)).toEqual([call, base[0], base[1]].map((a) => a.txHash));
+    // its head says its newest member's time, true wherever it stands
+    expect(run.querySelector('[data-role="evidence"]')).toHaveTextContent(
+      `newest ${formatTimeAgo(call.timestamp, Date.now())}`
+    );
+    expect(document.activeElement).toBe(toggle);
+    // folded, it stands where its newest stands again
+    await user.click(toggle);
+    expect(order()).toEqual(['run folded 3', `row ${transfer.txHash}`, `row ${base[2].txHash}`]);
+    expect(drawn()[0]).toBe(run);
+  });
+
+  it('keeps two open kinds in their order when a poll brings each a new member', async () => {
+    const user = userEvent.setup();
+    // the oracles' calls at rows 0 and 2, script 1's at rows 1 and 3, then a transfer
+    const base = spelled('OCOCT', 20);
+    let read = base;
+    const poll = feed(() => read);
+    const [oracles, scripts] = await screen.findAllByRole('button', {
+      name: /^all 2\stransactions ↓$/,
+    });
+    await user.click(oracles);
+    await user.click(scripts);
+    const before = order();
+    expect(before).toEqual([
+      `run ${base[0].txHash}`,
+      `run ${base[1].txHash}`,
+      `row ${base[4].txHash}`,
+    ]);
+    // a new call of each, script 1's the newer: at their newest they would swap
+    const script = row('C', 30, 21_000_002, 2000);
+    const oracle = row('O', 31, 21_000_001, 3000);
+    read = [script, oracle, ...base];
+    await poll();
+    await waitFor(() => expect(membersOf(runOf(scripts))[0]).toBe(script.txHash));
+    expect(membersOf(runOf(oracles))[0]).toBe(oracle.txHash);
+    expect(order()).toEqual([
+      `run ${oracle.txHash}`,
+      `run ${script.txHash}`,
+      `row ${base[4].txHash}`,
+    ]);
+  });
+
+  it('stands an open kind last, still open, once the member it is held at leaves the read', async () => {
+    const user = userEvent.setup();
+    const base = spelled('OOT', 40);
+    let read = base;
+    const poll = feed(() => read);
+    await user.click(await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ }));
+    // a read of newer rows only: every row read is newer than the one it is held at
+    read = [
+      row('O', 51, 21_000_004, 1000),
+      row('T', 50, 21_000_003, 2000),
+      row('O', 52, 21_000_002, 3000),
+      row('T', 53, 21_000_001, 4000),
+    ];
+    await poll();
+    await waitFor(() =>
+      expect(order()).toEqual([
+        `row ${read[1].txHash}`,
+        `row ${read[3].txHash}`,
+        `run ${read[0].txHash}`,
+      ])
+    );
+    const run = drawn()[2];
+    expect(within(run as HTMLElement).getByRole('button', { name: /^fewer ↑$/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(membersOf(run)).toEqual([read[0], read[2]].map((a) => a.txHash));
+  });
+
+  it('leaves a consecutive run where its rows stand, open or not', async () => {
+    const user = userEvent.setup();
+    // two transfers, then two oracle calls
+    const base = spelled('TTOO', 60);
+    let read = base;
+    const poll = feed(() => read);
+    // the transfers' run, then the oracles'
+    const [toggle] = await screen.findAllByRole('button', { name: /^all 2\stransactions ↓$/ });
+    expect(runOf(toggle)).toBe(drawn()[0]);
+    await user.click(toggle);
+    // a new oracle call: the oracles' run, folded, stands at its newest, over the transfers
+    const call = row('O', 70, 21_000_001, 1000);
+    read = [call, ...base];
+    await poll();
+    await waitFor(() => expect(drawn()[1]).toBe(runOf(toggle)));
+    expect(drawn()[0]).toHaveAttribute('data-run-count', '3');
+    expect(membersOf(runOf(toggle))).toEqual([base[0], base[1]].map((a) => a.txHash));
   });
 });

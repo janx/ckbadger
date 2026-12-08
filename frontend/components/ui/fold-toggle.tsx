@@ -1,6 +1,7 @@
 'use client';
 
 import { formatCount } from '@/lib/format-count';
+import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 
 /**
  * The one control of a fold that opens a list in place (review of phases C and D, SHOULD 5; lane
@@ -16,7 +17,11 @@ import { formatCount } from '@/lib/format-count';
  *   box: celadon words in a thumb's box, 32 px below 640 and 28 px from it. A list the route sends
  *   no count of (a collection's activity before its count is derived) folds too, asked for by name,
  *   `uncounted` (lane P2's third round, item 9): "all activity ↓", no number where there is none;
- *   the count stays required of a caller that has one.
+ *   the count stays required of a caller that has one. "all" is said only where the opened list is
+ *   all of what is counted and the count is final (the owner's ruling of 2026-12-08, the home
+ *   feed's runs looked into): a list that opens a part of it says its count alone, "12
+ *   transactions ↓" (`part`); a count of what is read so far says so, "59 transactions so far ↓";
+ *   a count of a window says the window, "186 transactions in 55m 54s ↓" (`span`).
  * - `inline` (the lead's final round, item 3), the rest of a list INSIDE a line of names (a head's
  *   calls, a participant's objects): folded, how many are folded, "+3 more locks", or the words of
  *   a figure that stands for them (`words`, a phone line's "+1 −1 objects"); opened, "fewer". It is
@@ -48,6 +53,17 @@ export function FoldToggle(
          * never "all".
          */
         soFar?: boolean;
+        /**
+         * The count is of a window (`countWindowWords`: a kind said once on the home feed whose
+         * older rows are unread, lane A6): `186 transactions in 55m 54s ↓`. Never "all" and never
+         * "so far": with its window said the count is whole, of it.
+         */
+        span?: CountWindow;
+        /**
+         * The list opens a part of what is counted (a run looked into, its newest members: the
+         * home feed, the owner's ruling of 2026-12-08): `12 transactions ↓`, never "all".
+         */
+        part?: boolean;
       }
     | {
         form?: 'box';
@@ -88,14 +104,7 @@ export function FoldToggle(
   }
   if ('words' in props)
     throw new Error(`a box fold writes its own words (all … ↓), not "${String(props.words)}"`);
-  const counted =
-    'uncounted' in props ? null : formatCount(props.count, props.singular, props.plural);
-  const folded =
-    counted === null
-      ? `all ${(props as { uncounted: string }).uncounted} ↓`
-      : 'soFar' in props && props.soFar
-        ? `${counted} so far ↓`
-        : `all ${counted} ↓`;
+  const folded = 'uncounted' in props ? `all ${props.uncounted} ↓` : countedWords(props);
   return (
     <button
       type="button"
@@ -109,4 +118,33 @@ export function FoldToggle(
       {open ? 'fewer ↑' : folded}
     </button>
   );
+}
+
+/**
+ * A counted box's folded words: "all" only where the list opens all of what is counted and the
+ * count is final, with no window.
+ */
+function countedWords({
+  count,
+  singular,
+  plural,
+  soFar = false,
+  span,
+  part = false,
+}: {
+  count: number;
+  singular: string;
+  plural?: string;
+  soFar?: boolean;
+  span?: CountWindow;
+  part?: boolean;
+}): string {
+  const counted = formatCount(count, singular, plural);
+  if (span !== undefined) {
+    // a count with its window is whole, of it: "so far" would say it is not
+    if (soFar) throw new Error(`a fold's count of ${counted} is of its window or so far, not both`);
+    return `${counted} ${countWindowWords(span)} ↓`;
+  }
+  if (soFar) return `${counted} so far ↓`;
+  return part ? `${counted} ↓` : `all ${counted} ↓`;
 }

@@ -26,7 +26,7 @@ import { ParticipantRefView } from '@/components/participant-ref';
 import { LockWordsView, lockNoun, namedLockWords, partyLock } from '@/components/ui/lock-kind';
 import { lockCallFacts } from '@/lib/lock-words';
 import { Dotted, Labelled, dottedGroup, type DottedGroup } from '@/components/ui/phone-row';
-import { formatCount, countNoun } from '@/lib/format-count';
+import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { classifyActivity } from '@/lib/activity-classify';
 import { feePayer, participantCount, rowItems } from '@/lib/activity-parties';
 import { formatOccupiedDelta } from '@/lib/occupied';
@@ -68,10 +68,18 @@ import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
+import { useTightBelowSm } from '@/hooks/useTightBelowSm';
+import type { ShortSize } from '@/lib/shorten';
 import { ACTIVITY_HEADLINE_SAYS, headlineSaysLine, type HeadlineSays } from '@/lib/feed-headlines';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
 const ROW_CLASS = 'flex flex-col gap-0.5 border-b border-row-rule py-2 transition-colors';
+/**
+ * A run's member (the owner's ruling of 2026-12-08): a child of its run's row, no rule of its own;
+ * 12 px off the hairline its run's list draws down their left, and 4 px above and below, so two
+ * members of several lines each stand 8 px apart where a member's own lines stand 0 to 2 px apart.
+ */
+const MEMBER_CLASS = 'flex flex-col gap-0.5 py-1 pl-3 transition-colors';
 
 /**
  * A row's hover (consistency C3, T7): the tx hash, and the block's age beside it. On a list that is
@@ -147,6 +155,102 @@ const ACTIVITY_PHONE_HEAD_PX = phoneHead(
   'activities',
   16 + 8 + textPx(PHONE_HEADLINE_CHARS, fontPx('body'))
 );
+
+/**
+ * A row's default evidence: the block (or the pool's state), the transaction where the row's title
+ * does not link it (its shortened hash at `hashSize`, the link; null where the title links it), and
+ * the time. One drawing for a row's head and a run's member (the owner's ruling of 2026-12-08),
+ * whose title it does not draw.
+ */
+function RowEvidence({
+  hash,
+  blockNumber,
+  timestamp,
+  poolStatus,
+  timeAddedToPool,
+  age,
+  hashSize,
+}: {
+  hash: string;
+  blockNumber: number | null;
+  timestamp: string | null;
+  poolStatus?: PoolStatus;
+  timeAddedToPool?: string;
+  age: boolean;
+  hashSize: ShortSize | null;
+}) {
+  return (
+    <Dotted
+      parts={[
+        blockNumber !== null ? (
+          // its ink said on itself, the evidence's (a part handed to the list)
+          <Link href={`/blocks/${blockNumber}`} look="inline">
+            {formatBlockNumber(blockNumber)}
+          </Link>
+        ) : poolStatus ? (
+          <PoolStatusBadge status={poolStatus} />
+        ) : (
+          <span>Unconfirmed</span>
+        ),
+        hashSize !== null && (
+          <Link href={`/tx/${hash}`} look="inline">
+            <ShortId value={hash} kind="hash" size={hashSize} />
+          </Link>
+        ),
+        timestamp !== null ? (
+          <RowDate timestamp={timestamp} age={age} />
+        ) : timeAddedToPool ? (
+          <TimeInPool since={timeAddedToPool} />
+        ) : (
+          'Time unavailable'
+        ),
+      ]}
+    />
+  );
+}
+
+/**
+ * A run's member's first line (the owner's ruling of 2026-12-08; fix round 1, the lead's look at the
+ * page at 1440, 640 and 390 px: a transfer member's first party line could not hold the evidence
+ * beside it, and the evidence wrapped under it, between the transfer's two parties): its evidence
+ * and what it first says (`children`). The evidence is never between the member's lines. From sm
+ * the two share the line where both fit, what it says at the left and the evidence at the right;
+ * where they do not, the evidence stands on a line of its own above, at the right edge, and what it
+ * says starts on the next line. Below sm the evidence is the first line, what it says under it (a
+ * phone row's order, head, evidence, parties, less the head). The evidence is first in the document
+ * too: a wrapping row laid from its right (`flex-row-reverse flex-wrap`), what it says growing into
+ * the room the evidence leaves. No measuring. `evidenceClassName` places the evidence where the
+ * line's box is not the member's (the parties' box, which takes back 18 px at its left).
+ */
+function EvidenceFirst({
+  role,
+  evidence,
+  evidenceClassName,
+  children,
+}: {
+  role: string;
+  evidence: ReactNode;
+  evidenceClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      data-role={role}
+      className="leading-row flex flex-row-reverse flex-wrap items-baseline gap-x-4 gap-y-0"
+    >
+      {/* links and values (the block, the hash, the age): the row's reading ink at 13 px */}
+      <span
+        data-role="evidence"
+        className={cn('text-small leading-row basis-full sm:basis-auto', evidenceClassName)}
+      >
+        {evidence}
+      </span>
+      <div data-role="first-content" className="min-w-0 grow">
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Line 1 of a row: the primary fact on the left (the Layer-3 narrative for an activity), the raw
@@ -233,31 +337,14 @@ export function ActivityRowHead({
   );
   // the block (or the pool's state), the transaction where the title does not link it, and the time
   const defaultEvidence = (
-    <Dotted
-      parts={[
-        blockNumber !== null ? (
-          // its ink said on itself, the evidence's (a part handed to the list)
-          <Link href={`/blocks/${blockNumber}`} look="inline">
-            {formatBlockNumber(blockNumber)}
-          </Link>
-        ) : poolStatus ? (
-          <PoolStatusBadge status={poolStatus} />
-        ) : (
-          <span>Unconfirmed</span>
-        ),
-        !linked && (
-          <Link href={`/tx/${hash}`} look="inline">
-            <ShortId value={hash} kind="hash" size="row" />
-          </Link>
-        ),
-        timestamp !== null ? (
-          <RowDate timestamp={timestamp} age={age} />
-        ) : timeAddedToPool ? (
-          <TimeInPool since={timeAddedToPool} />
-        ) : (
-          'Time unavailable'
-        ),
-      ]}
+    <RowEvidence
+      hash={hash}
+      blockNumber={blockNumber}
+      timestamp={timestamp}
+      poolStatus={poolStatus}
+      timeAddedToPool={timeAddedToPool}
+      age={age}
+      hashSize={linked ? null : 'row'}
     />
   );
   const head = (
@@ -622,7 +709,8 @@ function headIsOneLine(article: HTMLElement, txHash: string): boolean {
   const m = main.getBoundingClientRect();
   if (m.height > ROW_LINE_PX * 1.5) return false;
   const evidence = article.querySelector('[data-role="evidence"]');
-  return !evidence || evidence.getBoundingClientRect().top - m.top < ROW_LINE_PX / 2;
+  // beside it, not under it (a row's) nor over it (a run's member's, fix round 1)
+  return !evidence || Math.abs(evidence.getBoundingClientRect().top - m.top) < ROW_LINE_PX / 2;
 }
 
 /**
@@ -1636,8 +1724,16 @@ function Participants({
   notes,
   feePayer,
   tokenMoved,
+  evidence,
 }: {
   participants: ActivityParticipant[];
+  /**
+   * The row's evidence where its head draws no line (a run's member whose head says nothing at its
+   * left, the owner's ruling of 2026-12-08): with the first party's line, the member's first line
+   * (`EvidenceFirst`: beside it where both fit, above it where they do not; fix round 1), and the
+   * lines are the row's first, at its left edge, not 18 px in under a head line it does not draw.
+   */
+  evidence?: ReactNode;
   /**
    * The transaction's parties, counted by the route, where the row names the ones it does not draw;
    * null on a row that draws its own party alone (the address page).
@@ -1685,29 +1781,60 @@ function Participants({
     throw new Error(
       `transaction ${txHash}: it draws every party, ${tokenMoved.drawnHolders === 0 ? 'none' : `${tokenMoved.drawnHolders} of ${tokenMoved.holders}`} holding the token its items say it moved`
     );
-  if (participants.length === 0) return null;
+  // the evidence's own line, the row's first, where no party's line is drawn to carry it
+  const evidenceLine = evidence !== undefined && shown.length === 0 && (
+    <div data-role="evidence" className="text-small leading-row sm:text-right">
+      {evidence}
+    </div>
+  );
+  if (participants.length === 0) return evidenceLine || null;
   const onward = (
     <Link href={`/tx/${txHash}`} look="onward">
       {unitNode(`${formatCount(rest, 'more participant')} on the transaction page`)}
     </Link>
   );
-  return (
-    <div id={listId} data-role="participants" className="flex min-w-0 flex-col">
-      {shown.map((p) => (
-        <ParticipantLine
-          key={p.key}
-          p={p}
-          txHash={txHash}
-          focus={p === focus}
-          fee={feePayer !== null && p.key === partyKey(participants[feePayer], feePayer)}
-          foldObjects={foldObjects}
-          entity={entity}
-          entityItemName={entityItemName}
-          sharedTier={sharedTier}
-          itemTone={itemTone}
-          notes={notes}
-        />
-      ))}
+  const lines = (
+    <div
+      id={listId}
+      data-role="participants"
+      // the row's first lines where its head draws none: the 18 px a party stands in under a head
+      // line is taken back
+      className={cn(
+        'flex min-w-0 flex-col',
+        evidence !== undefined && evidenceLine === false && '-ml-[18px]'
+      )}
+    >
+      {shown.map((p, i) => {
+        const line = (
+          <ParticipantLine
+            key={p.key}
+            p={p}
+            txHash={txHash}
+            focus={p === focus}
+            fee={feePayer !== null && p.key === partyKey(participants[feePayer], feePayer)}
+            foldObjects={foldObjects}
+            entity={entity}
+            entityItemName={entityItemName}
+            sharedTier={sharedTier}
+            itemTone={itemTone}
+            notes={notes}
+          />
+        );
+        return i === 0 && evidence !== undefined ? (
+          <EvidenceFirst
+            key={p.key}
+            role="first-line"
+            evidence={evidence}
+            // the parties' box takes back 18 px at its left: below sm, where the evidence is a line
+            // of its own from the box's left, it stands at the member's left edge, as its lines do
+            evidenceClassName="pl-[18px] sm:pl-0"
+          >
+            {line}
+          </EvidenceFirst>
+        ) : (
+          line
+        );
+      })}
       {/* the parties that changed nothing, said once (polish lane O, 7.3), their lines opened in
           place above the fold's words */}
       {unchanged.length > 0 && (
@@ -1786,6 +1913,14 @@ function Participants({
       )}
     </div>
   );
+  return evidenceLine === false ? (
+    lines
+  ) : (
+    <>
+      {evidenceLine}
+      {lines}
+    </>
+  );
 }
 
 export type ActivityRowData = Omit<
@@ -1853,6 +1988,18 @@ export type ActivityRowProps = {
   age?: boolean;
   /** Lane K (4.4): the row's one comparable number, in its column (`ActivityRowHead`'s). */
   figure?: RowFigure;
+  /**
+   * Drawn as a member of a run looked into (the home feed, the owner's ruling of 2026-12-08: "成员行
+   * 不重复标题"): everything the row draws but its title's words, which its run's head says, with
+   * the script code its rows share. No headline and no class mark; what the head says of this
+   * transaction alone (its actions' facts, the count its title carries) at the left of its first
+   * line; its evidence, `#block · hash · age`, the hash the link to the transaction (the title was),
+   * at the right of that line, or of its first party's line where the head says nothing of it
+   * (the .bit oracles' member is one line: who, how much, where, when); below sm the line under it.
+   * Its parties' lines as the row's. A child of its run's row, not a row of the feed: no rule of
+   * its own, its hover and its fresh highlight a row's.
+   */
+  member?: boolean;
 } & (
   | { mode?: 'cross-user'; participant?: never }
   | { mode: 'participant'; participant: ParticipantInfo }
@@ -1880,11 +2027,24 @@ export function ActivityRow({
   focusLockHash,
   age = false,
   figure,
+  member = false,
 }: ActivityRowProps) {
+  // a member draws its own evidence on its first line, and every party's line it differs by
+  if (
+    member &&
+    (evidence !== undefined || figure !== undefined || !showEvidence || !showParticipants)
+  )
+    throw new Error(
+      `transaction ${activity.txHash}: a run's member draws the row's own evidence and its parties' lines, not another evidence or a figure`
+    );
   const shown =
     mode === 'participant' && participant ? { ...activity, participants: [participant] } : activity;
   const [namesOpen, setNamesOpen] = useState(false);
   const namesId = useId();
+  // a member's hash: a phone row's tight form below sm, so its evidence is one line at 360 and 390
+  // px (fix round 1, FAULT 2: inside the run's 30 px indent the row size broke the age off); the
+  // row size from sm
+  const memberHash = useTightBelowSm();
   const { actions, calls, errors } = activityDetails(activity, showScriptDetails, {
     open: namesOpen,
     onToggle: setNamesOpen,
@@ -1919,50 +2079,76 @@ export function ActivityRow({
       throw new Error(`transaction ${activity.txHash}: the activity row is not mounted`);
     setFit({ tx: activity.txHash, fits: headIsOneLine(article, activity.txHash) });
   }, [measured, fit, activity.txHash]);
-  const runs: DottedGroup[] = [
-    ...(actions.length === 0
+  const actionRuns =
+    actions.length === 0 ? [] : listed ? protocolRunSummary(listedActions, listedGroups) : inline;
+  const runs: DottedGroup[] = [...actionRuns, ...calls];
+  const count = headlineCount(groups, saying);
+  // a member's line: what the head says of this transaction alone, the count of the actions alike
+  // its title stands for and its actions' facts; the script code is its run's head's
+  const memberLine: DottedGroup[] = [
+    ...(count === undefined
       ? []
-      : listed
-        ? protocolRunSummary(listedActions, listedGroups)
-        : inline),
-    ...calls,
+      : [dottedGroup([`×${count}`], { role: 'headline-count', className: DETAIL })]),
+    ...actionRuns,
   ];
+  // a member's evidence, #block · hash · age, the hash its link to the transaction (the title was)
+  const memberEvidence = member && (
+    <RowEvidence
+      hash={activity.txHash}
+      blockNumber={activity.blockNumber}
+      timestamp={activity.timestamp}
+      poolStatus={activity.poolStatus}
+      timeAddedToPool={activity.timeAddedToPool}
+      age={age}
+      hashSize={memberHash}
+    />
+  );
+  const head = member ? (
+    // its first line: the evidence, and what it says of the transaction alone where it says any
+    memberLine.length > 0 && (
+      <EvidenceFirst role="row-head" evidence={memberEvidence}>
+        {/* a block, as a row's head-main is (a flex item there): its box is what is measured */}
+        <span id={namesId} data-role="head-main" className="block min-w-0">
+          <Dotted parts={memberLine} />
+        </span>
+      </EvidenceFirst>
+    )
+  ) : (
+    <ActivityRowHead
+      layout="line"
+      title={
+        <ActivityTitle activity={activity} headline={headline} mark={markOverride} count={count} />
+      }
+      // A caller's own evidence (block, address pages) carries its own tx link; then the
+      // headline stays text, which also keeps a headline with links of its own unnested.
+      href={evidence === undefined ? `/tx/${activity.txHash}` : undefined}
+      details={runs}
+      detailsId={namesId}
+      hash={activity.txHash}
+      blockNumber={activity.blockNumber}
+      timestamp={activity.timestamp}
+      showEvidence={showEvidence}
+      evidence={evidence}
+      poolStatus={activity.poolStatus}
+      timeAddedToPool={activity.timeAddedToPool}
+      age={age}
+      figure={figure}
+    />
+  );
   return (
     <RowArticle
       ref={articleRef}
-      data-feed-row={activity.txHash}
+      // a member is its run's child, not a row of the feed
+      data-feed-row={member ? undefined : activity.txHash}
+      data-run-member={member ? activity.txHash : undefined}
       // T7: the hash leaves the visible row; it is the row's hover (and the headline's link).
       // and the age beside it (consistency C3); the row shows the date on a historical list, the
       // age on a live one (PA-22)
       hash={activity.txHash}
       timestamp={activity.timestamp}
-      className={cn(ROW_CLASS, fresh && 'bg-jade/5', className)}
+      className={cn(member ? MEMBER_CLASS : ROW_CLASS, fresh && 'bg-jade/5', className)}
     >
-      <ActivityRowHead
-        layout="line"
-        title={
-          <ActivityTitle
-            activity={activity}
-            headline={headline}
-            mark={markOverride}
-            count={headlineCount(groups, saying)}
-          />
-        }
-        // A caller's own evidence (block, address pages) carries its own tx link; then the
-        // headline stays text, which also keeps a headline with links of its own unnested.
-        href={evidence === undefined ? `/tx/${activity.txHash}` : undefined}
-        details={runs}
-        detailsId={namesId}
-        hash={activity.txHash}
-        blockNumber={activity.blockNumber}
-        timestamp={activity.timestamp}
-        showEvidence={showEvidence}
-        evidence={evidence}
-        poolStatus={activity.poolStatus}
-        timeAddedToPool={activity.timeAddedToPool}
-        age={age}
-        figure={figure}
-      />
+      {head}
       {listed && (
         <ProtocolActionList
           actions={listedActions}
@@ -1975,6 +2161,8 @@ export function ActivityRow({
       {showParticipants && (
         <Participants
           participants={shown.participants}
+          // a member whose head says nothing of it: its evidence with its first party's line
+          evidence={member && head === false ? memberEvidence : undefined}
           txHash={activity.txHash}
           focusLockHash={focusLockHash}
           foldObjects={foldObjects}
@@ -2062,6 +2250,21 @@ export function activityTitleText(
 }
 
 /**
+ * How many of the members it counts a run looked into draws, its newest (the owner's ruling of
+ * 2026-12-08, "最多展开最新 6 笔"): six holds two rounds of the .bit time oracles (a round is three
+ * transactions in one block, about every 50 s; 192 of the 256 rows of the home feed's read measured
+ * that day) and every run of plain transfers of that read whole (22 runs of one row, 5 of two, 3 of
+ * three, 1 of four, 2 of five).
+ */
+export const RUN_MEMBER_LIMIT = 6;
+
+/** A member of a run looked into: its transaction, and its row in the member form. */
+export interface RunMember {
+  key: string;
+  node: ReactNode;
+}
+
+/**
  * A run of rows that did the same thing, folded (readability lane B4; the rule is
  * `lib/activity-runs.ts`, the owner's of Gate B): one row that says what its rows did and called —
  * the title, the scripts by the code they share (no row's args: those differ from row to row) —
@@ -2072,12 +2275,17 @@ export function activityTitleText(
  * fold control (`FoldToggle`: "all N transactions ↓", "fewer ↑"): it opens the ordinary rows in
  * place, under it, and folds them again, stays where it is in both states and keeps the focus.
  *
- * A feed that opens no run in place (the home feed, polish ruling 2: `ActivityRuns`'s `onward`)
- * gives `onward` instead: the count is a way onward to the whole list ("17 transactions →"), where
- * the same run stands folded by the same rule and opens; the run here is never open. There a kind
- * said once whose rows go on past the read and has members in whole blocks counts those and says
- * the whole blocks' window (`counted`, `span`, lane A6: "247 transactions in 56m 7s →"); one whose
- * every member lies in the read's cut block says "so far".
+ * A run looked into (the home feed, the owner's ruling of 2026-12-08: "为什么点击 folded "186
+ * transactions ... " 不是展开而是跳转到 activities 页面？很迷惑", then "往原地展开的方向思考", and "ok"
+ * to the proposal: the first press always opens; `↓` looks here, `→` leaves for the whole list)
+ * gives `members` instead: its toggle opens, under its count line and before its bottom rule, the
+ * newest of the members it counts, at most RUN_MEMBER_LIMIT, as its children (each drawn in the
+ * member form, `ActivityRow`'s `member`: its run's head says what they share), and, where it counts
+ * more, a last line that says how many more and is its one way onward, to the whole list (`onward`).
+ * Its count says "all" only where the list opens all of them: "12 transactions ↓". There a kind said
+ * once whose rows go on past the read and has members in whole blocks counts those and says the
+ * whole blocks' window (`counted`, `span`, lane A6: "247 transactions in 56m 7s ↓"); one whose every
+ * member lies in the read's cut block says "so far".
  */
 export function FoldedActivityRow({
   rows,
@@ -2132,7 +2340,7 @@ export function FoldedActivityRow({
    * board 11's ask 1 as recommended), which counts every row of its key counted, from the oldest
    * row to the newest. Its counts say it, in the window's words (`countWindowWords`: "247 transactions in
    * 56m 7s", "10 transactions in 1 block"), in place of "so far": with the window said they are
-   * whole, of it. Only on a run that is not final, on a feed that goes onward.
+   * whole, of it. Only on a run that is not final, on a feed that looks into its runs.
    */
   span?: CountWindow;
 } & (
@@ -2147,11 +2355,19 @@ export function FoldedActivityRow({
       onToggle: () => void;
     }
   | {
-      /** The whole list its count goes on to, where the run opens (the home feed's /activities). */
+      open: boolean;
+      onToggle: () => void;
+      /**
+       * The newest of the members it counts, at most RUN_MEMBER_LIMIT, newest first, each in its
+       * member form: opened, drawn under its count line as its children (the owner's ruling of
+       * 2026-12-08), each keyed by its transaction, so one that stays is not remounted as the list
+       * shifts.
+       */
+      members: readonly RunMember[];
+      /** Where the members it counts and does not draw stand: the whole list (/activities). */
       onward: string;
     }
 )) {
-  const open = 'onward' in way ? false : way.open;
   const first = rows[0];
   if (rows.length < 2)
     throw new Error(`transaction ${first?.txHash}: a folded run holds at least two rows`);
@@ -2177,12 +2393,24 @@ export function FoldedActivityRow({
     throw new Error(
       `transaction ${first.txHash}: a run that counts ${counted} of its ${rows.length} rows says the window they are counted in`
     );
-  if (span !== undefined && (final || !('onward' in way)))
+  const looked = 'members' in way;
+  if (span !== undefined && (final || !looked))
     throw new Error(
-      `transaction ${first.txHash}: a run's window is said of a run that goes on past the read, on a feed that goes onward`
+      `transaction ${first.txHash}: a run's window is said of a run that goes on past the read, on a feed that looks into its runs`
     );
+  // a run looked into draws the newest of the members it counts, which are its first rows
+  const members = looked ? way.members : [];
+  if (looked) {
+    const drawn = Math.min(RUN_MEMBER_LIMIT, counted);
+    if (members.length !== drawn || members.some((m, i) => m.key !== rows[i].txHash))
+      throw new Error(
+        `transaction ${first.txHash}: a run looked into draws its newest ${drawn} counted members, not ${members.map((m) => m.key).join(', ')}`
+      );
+  }
+  const more = looked ? counted - members.length : 0;
   const [namesOpen, setNamesOpen] = useState(false);
   const namesId = useId();
+  const membersId = useId();
   // the script code is the same on every row of a run: the first row's recognised codes and calls,
   // by name, are the run's (with no row's count or args), by a row's head's one rule
   // (`headScripts`): "Token transfer · sUDT"
@@ -2197,29 +2425,19 @@ export function FoldedActivityRow({
   // a count with its window says which rows it is of, whole (lane A6)
   const soFar = final || span !== undefined ? '' : ' so far';
   const transactions = `${formatCount(counted, 'transaction')}${soFar}`;
-  const toggle =
-    'onward' in way ? (
-      // the count, a way onward to the list where the run opens: "17 transactions →"; with its
-      // window, "247 transactions in 56m 7s →", the window one unit in its words (`countWindowWords`)
-      <Link href={way.onward} look="onward" data-role="run-onward">
-        {unitNode(transactions)}
-        {span !== undefined && (
-          <>
-            {' '}
-            <NoBreak data-role="run-window">{countWindowWords(span)}</NoBreak>
-          </>
-        )}
-      </Link>
-    ) : (
-      <FoldToggle
-        open={open}
-        count={rows.length}
-        singular="transaction"
-        soFar={!final}
-        controls={way.controls}
-        onToggle={way.onToggle}
-      />
-    );
+  // the count as a fact, opened: with its window, "247 transactions in 56m 7s", the window one
+  // unit in its words (`countWindowWords`)
+  const said = (
+    <>
+      {unitNode(transactions)}
+      {span !== undefined && (
+        <>
+          {' '}
+          <NoBreak data-role="run-window">{countWindowWords(span)}</NoBreak>
+        </>
+      )}
+    </>
+  );
   return (
     <article
       data-role="activity-run"
@@ -2249,14 +2467,67 @@ export function FoldedActivityRow({
             are unread (the lead's finding), and is of the window where the run says one (lane A6). */}
         <Dotted
           parts={[
-            toggle,
-            open && transactions,
+            // its words are the fold's own: "all" only where it opens all it counts, the window
+            // or "so far" where its count has one (the owner's ruling of 2026-12-08)
+            <FoldToggle
+              key="toggle"
+              open={way.open}
+              count={counted}
+              singular="transaction"
+              soFar={soFar !== ''}
+              span={span}
+              part={more > 0}
+              controls={looked ? membersId : way.controls}
+              onToggle={way.onToggle}
+            />,
+            way.open && said,
             senders !== null && `${formatCount(senders, 'sender')}${soFar}`,
             // the tokens its rows moved, by their type script (ruling 6 of gate P), one too
             tokens !== null && `${formatCount(tokens, 'token')}${soFar}`,
           ]}
         />
       </div>
+      {looked && (
+        // the members, children of the run's row: under its count line, before its bottom rule,
+        // indented to the count line's 18 px, one hairline in the row rule's ink down their left
+        <div
+          id={membersId}
+          data-role="run-members"
+          hidden={!way.open}
+          className="border-row-rule ml-[18px] border-l"
+        >
+          {way.open && (
+            <>
+              <ol
+                aria-label={
+                  more > 0
+                    ? `the newest ${groupCount(members.length)} of ${countWords(transactions, span)}`
+                    : `the ${countWords(transactions, span)}`
+                }
+                className="m-0 list-none p-0"
+              >
+                {members.map((m) => (
+                  <li key={m.key}>{m.node}</li>
+                ))}
+              </ol>
+              {more > 0 && (
+                // the run's one way onward: the members it counts and does not draw, in the whole
+                // list, with the count's own "so far" where it has one
+                <div data-role="run-more" className="text-small leading-row py-1 pl-3">
+                  <Link href={way.onward} look="onward">
+                    {unitNode(`${groupCount(more)} more${soFar}`)}
+                  </Link>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </article>
   );
+}
+
+/** A count's words for a reader, its window's words after it where it has one. */
+function countWords(transactions: string, span: CountWindow | undefined): string {
+  return span === undefined ? transactions : `${transactions} ${countWindowWords(span)}`;
 }

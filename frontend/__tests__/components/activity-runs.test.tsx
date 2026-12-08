@@ -1185,7 +1185,9 @@ describe('a run whose count is not final (older rows unread)', () => {
 // - ruling 3: on an asset's own feed, a row that moved that asset (`movedAsset`) is never folded,
 //   and the rows around it that did not move it fold as before;
 // - ruling 2: the home feed reads more rows than it draws and draws its first runs (`maxRuns`), a
-//   run one row, whose count goes on to /activities (`onward`) instead of opening in place.
+//   run one row. Its count went on to /activities instead of opening in place; the owner's ruling
+//   of 2026-12-08 overturned that: the home feed looks into a run (`lookInto`), its count the fold's
+//   toggle, which opens the run's newest members as its children, the rest one way onward.
 describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
   const asRows = (rows: GlobalActivity[], moved: readonly string[] = []) =>
     rows.map((a) => ({
@@ -1195,6 +1197,7 @@ describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
       title: <ActivityTitle activity={a} />,
       movedAsset: moved.includes(a.txHash),
       row: <ActivityRow activity={a} />,
+      member: <ActivityRow activity={a} member />,
     }));
   /** Each part the feed draws, a row by its transaction, a folded run by its count. */
   const parts = () =>
@@ -1260,35 +1263,60 @@ describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
     ).toThrow('a feed draws a positive whole number of runs, not 0');
   });
 
-  it('onward: a run’s count goes on to the list, and the run never opens in place', () => {
-    render(<ActivityRuns more={false} onward="/activities" rows={asRows(oracles(1, 3))} />);
+  // Re-pinned on purpose and renamed (the owner's ruling of 2026-12-08: the home feed's count opens
+  // the run in place, looked into; it was "onward: a run’s count goes on to the list, and the run
+  // never opens in place", the count a `run-onward` link to /activities and no button)
+  it('looked into: its count is the fold’s toggle, which opens its newest six members under it, the rest one way onward', async () => {
+    const user = userEvent.setup({ advanceTimers: () => {} });
+    const rows = oracles(1, 8);
+    render(<ActivityRuns more={false} lookInto={{ onward: '/activities' }} rows={asRows(rows)} />);
     const run = document.querySelector('[data-role="activity-run"]') as HTMLElement;
-    const onward = within(run).getByRole('link', { name: /^3\stransactions$/ });
+    // the count is no link: it opens a part of the run, so it says no "all"
+    expect(within(run).queryByRole('link', { name: /transactions/ })).toBeNull();
+    const toggle = within(run).getByRole('button', { name: /^8\stransactions ↓$/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const list = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(run).toContainElement(list);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(run.querySelector('[data-role="run-count"]')).toHaveTextContent(
+      /^fewer ↑ · 8 transactions · 1 sender$/
+    );
+    // its newest six, in its own row, as members: no row of the feed is drawn
+    const members = [...list.querySelectorAll('article[data-run-member]')];
+    expect(members.map((m) => m.getAttribute('data-run-member'))).toEqual(
+      rows.slice(0, 6).map((a) => a.txHash)
+    );
+    expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(0);
+    // the rest: its one way onward, celadon, its arrow held to its last word
+    const onward = within(list).getByRole('link', { name: /^2 more$/ });
     expect(onward).toHaveAttribute('href', '/mainnet/activities');
-    expect(onward).toHaveAttribute('data-role', 'run-onward');
-    // the way onward's look: celadon, its arrow held to its last word
     expect(onward).toHaveClass('text-jade');
     expect(onward.lastElementChild!.textContent).toBe(' →');
-    expect(within(run).queryByRole('button')).toBeNull();
-    expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(0);
+    await user.click(toggle);
+    expect(list.querySelectorAll('article')).toHaveLength(0);
   });
 
-  it('onward: says so far where the count is not final', () => {
-    render(<ActivityRuns more onward="/activities" rows={asRows(oracles(1, 2))} />);
-    expect(screen.getByRole('link', { name: /^2\stransactions so far$/ })).toBeInTheDocument();
+  // Re-pinned on purpose and renamed (the owner's ruling of 2026-12-08; it was "onward: says so
+  // far where the count is not final", of the link)
+  it('looked into: says so far where the count is not final', () => {
+    render(<ActivityRuns more lookInto={{ onward: '/activities' }} rows={asRows(oracles(1, 2))} />);
+    expect(screen.getByRole('button', { name: /^2\stransactions so far ↓$/ })).toBeInTheDocument();
   });
 
   // On /activities a row the reader has before them whole that a new row joins starts a run drawn
-  // open (B4 fix round). A feed that opens nothing in place folds it: its row count stays.
-  it('onward: a new row that joins a row drawn whole folds them, the run lit as its row is', () => {
+  // open (B4 fix round). A feed that looks into its runs folds it: only the reader opens a run.
+  // Re-pinned on purpose and renamed (the owner's ruling of 2026-12-08: the count is the fold's
+  // toggle, "all 2 transactions ↓"; it was "onward: …", the count "2 transactions →")
+  it('looked into: a new row that joins a row drawn whole folds them, the run lit as its row is', () => {
     const [newer, older] = oracles(1, 2);
     const feed = (rows: ReturnType<typeof asRows>) => (
-      <ActivityRuns more={false} onward="/activities" maxRuns={8} rows={rows} />
+      <ActivityRuns more={false} lookInto={{ onward: '/activities' }} maxRuns={8} rows={rows} />
     );
     const { rerender } = render(feed(asRows([older, transfer])));
     expect(parts()).toEqual(['row 02', 'row 99']);
     rerender(feed(asRows([newer, older, transfer]).map((r, i) => ({ ...r, fresh: i === 0 }))));
-    expect(parts()).toEqual(['run of 2: 2 transactions → · 1 sender', 'row 99']);
+    expect(parts()).toEqual(['run of 2: all 2 transactions ↓ · 1 sender', 'row 99']);
     expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('bg-jade/5');
   });
 });
@@ -1308,6 +1336,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       activity: a,
       title: <ActivityTitle activity={a} />,
       row: <ActivityRow activity={a} />,
+      member: <ActivityRow activity={a} member />,
     }));
   /** Each part drawn: a folded run by its count and its words, a row by its transaction. */
   const parts = () =>
@@ -1336,7 +1365,9 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   // A run of consecutive rows goes on past the rows read only when it ends at their end; a run of a
   // kind said once may always go on. Re-pinned on purpose and renamed (lane A6: a kind said once
   // says the rows' window, here 10 gaps of 8 s, in place of "so far"; it was "… beside the kinds
-  // said once, each run so far only where it may go on").
+  // said once, each run so far only where it may go on"). Re-pinned on purpose again (the owner's
+  // ruling of 2026-12-08: the count is the fold's toggle, "↓", "all" where it opens every member
+  // and the count is final with no window; it was a way onward, "→").
   it('folds transfers with their neighbours beside the kinds said once, which say the rows’ window; a run of them so far only where it may go on', () => {
     // transfer × 3, oracle × 2, script, transfer, oracle × 2, transfer × 2
     const read = kindsRead(NOW, 'TTTOOCTOOTT');
@@ -1344,7 +1375,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       <ActivityRuns
         age
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={read.length}
         saidOnce={routine}
         rows={asRows(read)}
@@ -1352,25 +1383,26 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     );
     expect(parts()).toEqual([
       // three transfers one after another: ended by the oracle after them, whole
-      'run of 3: 3 transactions → · 3 senders',
-      'run of 4: 4 transactions in 1m 20s → · 3 senders',
+      'run of 3: all 3 transactions ↓ · 3 senders',
+      'run of 4: 4 transactions in 1m 20s ↓ · 3 senders',
       `row ${read[5].txHash}`,
       `row ${read[6].txHash}`,
       // the last two rows read: older rows may go on with them
-      'run of 2: 2 transactions so far → · 2 senders so far',
+      'run of 2: 2 transactions so far ↓ · 2 senders so far',
     ]);
   });
 
   // Re-pinned on purpose and renamed (lane A6: every kind is said once here, so every run says the
   // rows' window, 7 gaps of 8 s, in place of "so far"; it was "…; every run so far while older rows
-  // stand").
+  // stand"). Re-pinned on purpose again (the owner's ruling of 2026-12-08: the fold's toggle, "↓";
+  // it was "→").
   it('joins a key’s runs into one row where its newest stands; every run says the rows’ window while older rows stand', () => {
     // a live feed's age, as the home feed draws it
     render(
       <ActivityRuns
         age
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={block.length}
         saidOnce={every}
         rows={asRows(block)}
@@ -1378,9 +1410,9 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     );
     expect(parts()).toEqual([
       // the oracles' rows 0, 1, 3, 4 and 5, by its three oracles
-      'run of 5: 5 transactions in 56s → · 3 senders',
+      'run of 5: 5 transactions in 56s ↓ · 3 senders',
       // the transfers' rows 2 and 7, each from its own sender
-      'run of 2: 2 transactions in 56s → · 2 senders',
+      'run of 2: 2 transactions in 56s ↓ · 2 senders',
       `row ${block[6].txHash}`,
     ]);
     // each run's head is its newest row's: the oracles' row 0, the transfers' row 2
@@ -1393,19 +1425,21 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     ]);
   });
 
+  // Re-pinned on purpose (the owner's ruling of 2026-12-08: the fold's toggle, "all … ↓" where it
+  // opens every member and the count is final; it was "… →")
   it('counts each run whole when the rows given are every row there is', () => {
     render(
       <ActivityRuns
         more={false}
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={block.length}
         saidOnce={every}
         rows={asRows(block)}
       />
     );
     expect(parts()).toEqual([
-      'run of 5: 5 transactions → · 3 senders',
-      'run of 2: 2 transactions → · 2 senders',
+      'run of 5: all 5 transactions ↓ · 3 senders',
+      'run of 2: all 2 transactions ↓ · 2 senders',
       `row ${block[6].txHash}`,
     ]);
   });
@@ -1415,7 +1449,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     render(
       <ActivityRuns
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={read.length}
         saidOnce={every}
         maxRuns={3}
@@ -1430,15 +1464,18 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   // Lane A6 (the owner's ruling on board 11's ask 1, as recommended): while older rows stand past
   // the rows given, a kind said once counts all its rows given, so its counts are of their window,
   // which it says in place of "so far" (a run of consecutive rows at the rows' end still says "so
-  // far": its rows stand together, and older ones may go on with them).
-  it('says the window of the rows given on a kind said once, in place of so far', () => {
+  // far": its rows stand together, and older ones may go on with them). Re-pinned on purpose (the
+  // owner's ruling of 2026-12-08: the count is the fold's toggle, its window in its words, and the
+  // window a unit of the count's fact once the run is open; it was a way onward, "→", the window a
+  // unit inside the link).
+  it('says the window of the rows given on a kind said once, in place of so far', async () => {
     // transfer, oracle, transfer × 2, oracle, transfer: rows 8 s apart, the six spanning 40 s
     const read = kindsRead(NOW, 'TOTTOT');
     render(
       <ActivityRuns
         age
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={read.length}
         saidOnce={routine}
         rows={asRows(read)}
@@ -1447,14 +1484,14 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     expect(parts()).toEqual([
       `row ${read[0].txHash}`,
       // rows 1 and 4, one oracle's (the three take turns by the row's place)
-      'run of 2: 2 transactions in 40s → · 1 sender',
-      'run of 2: 2 transactions → · 2 senders',
+      'run of 2: 2 transactions in 40s ↓ · 1 sender',
+      'run of 2: all 2 transactions ↓ · 2 senders',
       `row ${read[5].txHash}`,
     ]);
+    const toggle = screen.getByRole('button', { name: /^2\stransactions in 40s ↓$/ });
+    await userEvent.setup({ advanceTimers: () => {} }).click(toggle);
     expect(
-      screen
-        .getByRole('link', { name: /^2\stransactions in 40s$/ })
-        .querySelector('[data-role="run-window"]')
+      toggle.closest('[data-role="run-count"]')!.querySelector('[data-role="run-window"]')
     ).toHaveTextContent(/^in 40s$/);
   });
 
@@ -1470,7 +1507,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     render(
       <ActivityRuns
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={rows.length}
         saidOnce={routine}
         rows={rows}
@@ -1485,14 +1522,15 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   // purpose (lane A6's third fix round, the lead's decision: one rule a KIND, not a state a read): it
   // says how many of its rows, from the newest, lie in whole blocks (`wholeRows`; every render above
   // gives all of them); the rest are the read's cut block. A kind with no member in whole blocks
-  // says "so far", as main's does, and no window.
+  // says "so far", as main's does, and no window. Re-pinned on purpose (the owner's ruling of
+  // 2026-12-08: the fold's toggle, "↓"; it was "→").
   it('says so far, and no window, where a kind’s members all lie in the read’s cut block', () => {
     const read = kindsRead(NOW, 'TOTTOT');
     render(
       <ActivityRuns
         age
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={0}
         saidOnce={routine}
         rows={asRows(read)}
@@ -1500,8 +1538,8 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     );
     expect(parts()).toEqual([
       `row ${read[0].txHash}`,
-      'run of 2: 2 transactions so far → · 1 sender so far',
-      'run of 2: 2 transactions → · 2 senders',
+      'run of 2: 2 transactions so far ↓ · 1 sender so far',
+      'run of 2: all 2 transactions ↓ · 2 senders',
       `row ${read[5].txHash}`,
     ]);
     expect(document.querySelector('[data-role="run-window"]')).toBeNull();
@@ -1510,7 +1548,14 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   it('refuses a kind said once on rows that do not say how many lie in whole blocks', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
-      render(<ActivityRuns more onward="/activities" saidOnce={every} rows={asRows(block)} />)
+      render(
+        <ActivityRuns
+          more
+          lookInto={{ onward: '/activities' }}
+          saidOnce={every}
+          rows={asRows(block)}
+        />
+      )
     ).toThrow(
       'a feed that says a kind once says how many of its rows lie in whole blocks, not undefined'
     );
@@ -1518,7 +1563,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       render(
         <ActivityRuns
           more
-          onward="/activities"
+          lookInto={{ onward: '/activities' }}
           wholeRows={block.length + 1}
           saidOnce={every}
           rows={asRows(block)}
@@ -1532,14 +1577,15 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   // Lane A6's third fix round (the lead's decision): a row that states one fact is drawn wherever it
   // was read; only a count that names a window is held to the window. The fold is main's: every row
   // given. A kind with members in whole blocks counts those (and its senders over them) and says the
-  // window; its members in the cut block stay members of its row, not counted.
+  // window; its members in the cut block stay members of its row, not counted. Re-pinned on purpose
+  // (the owner's ruling of 2026-12-08: the fold's toggle, "↓"; it was "→").
   it('counts a kind’s members in whole blocks and holds its members in the cut block, uncounted', () => {
     // oracle, oracle, transfer, oracle | cut block: oracle (another oracle's), oracle
     const read = kindsRead(NOW, 'OOTOOO');
     render(
       <ActivityRuns
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={4}
         saidOnce={routine}
         rows={asRows(read)}
@@ -1549,17 +1595,69 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     expect(runLengths()).toEqual([5, 1]);
     // three counted, in the window of the whole blocks: rows 0 to 3, 3 gaps of 8 s
     expect(parts()).toEqual([
-      'run of 5: 3 transactions in 24s → · 2 senders',
+      'run of 5: 3 transactions in 24s ↓ · 2 senders',
       `row ${read[2].txHash}`,
     ]);
   });
 
-  it('refuses to join runs on a feed that opens runs in place: their rows do not stand together', () => {
+  // The owner's ruling of 2026-12-08: a run looked into draws the newest of the members it COUNTS
+  // (`kindCount`): its members in whole blocks where it counts those, never its members in the
+  // read's cut block, which its count does not stand for; where it draws all it counts, no more line.
+  it('looked into, draws the members a kind counts, not its members in the read’s cut block', async () => {
+    const user = userEvent.setup({ advanceTimers: () => {} });
+    // oracle, oracle, transfer, oracle | cut block: oracle, oracle
+    const read = kindsRead(NOW, 'OOTOOO');
+    render(
+      <ActivityRuns
+        more
+        lookInto={{ onward: '/activities' }}
+        wholeRows={4}
+        saidOnce={routine}
+        rows={asRows(read)}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /^3\stransactions in 24s ↓$/ }));
+    const run = document.querySelector('[data-role="activity-run"]') as HTMLElement;
+    expect(run).toHaveAttribute('data-run-count', '5');
+    expect(
+      [...run.querySelectorAll('article[data-run-member]')].map((m) =>
+        m.getAttribute('data-run-member')
+      )
+    ).toEqual([0, 1, 3].map((n) => read[n].txHash));
+    expect(run.querySelector('[data-role="run-more"]')).toBeNull();
+  });
+
+  it('looked into, refuses in its place a member the feed gave no member form', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = userEvent.setup({ advanceTimers: () => {} });
+    const read = kindsRead(NOW, 'OOO');
+    render(
+      <ActivityRuns
+        more={false}
+        lookInto={{ onward: '/activities' }}
+        wholeRows={read.length}
+        saidOnce={every}
+        rows={asRows(read).map((r, i) => (i === 1 ? { ...r, member: undefined } : r))}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /^all 3\stransactions ↓$/ }));
+    // the other two are drawn; the one with no member form says why, in its place
+    expect(document.querySelectorAll('article[data-run-member]')).toHaveLength(2);
+    expect(screen.getByTestId('activity-read-error')).toHaveTextContent(
+      `transaction ${read[1].txHash}: a run looked into draws its members, and the feed gave this row no member form`
+    );
+  });
+
+  // Re-pinned on purpose and renamed (the owner's ruling of 2026-12-08: the home feed opens a run in
+  // place, looked into, its members its children; what stays refused is a joined run opened to rows
+  // of the feed. It was "refuses to join runs on a feed that opens runs in place: …", "… opens none
+  // in place: …")
+  it('refuses to join runs on a feed that opens runs to its rows: their rows do not stand together', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
       render(<ActivityRuns more={false} saidOnce={every} rows={asRows(block)} />)
     ).toThrow(
-      'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
+      'a feed that joins a key’s runs opens none to rows of the feed: a joined run’s rows do not stand together in time, so it looks into them'
     );
   });
 
