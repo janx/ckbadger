@@ -12,7 +12,10 @@ import { ActivityRow } from '@/components/activity/activity-row';
 import { feedSamples, latestActivities } from '@/__tests__/msw/fixtures/home';
 import { liveDotbitRegistrations } from '@/__tests__/msw/fixtures/live-feed-rows';
 import { kindsRead } from '@/__tests__/utils/alternating-kinds';
+import { activityRead } from '@/__tests__/utils/activity-read';
+import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { formatTimeAgo } from '@/lib/utils';
+import type { ParticipantInfo } from '@/lib/api';
 
 const NOW = Date.parse('2026-12-08T08:00:00Z');
 
@@ -20,6 +23,46 @@ const NOW = Date.parse('2026-12-08T08:00:00Z');
 const oracle = () => kindsRead(NOW, 'O')[0];
 /** The home fixture's DAO deposit: 102 CKB deposited, two parties. */
 const deposit = latestActivities[1];
+
+/**
+ * A plain transfer of two parties whose lines are wide (an amount of seven digits and its occupied
+ * bytes each): on the page, at 1440 px, the first party's line could not hold the evidence beside it
+ * (fix round 1, FAULT 1).
+ */
+const wideTransfer = () => {
+  const party = (
+    seed: string,
+    ckbDelta: string,
+    usedDelta: string,
+    sent: boolean
+  ): ParticipantInfo => ({
+    address: seededAddress(seed),
+    lockHash: `0x${seed.padStart(64, '0')}`,
+    lockHashPrefix: null,
+    lockKind: 'Default Lock',
+    roles: [],
+    tags: 0,
+    sent,
+    ckbDelta,
+    usedDelta,
+    itemDeltas: [],
+  });
+  return activityRead({
+    txHash: `0x54ae44ea${'ab'.repeat(25)}8e67ea`,
+    blockNumber: 21_206_237,
+    txIndex: 2,
+    timestamp: String(NOW - 480_000),
+    isCellbase: false,
+    protocolActions: [],
+    typeCalls: [],
+    lockCalls: [],
+    recognizedTypes: [],
+    participants: [
+      party('fqtzgrtw', '-608104100000000', '-6100000000', true),
+      party('mcyy9v3v', '608104099990000', '6100000000', false),
+    ],
+  });
+};
 
 /** The member, drawn as the home feed draws it: a live feed's age. */
 const member = (activity: Parameters<typeof ActivityRow>[0]['activity']) =>
@@ -50,11 +93,21 @@ describe('a run’s member draws its row but the title’s words (ruling of 2026
     );
   });
 
-  it('says #block · hash · age at the right of its first line, the hash its link to the transaction', () => {
+  // Re-pinned on purpose and renamed (fix round 1, FAULT 1: the evidence is the member's first line,
+  // first in the document, beside what the line says only where both fit; it was "says #block ·
+  // hash · age at the right of its first line, …", an item after the line's words with ml-auto,
+  // which wrapped under them)
+  it('says #block · hash · age first on its first line, the hash its link to the transaction', () => {
     const article = member(deposit);
     const head = article.querySelector('[data-role="row-head"]') as HTMLElement;
     const evidence = head.querySelector('[data-role="evidence"]') as HTMLElement;
-    expect(evidence).toHaveClass('ml-auto', 'text-small');
+    // the line's first part: the evidence, then what the line says
+    expect(head.firstElementChild).toBe(evidence);
+    expect(
+      evidence.compareDocumentPosition(head.querySelector('[data-role="head-main"]')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(evidence).toHaveClass('text-small');
     expect(evidence).toHaveTextContent(
       new RegExp(
         `^#20,819,141 · 0x02ababab…abab01 · ${formatTimeAgo(deposit.timestamp!, Date.now())}$`
@@ -85,11 +138,17 @@ describe('a run’s member draws its row but the title’s words (ruling of 2026
     const lines = article.querySelectorAll('[data-role="participant"]');
     expect(lines).toHaveLength(1);
     const line = lines[0] as HTMLElement;
-    // who, how much (the fee it paid), and at its right where and when
+    // who, how much (the fee it paid), and where and when: the evidence first on the member's
+    // first line, beside the party's line (re-pinned on purpose, fix round 1, FAULT 1: it was an
+    // item at the end of the party's own line, `ml-auto`, which wrapped under the line)
     expect(line.querySelector('[data-party]')).not.toBeNull();
     expect(line.querySelector('[data-role="ckb"]')).toHaveAttribute('data-fee', 'true');
-    const evidence = line.querySelector('[data-role="evidence"]') as HTMLElement;
-    expect(evidence).toHaveClass('ml-auto', 'text-small', 'leading-row');
+    const first = article.querySelector('[data-role="first-line"]') as HTMLElement;
+    expect(first).toContainElement(line);
+    const evidence = first.querySelector('[data-role="evidence"]') as HTMLElement;
+    expect(line).not.toContainElement(evidence);
+    expect(first.firstElementChild).toBe(evidence);
+    expect(evidence).toHaveClass('text-small', 'leading-row');
     expect(evidence).toHaveTextContent(/^#21,000,000 · 0x00000000…0a1700 · 38s ago$/);
     expect(within(evidence).getByRole('link', { name: '0x00000000…0a1700' })).toHaveAttribute(
       'href',
@@ -141,24 +200,81 @@ describe('a run’s member draws its row but the title’s words (ruling of 2026
     expect(article).toHaveAttribute('title', `${call.txHash} · 38s ago`);
   });
 
-  it('below sm, stands its evidence on the line under its first line, as a row’s', () => {
+  // Re-pinned on purpose and renamed (fix round 1, FAULTS 1 and 2: below sm the evidence is the
+  // member's first line, what it says under it, a phone row's order less the head; and its hash the
+  // tight form a phone row writes, so the evidence is one line at 360 and 390 px. It was "below sm,
+  // stands its evidence on the line under its first line, as a row’s", the hash at the row size,
+  // which broke the age onto a line of its own)
+  it('below sm, makes its evidence its first line, the hash tight, what it says under it', () => {
     atViewportWidth(390);
     const withHead = member(deposit);
     const head = withHead.querySelector('[data-role="row-head"]') as HTMLElement;
-    expect(head).toHaveTextContent(/^102 CKB locked$/);
-    const under = withHead.querySelector('[data-role="evidence"]') as HTMLElement;
-    expect(head.contains(under)).toBe(false);
-    expect(head.compareDocumentPosition(under) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the evidence's one drawing at every width (TxRow's, a row's): the hash at its row size
-    expect(under).toHaveTextContent(/^#20,819,141 · 0x02ababab…abab01 · /);
+    const evidence = head.querySelector('[data-role="evidence"]') as HTMLElement;
+    expect(head.firstElementChild).toBe(evidence);
+    // a line of its own: the whole of its row below sm, its natural width from sm
+    expect(evidence).toHaveClass('basis-full', 'sm:basis-auto');
+    expect(evidence).toHaveTextContent(/^#20,819,141 · 0x02ab…ab01 · /);
+    expect(head.querySelector('[data-role="head-main"]')).toHaveTextContent(/^102 CKB locked$/);
     const oneLine = member(oracle());
-    const line = oneLine.querySelector('[data-role="participant"]') as HTMLElement;
-    const partyLine = line.querySelector('[data-role="party-line"]') as HTMLElement;
-    const evidence = line.querySelector('[data-role="evidence"]') as HTMLElement;
-    expect(partyLine.contains(evidence)).toBe(false);
+    const first = oneLine.querySelector('[data-role="first-line"]') as HTMLElement;
+    const own = first.querySelector('[data-role="evidence"]') as HTMLElement;
+    expect(first.firstElementChild).toBe(own);
+    expect(own).toHaveClass('basis-full', 'sm:basis-auto');
+    expect(own).toHaveTextContent(/^#21,000,000 · 0x0000…1700 · /);
     expect(
-      partyLine.compareDocumentPosition(evidence) & Node.DOCUMENT_POSITION_FOLLOWING
+      own.compareDocumentPosition(first.querySelector('[data-role="party-line"]')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+
+  // Fix round 1, FAULT 1 (the lead's look at 1440, 640 and 390 px): a transfer member's first party
+  // line could not hold the evidence beside it, so the evidence wrapped under it and stood between
+  // the transfer's two parties. The evidence is never between a member's lines: it is the member's
+  // first line. jsdom lays nothing out, so this pins the structure and the wrapping rule: the
+  // evidence first in the document, sharing a wrapping row with the first party's line alone, the
+  // row laid from its right (`flex-row-reverse flex-wrap`): beside the line where both fit, on a
+  // line of its own above it, at the right edge, where they do not. The page shows the rest.
+  it('draws a member of two parties with its evidence first, never between its parties', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    const article = member(wideTransfer());
+    const lines = [...article.querySelectorAll('[data-role="participant"]')];
+    expect(lines).toHaveLength(2);
+    const evidences = article.querySelectorAll('[data-role="evidence"]');
+    expect(evidences).toHaveLength(1);
+    const [evidence] = evidences;
+    // before both parties in the document
+    for (const line of lines)
+      expect(
+        evidence.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    // its row holds the first party's line and nothing more: the second follows the row
+    const first = article.querySelector('[data-role="first-line"]') as HTMLElement;
+    expect(first).toContainElement(lines[0] as HTMLElement);
+    expect(first).not.toContainElement(lines[1] as HTMLElement);
+    expect(first.firstElementChild).toBe(evidence);
+    // the wrapping rule: a row laid from the right, wrapping, the evidence at its natural width from
+    // sm, the line growing into the room it leaves
+    expect(first).toHaveClass('flex', 'flex-row-reverse', 'flex-wrap');
+    expect(evidence).toHaveClass('sm:basis-auto');
+    expect(lines[0].closest('[data-role="first-content"]')).toHaveClass('grow', 'min-w-0');
+    // from sm the hash is the row form
+    expect(evidence).toHaveTextContent(/^#21,206,237 · 0x54ae44ea…8e67ea · 8m ago$/);
+  });
+
+  // Fix round 1, FAULT 1, the same rule for a member whose line says something of it (its actions'
+  // facts, its ×k): its evidence was an item after them, `ml-auto`, and where they were long it
+  // wrapped under them, between that line and the party lines. It is first on that line now.
+  it('keeps its evidence first where its line says much: never between that line and its parties', () => {
+    const article = member(liveDotbitRegistrations);
+    const head = article.querySelector('[data-role="row-head"]') as HTMLElement;
+    const evidence = head.querySelector('[data-role="evidence"]') as HTMLElement;
+    expect(head.firstElementChild).toBe(evidence);
+    expect(head).toHaveClass('flex', 'flex-row-reverse', 'flex-wrap');
+    expect(article.querySelectorAll('[data-role="evidence"]')).toHaveLength(1);
+    for (const line of article.querySelectorAll('[data-role="participant"]'))
+      expect(
+        evidence.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
   });
 
   it('refuses another evidence or a figure: its first line carries its own', () => {

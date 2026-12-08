@@ -479,6 +479,82 @@ describe('foldRuns: a kind said once beside the consecutive fold (ruling on ask 
   });
 });
 
+// Fix round 1 of the owner's ruling of 2026-12-08 (the lead's watch of the page under the poll,
+// 1440 px, 105 s, two runs open: one poll brought each open kind a new member, and its 385 px block
+// leapt 400 px to the top while the block the reader had before them dropped 318 px). While the
+// reader has a kind said once open, its run is HELD: it stands where the row it is held at stands
+// (the member it had newest when the reader opened it), not where its newest member stands now; its
+// members are still every row of its key, newest first. Where that row is not among the rows given
+// (it left the read), every row given is newer: the run stands last. A consecutive run, and a kind
+// not held, stand as before.
+describe('foldRuns: a kind said once held where the reader opened it (2026-12-08, fix round 1)', () => {
+  const key = (row: string) => row[0];
+  // "t" rows are transfers, folded consecutively; every other key is said once
+  const routine = (row: string) => row[0] !== 't';
+  const fold = (rows: string[], at: Record<string, string>, alone?: (row: string) => boolean) =>
+    foldRuns(rows, key, alone, {
+      saidOnce: routine,
+      held: { at: new Map(Object.entries(at)), id: (row) => row },
+    });
+
+  it('stands a held kind where the row it is held at stands, its newer members in it', () => {
+    // a2 was the kind's newest when the reader opened it; t1 came in over it, then a3
+    expect(fold(['a3', 't1', 'a2', 't2', 'b1'], { a: 'a2' })).toEqual([
+      ['t1'],
+      ['a3', 'a2'],
+      ['t2'],
+      ['b1'],
+    ]);
+    // not held, it stands at its newest, as before
+    expect(fold(['a3', 't1', 'a2', 't2', 'b1'], {})).toEqual([
+      ['a3', 'a2'],
+      ['t1'],
+      ['t2'],
+      ['b1'],
+    ]);
+  });
+
+  it('keeps two held kinds in their order whatever new members each gains', () => {
+    // opened when the read was a2, b2, t1: a stood over b
+    expect(fold(['b3', 'a3', 'a2', 'b2', 't1'], { a: 'a2', b: 'b2' })).toEqual([
+      ['a3', 'a2'],
+      ['b3', 'b2'],
+      ['t1'],
+    ]);
+  });
+
+  it('stands a held kind last where the row it is held at is not among the rows given', () => {
+    expect(fold(['a3', 't1', 'b1', 't2'], { a: 'a1' })).toEqual([['t1'], ['b1'], ['t2'], ['a3']]);
+    // two such, in the order they are given
+    expect(fold(['b3', 'a3', 't1'], { a: 'a1', b: 'b1' })).toEqual([['t1'], ['a3'], ['b3']]);
+  });
+
+  it('leaves a consecutive run and a kind not held where they stood', () => {
+    expect(fold(['t1', 't2', 'b2', 'a2', 'b1', 't3', 'a1'], { a: 'a1' })).toEqual([
+      ['t1', 't2'],
+      ['b2', 'b1'],
+      ['t3'],
+      ['a2', 'a1'],
+    ]);
+  });
+
+  it('refuses a row it is held at that is no row of its run, naming the row', () => {
+    // a row of another kind
+    expect(() => fold(['a2', 'b1', 'a1'], { a: 'b1' })).toThrow(
+      'transaction b1: the run of a kind said once is held at it, and it is no row of that run'
+    );
+    // a transfer, folded with its neighbours
+    expect(() => fold(['a2', 't1', 'a1'], { a: 't1' })).toThrow(
+      'transaction t1: the run of a kind said once is held at it, and it is no row of that run'
+    );
+    // a row that stands alone
+    const moved = (row: string) => row.endsWith('*');
+    expect(() => fold(['a2', 'a1*'], { a: 'a1*' }, moved)).toThrow(
+      'transaction a1*: the run of a kind said once is held at it, and it is no row of that run'
+    );
+  });
+});
+
 // Polish 2026-11-27, the ruling on ask 3 as the owner approved it (the lead, to lane F2): on the home
 // feed one kind of ROUTINE activity is one row, and every other row keeps its place in time. A row
 // that only moved CKB is no routine kind: who moved how much is its whole content, the feed's

@@ -1667,3 +1667,168 @@ describe('the home feed opens a run in place, looked into (the owner’s ruling 
     expect(document.querySelectorAll('article[data-run-member]')).toHaveLength(4);
   });
 });
+
+// Fix round 1 of the owner's ruling of 2026-12-08 (the lead's watch of the page under the poll,
+// 1440 px, 105 s, two runs open). One poll brought each open kind a new member: the 385 px block
+// leapt 400 px to the top, the block the reader had before them dropped 318 px, a folded row 650
+// px. The proposal the owner approved said of this case "不行就改成展开期间保持原位", and it was 不行:
+// while the reader has a kind said once open, its run stands where the member it had newest when
+// they opened it stands, not where its newest member stands now. Its members, counts and head
+// follow the read; folded, it stands at its newest again; its anchor gone from the read, it stands
+// last. A consecutive run stands where its rows stand, as before.
+describe('an open run of a kind said once holds its place (2026-12-08, fix round 1)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * A row of the kind `letter`, as `kindsRead` spells it (every `C` the one script 1's call, so two
+   * are one kind), its seeds from `seed`, in block `block`, `ago` ms old, a hash of its own.
+   */
+  const row = (letter: string, seed: number, block: number, ago: number): GlobalActivity => ({
+    ...kindsRead(Date.now(), 'T'.repeat(seed) + letter)[seed],
+    txHash: `0x${(0xe00000 + seed).toString(16).padStart(64, '0')}`,
+    blockNumber: block,
+    timestamp: String(Date.now() - ago),
+  });
+  /** A read spelled newest first from block 21,000,000 down, 8 s apart from 20 s old. */
+  const spelled = (letters: string, seed: number) =>
+    [...letters].map((l, i) => row(l, seed + i, 21_000_000 - i, 20_000 + i * 8000));
+  /** The parts drawn: a run by its first member, a row by its transaction. */
+  const order = () =>
+    [...drawn()].map((p) =>
+      p.getAttribute('data-role') === 'activity-run'
+        ? `run ${p.querySelector('article[data-run-member]')?.getAttribute('data-run-member') ?? `folded ${p.getAttribute('data-run-count')}`}`
+        : `row ${p.getAttribute('data-feed-row')}`
+    );
+  const membersOf = (run: Element) =>
+    [...run.querySelectorAll('article[data-run-member]')].map((m) =>
+      m.getAttribute('data-run-member')
+    );
+  const feed = (read: () => GlobalActivity[]) => {
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read())));
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityFeed />
+      </QueryClientProvider>
+    );
+    return () => act(() => client.refetchQueries({ queryKey: ['latest-activities'] }));
+  };
+  const runOf = (toggle: HTMLElement) =>
+    toggle.closest('[data-role="activity-run"]') as HTMLElement;
+
+  it('holds an open kind where its newest stood when opened: a transfer over it stays over it, a new member enters its list', async () => {
+    const user = userEvent.setup();
+    const base = spelled('OOT', 0);
+    let read = base;
+    const poll = feed(() => read);
+    const toggle = await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ });
+    await user.click(toggle);
+    const run = runOf(toggle);
+    // a transfer comes in over it
+    const transfer = row('T', 10, 21_000_005, 9000);
+    read = [transfer, ...base];
+    await poll();
+    await waitFor(() => expect(order()[0]).toBe(`row ${transfer.txHash}`));
+    // then a new member of its kind, newer than the transfer
+    const call = row('O', 11, 21_000_006, 3000);
+    read = [call, transfer, ...base];
+    await poll();
+    await waitFor(() => expect(membersOf(run)[0]).toBe(call.txHash));
+    // it stays under the transfer, where it was
+    expect(order()).toEqual([
+      `row ${transfer.txHash}`,
+      `run ${call.txHash}`,
+      `row ${base[2].txHash}`,
+    ]);
+    expect(membersOf(run)).toEqual([call, base[0], base[1]].map((a) => a.txHash));
+    // its head says its newest member's time, true wherever it stands
+    expect(run.querySelector('[data-role="evidence"]')).toHaveTextContent(
+      `newest ${formatTimeAgo(call.timestamp, Date.now())}`
+    );
+    expect(document.activeElement).toBe(toggle);
+    // folded, it stands where its newest stands again
+    await user.click(toggle);
+    expect(order()).toEqual(['run folded 3', `row ${transfer.txHash}`, `row ${base[2].txHash}`]);
+    expect(drawn()[0]).toBe(run);
+  });
+
+  it('keeps two open kinds in their order when a poll brings each a new member', async () => {
+    const user = userEvent.setup();
+    // the oracles' calls at rows 0 and 2, script 1's at rows 1 and 3, then a transfer
+    const base = spelled('OCOCT', 20);
+    let read = base;
+    const poll = feed(() => read);
+    const [oracles, scripts] = await screen.findAllByRole('button', {
+      name: /^all 2\stransactions ↓$/,
+    });
+    await user.click(oracles);
+    await user.click(scripts);
+    const before = order();
+    expect(before).toEqual([
+      `run ${base[0].txHash}`,
+      `run ${base[1].txHash}`,
+      `row ${base[4].txHash}`,
+    ]);
+    // a new call of each, script 1's the newer: at their newest they would swap
+    const script = row('C', 30, 21_000_002, 2000);
+    const oracle = row('O', 31, 21_000_001, 3000);
+    read = [script, oracle, ...base];
+    await poll();
+    await waitFor(() => expect(membersOf(runOf(scripts))[0]).toBe(script.txHash));
+    expect(membersOf(runOf(oracles))[0]).toBe(oracle.txHash);
+    expect(order()).toEqual([
+      `run ${oracle.txHash}`,
+      `run ${script.txHash}`,
+      `row ${base[4].txHash}`,
+    ]);
+  });
+
+  it('stands an open kind last, still open, once the member it is held at leaves the read', async () => {
+    const user = userEvent.setup();
+    const base = spelled('OOT', 40);
+    let read = base;
+    const poll = feed(() => read);
+    await user.click(await screen.findByRole('button', { name: /^all 2\stransactions ↓$/ }));
+    // a read of newer rows only: every row read is newer than the one it is held at
+    read = [
+      row('O', 51, 21_000_004, 1000),
+      row('T', 50, 21_000_003, 2000),
+      row('O', 52, 21_000_002, 3000),
+      row('T', 53, 21_000_001, 4000),
+    ];
+    await poll();
+    await waitFor(() =>
+      expect(order()).toEqual([
+        `row ${read[1].txHash}`,
+        `row ${read[3].txHash}`,
+        `run ${read[0].txHash}`,
+      ])
+    );
+    const run = drawn()[2];
+    expect(within(run as HTMLElement).getByRole('button', { name: /^fewer ↑$/ })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(membersOf(run)).toEqual([read[0], read[2]].map((a) => a.txHash));
+  });
+
+  it('leaves a consecutive run where its rows stand, open or not', async () => {
+    const user = userEvent.setup();
+    // two transfers, then two oracle calls
+    const base = spelled('TTOO', 60);
+    let read = base;
+    const poll = feed(() => read);
+    // the transfers' run, then the oracles'
+    const [toggle] = await screen.findAllByRole('button', { name: /^all 2\stransactions ↓$/ });
+    expect(runOf(toggle)).toBe(drawn()[0]);
+    await user.click(toggle);
+    // a new oracle call: the oracles' run, folded, stands at its newest, over the transfers
+    const call = row('O', 70, 21_000_001, 1000);
+    read = [call, ...base];
+    await poll();
+    await waitFor(() => expect(drawn()[1]).toBe(runOf(toggle)));
+    expect(drawn()[0]).toHaveAttribute('data-run-count', '3');
+    expect(membersOf(runOf(toggle))).toEqual([base[0], base[1]].map((a) => a.txHash));
+  });
+});

@@ -306,6 +306,8 @@ export interface FoldOptions<T> {
    * alternate on chain, so its few rows said one sentence three or four times. Absent: no row's.
    */
   saidOnce?: (row: T) => boolean;
+  /** Declared for the tests of fix round 1 (2026-12-08); read by the next commit. */
+  held?: { at: ReadonlyMap<string, string>; id: (row: T) => string };
 }
 
 /**
