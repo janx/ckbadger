@@ -197,3 +197,64 @@ describe('FoldToggle', () => {
     expect(screen.getByRole('button', { name: 'fewer ↑' })).toBe(toggle);
   });
 });
+
+// The owner's ruling of 2026-12-08 (the home feed opens a run in place, looked into: its newest
+// members, at most six): "all" is said only where the list opens all of what is counted and the
+// count is final; a count of a window says its window, and a list that opens a part says its count
+// alone. The words are the fold's own, in every case.
+describe('its words where the list opens a part of its count, or the count is of a window', () => {
+  // 55 min 54 s over the blocks counted
+  const span = { ms: 3_354_000, blocks: 67 };
+  const folded = (props: { count: number; soFar?: boolean; part?: boolean; span?: typeof span }) =>
+    render(
+      <FoldToggle
+        open={false}
+        singular="transaction"
+        controls="members"
+        onToggle={() => {}}
+        {...props}
+      />
+    );
+
+  it('says all only where the list opens all of a final count with no window', () => {
+    const cases: [Parameters<typeof folded>[0], RegExp][] = [
+      // opens whole, counts final, no window (today's)
+      [{ count: 3 }, /^all 3\stransactions ↓$/],
+      // opens whole, counts so far (today's)
+      [{ count: 3, soFar: true }, /^3\stransactions so far ↓$/],
+      // counts in a window: whole of it, said; never all, never so far
+      [{ count: 186, span, part: true }, /^186\stransactions in 55m 54s ↓$/],
+      [{ count: 5, span }, /^5\stransactions in 55m 54s ↓$/],
+      // opens a part, counts final
+      [{ count: 12, part: true }, /^12\stransactions ↓$/],
+      // opens a part, counts so far
+      [{ count: 59, soFar: true, part: true }, /^59\stransactions so far ↓$/],
+    ];
+    for (const [props, words] of cases) {
+      const { unmount } = folded(props);
+      expect(screen.getByRole('button')).toHaveAccessibleName(words);
+      unmount();
+    }
+  });
+
+  it('says the way back opened, whatever its folded words', () => {
+    render(
+      <FoldToggle
+        open
+        count={186}
+        singular="transaction"
+        span={span}
+        part
+        controls="members"
+        onToggle={() => {}}
+      />
+    );
+    expect(screen.getByRole('button')).toHaveTextContent(/^fewer ↑$/);
+  });
+
+  it('refuses a count said both of a window and so far: with its window said it is whole', () => {
+    expect(() => folded({ count: 186, span, soFar: true })).toThrow(
+      /is of its window or so far, not both/
+    );
+  });
+});

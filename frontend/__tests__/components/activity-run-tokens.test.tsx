@@ -133,7 +133,9 @@ describe('a folded token run counts its tokens', () => {
   });
 
   // Lane A6: on the home feed a kind said once, older rows standing past the read, says the read's
-  // window in place of "so far"; its senders and tokens are of the same rows, said with it
+  // window in place of "so far"; its senders and tokens are of the same rows, said with it.
+  // Re-pinned on purpose (the owner's ruling of 2026-12-08: the home feed looks into its runs, the
+  // count the fold's toggle, "↓"; it was a way onward, "→")
   it('says the tokens of a kind said once with the window of the rows read', () => {
     // the clock stands still while the rows are built, a minute apart
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -145,7 +147,7 @@ describe('a folded token run counts its tokens', () => {
     render(
       <ActivityRuns
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={rows.length}
         saidOnce={() => true}
         rows={rows.map((a) => ({
@@ -154,18 +156,20 @@ describe('a folded token run counts its tokens', () => {
           activity: a,
           title: <ActivityTitle activity={a} />,
           row: <ActivityRow activity={a} />,
+          member: <ActivityRow activity={a} member />,
         }))}
       />
     );
     vi.useRealTimers();
     // rows a minute apart: the read spans 2 min
-    expect(countLine()).toBe('3 transactions in 2m → · 2 senders · 2 tokens');
+    expect(countLine()).toBe('3 transactions in 2m ↓ · 2 senders · 2 tokens');
   });
 
   // Lane A6's fourth fix round (READ-A6 A1): a kind said once counts its tokens, as its transactions
   // and senders, over its members in whole blocks only; its member in the read's cut block, here
   // the only one that moved USDC|bsc, is held in its row, uncounted. The same sender on both sides,
-  // so the tokens alone tell the counted members from all of them.
+  // so the tokens alone tell the counted members from all of them. Re-pinned on purpose (the owner's
+  // ruling of 2026-12-08: the fold's toggle, "↓"; it was "→").
   it('counts the tokens of a kind said once over its members in whole blocks, not its cut ones', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const rows = [
@@ -177,7 +181,7 @@ describe('a folded token run counts its tokens', () => {
     render(
       <ActivityRuns
         more
-        onward="/activities"
+        lookInto={{ onward: '/activities' }}
         wholeRows={2}
         saidOnce={() => true}
         rows={rows.map((a) => ({
@@ -186,6 +190,7 @@ describe('a folded token run counts its tokens', () => {
           activity: a,
           title: <ActivityTitle activity={a} />,
           row: <ActivityRow activity={a} />,
+          member: <ActivityRow activity={a} member />,
         }))}
       />
     );
@@ -196,7 +201,7 @@ describe('a folded token run counts its tokens', () => {
       'data-run-count',
       '3'
     );
-    expect(countLine()).toBe('2 transactions in 1m → · 1 sender · 1 token');
+    expect(countLine()).toBe('2 transactions in 1m ↓ · 1 sender · 1 token');
   });
 
   it('counts no token on a run that moved none', () => {

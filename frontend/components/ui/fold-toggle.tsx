@@ -1,6 +1,7 @@
 'use client';
 
 import { formatCount } from '@/lib/format-count';
+import type { CountWindow } from '@/lib/figure-window';
 
 /**
  * The one control of a fold that opens a list in place (review of phases C and D, SHOULD 5; lane
@@ -48,6 +49,10 @@ export function FoldToggle(
          * never "all".
          */
         soFar?: boolean;
+        /** Declared for the tests of the owner's ruling of 2026-12-08; read by the next commit. */
+        span?: CountWindow;
+        /** Declared for the tests of the owner's ruling of 2026-12-08; read by the next commit. */
+        part?: boolean;
       }
     | {
         form?: 'box';

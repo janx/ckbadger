@@ -54,6 +54,8 @@ export interface FeedRow {
   movedAsset?: boolean;
   /** The ordinary row. */
   row: ReactNode;
+  /** Declared for the tests of the owner's ruling of 2026-12-08; read by the next commit. */
+  member?: ReactNode;
 }
 
 /**
@@ -201,6 +203,8 @@ export function ActivityRuns({
    * the rows drawn, under the reader. Absent: a run opens in place.
    */
   onward?: string;
+  /** Declared for the tests of the owner's ruling of 2026-12-08; read by the next commit. */
+  lookInto?: { onward: string };
   /**
    * Whether a row's kind is said once among the rows given (`foldRuns`'s `saidOnce`), asked of the
    * row's subject: the home feed alone, which says a routine kind once (the owner's ruling on ask 3

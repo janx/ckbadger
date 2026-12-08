@@ -1853,6 +1853,8 @@ export type ActivityRowProps = {
   age?: boolean;
   /** Lane K (4.4): the row's one comparable number, in its column (`ActivityRowHead`'s). */
   figure?: RowFigure;
+  /** Declared for the tests of the owner's ruling of 2026-12-08; read by the next commit. */
+  member?: boolean;
 } & (
   | { mode?: 'cross-user'; participant?: never }
   | { mode: 'participant'; participant: ParticipantInfo }
