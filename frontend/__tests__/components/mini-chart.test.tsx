@@ -216,6 +216,7 @@ describe('ChartFigure', () => {
   it('keeps the title on one line, so a wide readout never makes the caption taller', () => {
     render(
       <ChartFigure
+        testId="fig"
         title="DAO deposits"
         href="/charts/total-deposit"
         subtitle="daily change, CKB"
@@ -226,7 +227,61 @@ describe('ChartFigure', () => {
     );
     const title = screen.getByRole('link', { name: 'DAO deposits' });
     expect(title).toHaveClass('truncate', 'max-w-full');
-    expect(title.closest('figcaption')).toHaveClass('gap-2');
+    // re-pinned on purpose (the caption is two lines): the gap is the title's line's, between the
+    // title and the head figure; it was the caption's, between its two columns
+    const line = title.parentElement!.parentElement!;
+    expect(line).toHaveClass('gap-2');
+    expect(line.lastElementChild).toBe(screen.getByTestId('fig-headline'));
+  });
+
+  // Measured on the running build (ecb0a4c8) at a 1440 px viewport, a 278 px tile: the caption was
+  // two columns, the title over the sub-label at the left, the head figure over its window at the
+  // right, so the sub-label had the room the head figure left, though it stands on no line with it.
+  // At rest DAO deposits' "+11,361,700" (145.2 px) folded "daily change, CKB" to two lines: a 61.4 px
+  // caption, the chart 15.9 px under its neighbour's. A read day's "−1,135,923.00000000" (250.8 px)
+  // cut the title to 19 of 118 px and folded the sub-label to three lines, "change," under the
+  // number: the caption 80.9 px, the chart 35.4 px lower under the pointer. Two lines: the title and
+  // the head figure on one baseline, the sub-label and the window note on the next.
+  it('sets the caption as two lines: the title and the head figure, then the sub-label and the window', () => {
+    render(
+      <ChartFigure
+        testId="fig"
+        title="DAO deposits"
+        href="/charts/total-deposit"
+        subtitle="daily change, CKB"
+        window={dayWindow('11/25')}
+        headline="+11,361,700"
+        body={{ state: 'empty', message: 'No data yet' }}
+      />
+    );
+    const caption = screen.getByTestId('fig').querySelector('figcaption')!;
+    const title = screen.getByRole('link', { name: 'DAO deposits' });
+    const headline = screen.getByTestId('fig-headline');
+    const subtitle = screen.getByTestId('fig-subtitle');
+    const note = caption.querySelector('[data-window]')!;
+    // a column of the two lines, nothing between them
+    expect(caption).toHaveClass('flex', 'flex-col');
+    expect(caption.className).not.toMatch(/\bgap-/);
+    expect(caption.children).toHaveLength(2);
+    const [first, second] = [...caption.children];
+    // the first: the title, whose holder gives way, and the head figure, which never does
+    expect(first).toHaveClass('flex', 'items-baseline', 'justify-between', 'gap-2');
+    expect(first.children).toHaveLength(2);
+    const holder = first.firstElementChild!;
+    expect(holder).toContainElement(title);
+    expect(holder).toHaveClass('min-w-0');
+    expect(first.lastElementChild).toBe(headline);
+    expect(headline).toHaveClass('shrink-0');
+    // the second: the sub-label, which gives way, and the window note, which never does
+    expect(second).toHaveClass('flex', 'items-baseline', 'justify-between', 'gap-2');
+    expect(second.children).toHaveLength(2);
+    expect(second.firstElementChild).toBe(subtitle);
+    expect(subtitle).toHaveClass('min-w-0');
+    expect(second.lastElementChild).toBe(note);
+    expect(note).toHaveClass('shrink-0');
+    // the sub-label is in no column with the title: its room is not what the head figure leaves
+    expect(subtitle.parentElement).not.toBe(title.parentElement);
+    expect(second).not.toContainElement(headline);
   });
 
   it('shows an error state as an alert', () => {
@@ -274,8 +329,12 @@ describe('ChartFigure', () => {
     expect(note).toHaveAttribute('data-window', 'day');
     expect(note).toHaveTextContent(/^11\/26$/);
     expect(note).toHaveClass('text-text-dim', 'text-meta');
-    // under the headline, in its column
-    expect(note.previousElementSibling).toBe(screen.getByTestId('fig-headline'));
+    // re-pinned on purpose (the caption is two lines): the note ends the second line and the
+    // headline the first, so the note still stands under the headline at the caption's right end
+    // (it was the headline's sibling, under it in the caption's right column)
+    const caption = screen.getByTestId('fig').querySelector('figcaption')!;
+    expect(caption.lastElementChild!.lastElementChild).toBe(note);
+    expect(caption.firstElementChild!.lastElementChild).toBe(screen.getByTestId('fig-headline'));
     expect(screen.getByTestId('fig-subtitle')).toHaveTextContent(/^daily average$/);
   });
 });

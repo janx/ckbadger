@@ -81,10 +81,14 @@ describe('NetworkSection', () => {
         within(figure('home-block-time')).getByRole('img').getAttribute('height')
       );
       expect(svg.querySelectorAll('[data-axis="y"] text').length, id).toBeGreaterThanOrEqual(3);
-      // the head holds no control: its number stands at the head's right end in every tile
+      // the head holds no control: its number stands at the head's right end in every tile.
+      // Re-pinned on purpose (the caption is two lines): the number ends the first line, the
+      // title's (it was the only child of the caption's right column)
       const caption = fig.querySelector('figcaption')!;
       expect(within(caption).queryByRole('radiogroup'), id).toBeNull();
-      expect(caption.lastElementChild!.children, id).toHaveLength(1);
+      expect(caption.firstElementChild!.lastElementChild, id).toBe(
+        screen.getByTestId(`${id}-headline`)
+      );
     }
     // the range is a control of the chart, at the right of its readout line: beside the live
     // region on its rule, not in it (re-pinned on purpose, READ-N N11)
