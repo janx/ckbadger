@@ -840,8 +840,8 @@ const TWO_DAYS = series(['100.00000000', '112.34567891']);
 /** The widest day the owner's screens met: +268,200,513.51778196 CKB, then its way back. */
 const NINE_DIGITS = series(['8000000000.00000000', '8268200513.51778196', '8000000000.00000000']);
 
-// BRIEF-ink-size-roles items 1 and 2 (with R5: an amount is one ink): a day's exact change in the
-// change chart's readout is a value, its decimals in its ink at its size (they were quiet at 12 px)
+// A day's change as a change tile reads it (R5, lib/amount-form.ts): whole CKB in the caption's head
+// figure, the exact change on the readout line; one ink for each (BRIEF-ink-size-roles items 1 and 2)
 describe('the CKBytes change readout', () => {
   beforeEach(() => {
     stubChartWidth(280);

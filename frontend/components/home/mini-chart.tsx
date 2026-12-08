@@ -739,7 +739,7 @@ export interface SignedPoint {
   label: string;
   /** The change, in display units (CKB) — geometry only. */
   value: number;
-  /** The exact change, as the caption reads it out. */
+  /** The change as the tile reads it: `value` in the head figure, `text` on the readout line. */
   readout: ReadoutValue;
   /** The exact change, compact and cut (`formatCompactSigned`): a clipped bar's label. */
   compact: string;
