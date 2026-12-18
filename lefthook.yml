@@ -31,6 +31,12 @@ pre-commit:
 
     prettier:
       glob: '*.{js,jsx,ts,tsx,json,md,yml,yaml,css}'
+      # An AGENTS.md is a symlink to the CLAUDE.md beside it, which prettier reads itself; handed
+      # the link by name, prettier fails the commit ("Explicitly specified pattern … is a
+      # symbolic link").
+      exclude:
+        - 'AGENTS.md'
+        - '**/AGENTS.md'
       run: pnpm prettier --write {staged_files}
       stage_fixed: true
 
