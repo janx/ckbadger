@@ -94,49 +94,12 @@ For any non-trivial task, use this structure in the final summary or PR descript
 ## Commands
 
 ```bash
-# CLI usage
+# Only what `ckbadger --help`, `make help` and the package.json scripts do not show
 cargo build -p ckbadger                  # Build CLI binary
-ckbadger init                            # Create orchestrator ckbadger.toml + per-network config.toml (add --with-testnet)
-ckbadger run                             # Start supervisor (indexer + api per network + shared frontend)
-ckbadger tui                             # Run monitoring TUI
-ckbadger status                          # Show service and sync status
-ckbadger verify --depth fast             # Data integrity verification
-ckbadger label-import                    # Import token/script labels
-ckbadger crawl [--once]                  # Run whole-network p2p peer crawler (opt-in; --once = single round then exit)
-ckbadger purge                           # Delete local RocksDB data
-
-# Rust development
-cargo check                              # Type check all crates
-cargo clippy                             # Lint
-cargo test                               # Run all tests
-cargo test --lib                         # Unit tests only (fast)
-cargo test test_name                     # Single test (partial match)
-cargo test -p ckbadger-indexer           # Tests in one crate
 cargo test -p ckbadger-api --test integration api_tokens::  # One integration-test file
-cargo test -- --nocapture                # With stdout
 scripts/sweep-targets.sh [--apply]       # Reclaim cargo build output (dry run without --apply)
-
-# Frontend development
-pnpm dev                                 # Dev server (:3000)
-pnpm build                               # Vite SPA build to dist/
-pnpm lint                                # ESLint
 cd frontend && pnpm type-check           # TypeScript (tsc --noEmit)
 cd frontend && pnpm test                 # Vitest
-cd frontend && npx vitest run            # Non-interactive
-
-# Pre-commit
-cargo check && cargo clippy && cd frontend && pnpm type-check && pnpm lint
-
-# Formatting
-pnpm format                              # Prettier (all files)
-
-# Make shortcuts
-make build                               # cargo build -p ckbadger
-make check                               # cargo check && cargo clippy
-make test                                # All tests (Rust + frontend)
-make lint                                # Frontend lint + type-check
-make verify                              # Run verify --depth fast
-make sweep                               # Dry-run scripts/sweep-targets.sh (make sweep-apply removes)
 ```
 
 ## Performance Notes
@@ -144,43 +107,11 @@ make sweep                               # Dry-run scripts/sweep-targets.sh (mak
 - Performance-affecting PRs should include before/after numbers.
 - Benchmark snapshots are generated on demand; no committed `docs/PERFORMANCE_RESULTS.md` baseline is required.
 
-## Project Structure
-
-```
-crates/
-  cli/            # Single CLI binary (ckbadger) with subcommands + supervisor
-  config/         # config parsing: per-network config.toml + orchestrator ckbadger.toml (ckbadger-config)
-  ipc/            # Unix socket IPC protocol (ckbadger-ipc)
-  api/            # Axum REST/WebSocket server library (port 8101)
-  indexer/        # Blockchain sync daemon library (three-stage pipeline)
-    src/sync/bulk_build/ # Bulk-build engine (in-memory reducers, FactsArena, LiveCellOwner)
-    src/verify/   #   Data integrity verification suite (84 checks)
-  ckbadger-store/ # Embedded RocksDB storage engine (three store classes: 76 domain + 1 append-only + 3 network CFs)
-  dob-decoder/    # CKB-VM DOB decoder (DNA extraction from Spore NFTs)
-  common/         # Shared types (block, cell, tx, script, error)
-  ckb-store-reader/ # Read-only CKB RocksDB reader (optional direct read mode)
-  tui/            # Terminal monitoring UI library (sync/memory/throughput)
-  bench/          # API stress testing and benchmarking tool
-  crawler/        # Opt-in whole-network CKB L1 p2p peer crawler (ckbadger-crawler); sole writer of the network store
-frontend/         # Vite + React SPA
-docs/ARCHITECTURE_MAP.md     # Module ownership and entry points
-docs/POSTMORTEM.md           # Historical bugs - READ BEFORE CKB/DAO WORK
-docs/INDEXER_PIPELINE.md     # Pipeline architecture and progress tracking
-docs/STORE_SCHEMA.md         # Column families reference (76 domain + 1 append-only + 3 network)
-docs/TESTING.md               # Data integrity verification details
-```
-
 ## Indexer Pipeline Configuration
 
 Three-stage pipeline: **Fetcher** (RPC I/O) -> **Parser** (CPU + DB prefetch) -> **Writer** (DB I/O). See `docs/INDEXER_PIPELINE.md` for architecture details and progress tracking.
 
-| Parameter               | Default | Description                             |
-| ----------------------- | ------- | --------------------------------------- |
-| `bulk_sync_threshold`   | `1000`  | Blocks behind tip to treat as bulk sync |
-| `poll_interval_ms`      | `1000`  | Live sync new-block poll interval (ms)  |
-| `bulk_memory_budget_gb` | auto    | Optional whole-indexer bulk memory cap  |
-
-Bulk-build mode uses a `BottleneckController` (`crates/indexer/src/sync/bottleneck.rs`) with two independent dimensions: (1) batch sizing via build-time band + build/IO overlap — primary objective is build time in [2s, 5s]; below band → grow, above band → shrink; IO wait (recv + flush) is excluded from the band check because shrinking batch size cannot reduce IO-bound time; in-band the controller grows while build > IO (IO headroom exists), holds when IO ≥ build (physical limit); (2) I/O resources governed by waste classification (recv wait vs flush wait) adjusting `fetch_threads` and `bg_jobs`. Drain uses `drain_by_cells(target_cells, max_batch_bytes)` with cell count as primary budget and RAM-derived bytes as safety cap. Prefetch fill estimate uses actual cell density from the buffer (`cell_density()`) instead of hardcoded assumptions. Channel depths (prefetch + flush) are derived from system RAM.
+Parameter defaults and the bulk-build `BottleneckController` (batch sizing, I/O resources) are in `crates/indexer/CLAUDE.md`, which loads when working under `crates/indexer/`.
 
 In orchestrator mode, APIs/crawlers/frontend start immediately, while indexers enter fresh-store
 bulk sync sequentially in `[[network]]` order. Only one network bulk-syncs at a time; an indexer
@@ -208,25 +139,17 @@ hard limit; otherwise bulk sync uses the same per-network RAM share.
 
 84 checks across 3 tiers: Fast (12, seconds), Sampling (46, minutes), Explorer (26, minutes). See `docs/TESTING.md` for full details.
 
-```bash
-ckbadger verify --depth fast              # Quick sanity
-ckbadger verify --depth sampling          # Full validation
-ckbadger verify --list-checks             # List all checks
-```
-
 ## Rust Style
 
-**Imports**: External -> internal -> stdlib inline. **Naming**: `PascalCase` types, `snake_case` functions, `SCREAMING_SNAKE_CASE` constants. **Serde**: Always `#[serde(rename_all = "camelCase")]` for response structs. **Routes**: Axum 0.8 uses `{id}` not `:id`.
+**Imports**: External -> internal -> stdlib inline. **Serde**: Always `#[serde(rename_all = "camelCase")]` for response structs. **Routes**: Axum 0.8 uses `{id}` not `:id`.
 
 **Error Handling**: Indexer uses `anyhow::Result`; API uses `ApiResult<T>` with `ApiError::{not_found, bad_request, internal}()`.
 
 **API Handler Pattern**: `async fn handler(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> ApiResult<T>`
 
-## TypeScript/React Style
+## Frontend Conventions
 
-**Prettier**: semi, singleQuote, tabWidth 2, printWidth 100, trailingComma es5. **Imports**: Always `@/` path alias (not relative). **Components**: `'use client'` for interactivity, named exports, Props interface. **Data Fetching**: TanStack Query v5.
-
-**Colour / themes**: two themes (night = rubbing (dark warm ink), the default; day = Song print (the same inks on paper)) from one palette, `frontend/lib/palette.ts`, emitted as CSS variables by `tailwind.config.ts` and switched by `data-theme` on `<html>` (`lib/theme.ts`, header `ThemeSwitcher`). Page code writes no hex: Tailwind classes, `lib/design-tokens.ts` constants, or `color()` / `alpha()` / `glowAlpha()` / `material()` / `fade()` from the palette; a canvas or shader reads concrete values through `useThemePalette()`. A glow is a `--m-glow`-scaled alpha so it goes out by day. The scan: by day the ruled paper lies over the page (`scanline-ink`); by night no layer lies over the text, and the scan is a property of a fill — `.scan-fill` on an HTML fill, `useScanFill()` on a chart's SVG areas and bars — never of a word (`__tests__/lib/scan-fill-gate.test.ts`). A new colour goes into both themes; `__tests__/lib/palette.test.ts` pins contrast (≥ 4.5:1 text-grade; ≥ 3:1 for the cinnabar `mark`, a shape colour — text in cinnabar is `rouge`; by night the text grade is perceptual, APCA Lc by `apcaLc` on the ground: the reading ink ≥ 75, every other word ink ≥ 60, marks under 60, with 4.5:1 the second floor) and `__tests__/lib/theme-tokens-gate.test.ts` refuses hex outside the palette. See `frontend/docs/ui-color-guidelines.md`.
+TypeScript/React style, colour / themes, and the frontend's key files (formats, link looks, type scale, palette, shell pieces, prompt headings, seals, pages) are in `frontend/CLAUDE.md`, which loads when working under `frontend/`.
 
 ## Key Workflows
 
@@ -276,6 +199,7 @@ ckbadger verify --list-checks             # List all checks
 | Nervos docs      | https://docs.nervos.org               | User-facing explanations                      |
 | DAO, APC, Supply | `docs/DAO_CALCULATIONS.md`            | Any DAO/supply/circulation changes            |
 | Architecture     | `docs/ARCHITECTURE_MAP.md`            | Module ownership questions                    |
+| Past bugs        | `docs/POSTMORTEM.md`                  | Any CKB/DAO work                              |
 
 The RFC and Nervos-docs sources are upstream links, not vendored copies — they were
 git submodules and were removed; nothing under `docs/` mirrors them.
@@ -356,43 +280,3 @@ const DAO_CODE_HASH: &str = "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d
 | RocksDB secondary mode    | Read-only, no write locks, no snapshots — pin a read view                      |
 | Spore molecule `Bytes`    | Size field = content length (NOT total size including header)                  |
 | Theme colours             | Never hex in page code; `lib/palette.ts` keys via `color()` / Tailwind classes |
-
-## File Locations
-
-| What             | Where                                                                                                                                                                                                                                              |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CLI binary       | `crates/cli/src/main.rs` (subcommands, supervisor)                                                                                                                                                                                                 |
-| Config           | `crates/config/src/lib.rs` (per-network `config.toml`); `crates/config/src/orchestrator.rs` (orchestrator `ckbadger.toml`, `[[network]]`)                                                                                                          |
-| IPC protocol     | `crates/ipc/src/` (Unix socket server/client)                                                                                                                                                                                                      |
-| Storage engine   | `crates/ckbadger-store/src/` (types, store, keys, \*\_ops.rs)                                                                                                                                                                                      |
-| API routes       | `crates/api/src/routes/*.rs` (21 mounted modules + `tx_lookup`/`proposal_window`/`address_presence`/`address_pool` helpers)                                                                                                                        |
-| Response types   | `crates/api/src/response.rs`                                                                                                                                                                                                                       |
-| WebSocket        | `crates/api/src/ws/`                                                                                                                                                                                                                               |
-| RPC client       | `crates/indexer/src/rpc/client.rs`                                                                                                                                                                                                                 |
-| Parsers          | `crates/indexer/src/parser/*.rs` (bit_cell, block, cell, dao, did_ckb, dotbit, dotcell, fiber, media_source, mnft, protocol_cell, registry, rgbpp, script, spore, stablepp, transaction, udt, utxoswap)                                            |
-| DB writers       | `crates/indexer/src/db/writer/*.rs` (24 modules, incl. `dotcell` + `dotcell_detector`)                                                                                                                                                             |
-| DOB decoder      | `crates/dob-decoder/src/` (lib, vm, cache, fetch, types)                                                                                                                                                                                           |
-| Label import     | `crates/indexer/src/label_import.rs`                                                                                                                                                                                                               |
-| Verify checks    | `crates/indexer/src/verify/*.rs`                                                                                                                                                                                                                   |
-| TUI              | `crates/tui/src/`                                                                                                                                                                                                                                  |
-| Bench            | `crates/bench/src/` (stress testing, endpoint benchmarks, reports)                                                                                                                                                                                 |
-| Frontend API     | `frontend/lib/api.ts`                                                                                                                                                                                                                              |
-| Formats          | `frontend/lib/shorten.ts` (an id shortened at one of three sizes, the one ellipsis), `frontend/lib/format-unit.ts` (a number with its unit, the one percentage)                                                                                    |
-| Link looks       | `frontend/components/ui/link.tsx` (`LINK_LOOKS`: a link's `look` by job — key, inline, onward, block, nav; `Link` and `ExternalLink` draw it; its gate `__tests__/lib/link-look-gate.test.ts`)                                                     |
-| Type             | `frontend/lib/type-scale.ts` (the eight steps; meta 12, small 13, body 14 px), `lib/type-metrics.ts` (a glyph's 0.6 em, a run, a step's line, the row line, column budgets), `lib/chart-type.ts` (SVG text by role, no role under 12 px; its gate) |
-| Theme / palette  | `frontend/lib/palette.ts` (both themes, one source), `frontend/lib/theme.ts` (preference store), `frontend/components/layout/theme-switcher.tsx`                                                                                                   |
-| Shell pieces     | `frontend/components/layout/wordmark.tsx` (the text logo), `status-line.tsx` (the 26 px terminal status line), `prompt-end.tsx` (the page's last prompt), `header.tsx`                                                                             |
-| Prompt headings  | `frontend/components/ui/prompt-heading.tsx` (`■ command args · note`; `DetailSection`, `SectionHeading` wrap it), `components/ui/comment.tsx` (the `#` voice lines)                                                                                |
-| Seals            | `frontend/lib/seal/` (the seals by kind — block, transaction, cell, script — drawn from an id: `drawSeal`, glyphs, rods, the round core, windows, stones)                                                                                          |
-| Seal components  | `frontend/components/ui/seal.tsx`, `page-seal.tsx`, `row-seal.tsx`, `owner-seal.tsx`; the id builders `frontend/lib/cell-seal.ts`, `lib/address-cell-seal.ts`                                                                                      |
-| LLM discovery    | `frontend/public/llms.txt`, `frontend/public/llms-full.txt`                                                                                                                                                                                        |
-| UI components    | `frontend/components/ui/`                                                                                                                                                                                                                          |
-| Pages            | `frontend/app/` (a dynamic route's page is `client-page.tsx`, which the router loads directly or through a `page.tsx` wrapper)                                                                                                                     |
-| Tests (Rust)     | Inline `#[cfg(test)]`, per-resource `crates/api/tests/api_*.rs` in one `tests/integration.rs` binary (shared helpers in `crates/api/tests/common/mod.rs`)                                                                                          |
-| Tests (Frontend) | `frontend/__tests__/**/*.test.{ts,tsx}`, `frontend/__tests__/msw/handlers.ts`                                                                                                                                                                      |
-| CI               | `.github/workflows/ci.yml`                                                                                                                                                                                                                         |
-
-## Dependencies
-
-**Rust**: axum 0.8, rocksdb, tokio 1.42, serde, ckb-types/ckb-hash 0.119, anyhow/thiserror
-**Frontend**: vite 5, react 19, react-router-dom 7, @tanstack/react-query 5, zustand 5, tailwindcss 3.4
